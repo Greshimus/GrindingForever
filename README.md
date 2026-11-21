@@ -17,6 +17,7 @@ Grinding Forever combines quest guidance, a Dungeon Journal, Recipe Sources and 
 ## Farming Routes
 
 - Gathering first opens with Ore Veins, Herbs, Leather and Fish in collapsible wooden headers and cream cards. More materials contains Cloth, Raw Ingredients, Curatives, Elemental Drops and Specialty Reagents. The chooser offers 216 selectable material targets, presented as 185 main-card icons and selectable family flyouts.
+- Browse first begins directly with the material groups. Selected materials and the eight-target counter sit just above Find routes, and the scrollbar has its own internal gutter. The Category band is removed.
 - Ore and leather byproduct flyouts provide reference information without adding route targets. Existing exact-target routes remain valid. Fish, Cloth, Raw Ingredients, Elemental Drops and the remaining Specialty Reagents each use one card. Regular browsing omits the requested vendor or dungeon targets and seasonal Snowballs; all 270 underlying material records are retained.
 - Materials follow documented acquisition or encountered-level progression within their groups. Unknown progression follows known entries. Recorded sources and known gathering requirements support route choices; unknown requirements are not invented.
 - The chooser opens before full route-source preparation. Source work runs in short batches with a preparing status; Find routes becomes available when ready. Valid caches are reused, while relevant new gathering observations refresh affected locations. Route calculations begin when explicitly requested.
@@ -26,7 +27,9 @@ Grinding Forever combines quest guidance, a Dungeon Journal, Recipe Sources and 
 - The resource index contains 51,999 qualified typed location records across 47 maps. Co-located alternatives remain available, including shared Copper/Tin/Silver sites. Possible spawn records and player approach observations retain separate meanings.
 - World-map and expanded FR markers use cached spatial display groups and pooled drawing batches. Hovering a group reveals its recorded resource alternatives. Recorded locations do not establish current spawn presence, measured yield per hour, terrain safety or respawn timing.
 
-A further zone-circuit redesign remains under review. This release preserves the existing hybrid route geometry and ranking.
+Fifteen owner-reviewed circuits cover nine zones: Alterac Iron, Hillsbrad Tin and Silverpine Tin, plus separate Mining and Herbalism circuits for Un'Goro, Feralas, Winterspring, Burning Steppes, Riverglades and Eastern Plaguelands. Matching materials use these authored corridors with explicit return legs and direction. Map drawing follows the accepted route and closes loops visibly. Crossing base circuits are rejected; compact source areas retain honest labels.
+
+These corridors have been reviewed on the map and checked geometrically; none has yet been walked in the native client. Dashed passes mark specific terrain and access questions. Source records are not yield or safety guarantees. Existing numbered source markers, source history, unrelated routes and asynchronous preparation remain available.
 
 ## Dungeon Journal and quest guidance
 

@@ -8002,6 +8002,8 @@ local function sourceQuality(source,level)
  return estimate/difficulty,measured and samples>0
 end
 
+R.ReviewedSourceQuality=sourceQuality
+
 local function destinationCost(map,point,p)
  if not p then return nil end
  local distance=yards(map,point[1],point[2],p)
@@ -8197,6 +8199,7 @@ function R.HybridChoice(zone,materials,p,level,faction)
  local best
  for refIndex,ref in ipairs(R.references) do if R.RoutePreparationStep then R.RoutePreparationStep()end;
   local usable=ref.zone==zone.name and mapFor(ref.zone)==zone.mapID and type(ref.points)=="table" and #ref.points>0
+  if usable and R.CircuitGeometryAllowed then usable=R.CircuitGeometryAllowed(ref) end
   local qualified=false
   if usable then
    for _,m in ipairs(materials) do if hybridEligible(ref,m,level,faction) then qualified=true;break end end
@@ -8441,6 +8444,8 @@ function R.RecommendRouteChoices(choices,materials,p,level,faction)
  local function qualityBefore(a,b)
   if a.nativePoolFish~=b.nativePoolFish then return a.nativePoolFish>b.nativePoolFish end
   if a.referencePoolFish~=b.referencePoolFish then return a.referencePoolFish>b.referencePoolFish end
+  local ac,bc=a.choice.reference.reviewedCircuit==true,b.choice.reference.reviewedCircuit==true
+  if ac~=bc then return ac end
  end
  local function bestBefore(a,b)
   local forward,backward=qualityBefore(a,b),qualityBefore(b,a)
@@ -9191,6 +9196,7 @@ function R.StartSelection()
    end
   end
  end
+ if not choice and R.RequireConnectedRouteChoice then return false,why or 'No connected mapped circuit is available for these materials. Try another selection or zone.'end
  if not choice and #materials==1 then
   local m=materials[1]
   local previous=F.route
@@ -9228,6 +9234,7 @@ function R.StartSelection()
   step.body=activeChoice.reference.hybrid and ('Collect '..table.concat(names,', ')..' along this route. Follow accessible terrain; Skip bypasses a waypoint.')
    or activeChoice.reference.targets and ((first.kind=='Skinning' and 'Skin ' or 'Farm ')..activeChoice.reference.targets..' for '..table.concat(names,', ')..'.')
    or 'Gather '..table.concat(names,', ')..' along the trail.'
+  if activeChoice.reference.reviewedCircuit then step.body=step.body..' Regional circuit; marked passes need a terrain check. Follow accessible ground; source markers are possible positions.' end
   step.destination.name='Trail Waypoint '..i..' / '..#route.steps
  end
  R.lastAdvance=read(GetTime) or 0
@@ -9374,9 +9381,41 @@ local function farmList(parent,changed)
  local contents=CreateFrame("Frame",nil,scroll)
  contents:SetSize(1,1);scroll:SetScrollChild(contents);scroll:SetClipsChildren(true)
  local function limit() return math.max(0,contents:GetHeight()-scroll:GetHeight()) end
- local sync=N.PanelScroll(parent,scroll,function()return scroll:GetVerticalScroll()or 0 end,
-  function(value)scroll:SetVerticalScroll(value);if changed then changed()end end,
-  function()return scroll:IsShown()and limit()or 0 end,64)
+ -- Keep FR's controls in a scaled gutter inside its frame, independent of other panels.
+ local pair,sync
+ local function set(value)
+  value=math.max(0,math.min(limit(),value))
+  if value~=(scroll:GetVerticalScroll()or 0)then scroll:SetVerticalScroll(value);if changed then changed()end end
+ end
+ local function move(delta)set((scroll:GetVerticalScroll()or 0)+delta);sync()end
+ pair=W.MakeScrollPair(parent,function()move(-64)end,function()move(64)end)
+ scroll.gfFarmScrollPair=pair
+ sync=function()
+  local unit=N.PixelSize(parent,1)
+  local cap=parent:IsShown()and scroll:IsShown()and limit()or 0
+  for i,button in ipairs(pair)do
+   local edge=i==1 and "TOP"or "BOTTOM"
+   button:ClearAllPoints();button:SetSize(16*unit,16*unit)
+   button:SetPoint(edge,scroll,edge.."RIGHT",12*unit,i==1 and -unit or unit)
+   button:SetFrameLevel(scroll:GetFrameLevel()+5)
+  end
+  W.ScrollRail(pair,scroll:GetVerticalScroll()or 0,cap,cap>0,function(value)set(value);sync()end)
+  if pair.rail then
+   local rail=pair.rail
+   rail:ClearAllPoints();rail:SetPoint("TOP",pair[1],"BOTTOM",0,-2*unit);rail:SetPoint("BOTTOM",pair[2],"TOP",0,2*unit)
+   rail:SetWidth(16*unit)
+   if rail.track then rail.track:SetWidth(3*unit)end
+   local thumb=rail.GetThumbTexture and rail:GetThumbTexture()
+   if thumb then thumb:SetSize(12*unit,12*unit)end
+  end
+  for i,button in ipairs(pair)do
+   button:SetShown(cap>0)
+   button:SetAlpha((i==1 and(scroll:GetVerticalScroll()or 0)<=0 or i==2 and(scroll:GetVerticalScroll()or 0)>=cap)and .4 or 1)
+  end
+ end
+ scroll:EnableMouseWheel(true);scroll:SetScript("OnMouseWheel",function(_,delta)move(-delta*64)end)
+ parent:HookScript("OnHide",function()for _,button in ipairs(pair)do button:Hide()end;if pair.rail then pair.rail:Hide()end end)
+ parent:HookScript("OnShow",sync)
  return scroll,contents,function(reset)
   local value=reset and 0 or math.min(limit(),scroll:GetVerticalScroll()or 0)
   scroll:SetVerticalScroll(value);sync()
@@ -9435,7 +9474,7 @@ local function fillResource(tile,m,height,unit,selected,choices,compatible,famil
  tile.icon:SetTexture(entry and entry.icon or icon(iconID));tile.icon:SetSize(36*unit,36*unit)
  tile.icon:ClearAllPoints();tile.icon:SetPoint("TOP",0,-4*unit)
  local font,_,flags=tile.label:GetFont()
- tile.label:SetFont(font,((tile.isByproduct or #m.name>=18)and 12 or 14)*unit,flags)
+ tile.label:SetFont(font,((tile.isByproduct or #m.name>=18 or m.name=="Engineering Parts")and 12 or 14)*unit,flags)
  tile.label:ClearAllPoints();tile.label:SetPoint("TOPLEFT",3*unit,-43*unit);tile.label:SetPoint("TOPRIGHT",-3*unit,-43*unit)
  tile.label:SetText(m.displayName or m.name);tile.label:SetHeight(math.max(1,height-47*unit))
  tile.wash:SetShown(checked);tile.tick:SetShown(checked);tile:SetAlpha(faded and .44 or 1)
@@ -9510,19 +9549,16 @@ function R.Open()
   local resources,reagents,syncResources=farmList(f,function()if B.DrawResources then B.CloseYields();B.DrawResources()end end)
   local matches,results,syncMatches=farmList(popup,function()if B.DrawRoutes then B.DrawRoutes()end end)
   B.resources,B.resourceContent,B.matches,B.resultContent=resources,reagents,matches,results
-  local controls=farmCream(f,"browseControls")
-  local filterLabel=text(controls,12,"Category")
-  local resourceTitle=farmHeader(f,"Choose Reagents","resourceTitle");resourceTitle:EnableMouse(false);resourceTitle.arrow:Hide()
   local selection=farmCream(f,"selectedCard")
-  local selectedHeader=farmHeader(f,"Selected Reagents · 0/8","selectedHeader");selectedHeader:EnableMouse(false);selectedHeader.arrow:Hide()
-  local selectionEmpty=text(selection,12,"Choose reagents from the catalogue.")
+  local selectedCounter=text(selection,13);selectedCounter:SetJustifyH("RIGHT")
+  local selectionEmpty=text(selection,12,"Select materials above.")
   local active=farmCream(f,"activeRoute")
   local activeHeader=farmHeader(f,"Active Route","activeRouteHeader");activeHeader:EnableMouse(false);activeHeader.arrow:Hide()
   local activeText=text(active,12)
   local message=text(f,13);message:SetJustifyH("LEFT");message:SetWordWrap(true)
   local empty=text(results,13);empty:SetWordWrap(true)
-  B.controls,B.selectedCard,B.activeCard,B.selectedHeader,B.activeHeader=controls,selection,active,selectedHeader,activeHeader
-  B.resourceTitle,B.status=resourceTitle,message
+  B.selectedCard,B.activeCard,B.activeHeader=selection,active,activeHeader
+  B.selectedCounter,B.status=selectedCounter,message
   B.routeSummary=text(popup,13);B.routeSummary:SetWordWrap(true);B.routeSummary:SetJustifyH("LEFT")
   B.routeStatus=text(popup,13);B.routeStatus:SetWordWrap(true);B.routeStatus:SetJustifyH("LEFT")
   local menuHost=CreateFrame("Frame",nil,f);menuHost:SetFrameStrata("TOOLTIP");menuHost:Hide()
@@ -9540,12 +9576,12 @@ function R.Open()
   local yieldTiles={}
   function B.CloseYields()yieldPanel.anchor=nil;yieldPanel:Hide()end
   local function context()
-   return tostring(B.category or "all")
+   return "all"
   end
   local function model()
    local key=context();local cached=B.models[key]
    if cached then B.model=cached;return cached end
-   local zone,category=nil,B.category
+   local zone,category=nil,nil
    cached={key=key,groups={},yields={},zone=zone,category=category,itemIDs={}}
    local names={}
    for _,m in ipairs(R.materials)do
@@ -9746,6 +9782,7 @@ function R.Open()
      end
      lineBetween(card.lines[i],card.plot,ref.points[i],ref.points[i%#ref.points+1],w,layout.mapHeight)
     end
+    if R.DrawReviewedCircuit then R.DrawReviewedCircuit(card,ref,w,layout.mapHeight) end
     B.counters.maps=B.counters.maps+1
    else card.plot:Hide()end
    local y=29*unit+pad+(not layout.sideBySide and(layout.mapHeight+(layout.mapHeight>0 and pad or 0))or 0)
@@ -9774,7 +9811,7 @@ function R.Open()
    local unit=N.PixelSize(popup,1);B.routeUnit=unit
    local designWidth=popup:GetWidth()/unit
    B.routeFontExpansion=math.max(0,math.min(1,(designWidth-400)/80))
-   local inset,gap=14*unit,10*unit;local width=popup:GetWidth()-2*inset-12*unit
+   local inset,gap=14*unit,10*unit;local width=popup:GetWidth()-2*inset-24*unit
    local header=(N.HeaderSize and N.HeaderSize(popup)or 40*unit)+10*unit
    B.routeSummary:SetFont(AS.."Naowh.ttf",13*unit,"");B.routeSummary:SetWidth(width)
    B.routeSummary:SetText("Routes for "..table.concat(B.routeSelectionNames or{},", "))
@@ -9802,20 +9839,37 @@ function R.Open()
    if B.focusedRoute then mapCap=math.max(72*unit,math.min(360*unit,matches:GetHeight()-118*unit))
    elseif columns==2 then mapCap=math.max(72*unit,math.min(160*unit,(matches:GetHeight()-gap)/2-118*unit))
    else mapCap=math.max(36*unit,math.min(72*unit,(matches:GetHeight()-math.max(0,#shortlist-1)*gap)/math.max(1,#shortlist)-45*unit))end
-   local entries,y={},0
-   for first=1,#shortlist,columns do
-    local rowHeight=0
-    for column=1,columns do
-     local recommendation=shortlist[first+column-1]
-     if recommendation then
-      local layout=routeLayout(recommendation,cardWidth,mapCap,sideBySide)
-      entries[#entries+1]={choice=recommendation.choice,recommendation=recommendation,x=(column-1)*(cardWidth+gap),y=y,width=cardWidth,height=layout.height,layout=layout}
-      rowHeight=math.max(rowHeight,layout.height)
+   local function measureEntries(cap)
+    local entries,y={},0
+    for first=1,#shortlist,columns do
+     local rowHeight=0
+     for column=1,columns do
+      local recommendation=shortlist[first+column-1]
+      if recommendation then
+       local layout=routeLayout(recommendation,cardWidth,cap,sideBySide)
+       entries[#entries+1]={choice=recommendation.choice,recommendation=recommendation,x=(column-1)*(cardWidth+gap),y=y,width=cardWidth,height=layout.height,layout=layout}
+       rowHeight=math.max(rowHeight,layout.height)
+      end
+     end
+     y=y+rowHeight+gap
+    end
+    return entries,math.max(1,y-gap)
+   end
+   local entries,height=measureEntries(mapCap)
+   -- Wrapped reasons and Start errors change the space left for the four maps.
+   -- Reconcile actual measured cards, preserving readable text and a minimum map.
+   if sideBySide and height>matches:GetHeight()and mapCap>36*unit then
+    local low,high=36*unit,mapCap
+    local compact,compactHeight=measureEntries(low)
+    entries,height=compact,compactHeight
+    if compactHeight<=matches:GetHeight()then
+     for pass=1,8 do
+      local middle=(low+high)/2;local trial,trialHeight=measureEntries(middle)
+      if trialHeight<=matches:GetHeight()then low=middle;entries,height=trial,trialHeight else high=middle end
      end
     end
-    y=y+rowHeight+gap
    end
-   B.routeEntries=entries;results:SetHeight(math.max(1,y-gap))
+   B.routeEntries=entries;results:SetHeight(height)
    empty:SetText("No mapped outdoor route is available for the complete selection.")
    farmPlace(empty,results,8*unit,8*unit,width-16*unit,80*unit)
    syncMatches();B.DrawRoutes();B.layingOutRoutes=nil
@@ -9912,7 +9966,7 @@ function R.Open()
   end
   R.RoutePreparationStep=function()
    local job=B.routeJob
-   if not job or job.cancelled or coroutine.running()~=job.thread then return end
+   if not job or not job.thread or job.cancelled or coroutine.running()~=job.thread then return end
    job.stepWork=(job.stepWork or 0)+1
    if job.stepWork>=routeStats.workLimit or job.stepWork%32==0 and routeClock()-job.stepStart>=routeStats.timeBudgetMS then coroutine.yield()end
   end
@@ -9956,12 +10010,6 @@ function R.Open()
    menuHost:Show();syncMenu(true)
   end
   B.menu,B.menuHost,B.menuButtons,B.menuDismiss=menu,menuHost,menuButtons,menuDismiss
-  B.filterButton=N.WoodButton(controls,"All Reagents",140,function()
-   local entries={{label="All Reagents",value=false}}
-   for _,name in ipairs(R.categories)do entries[#entries+1]={label=name,value=name}end
-   selectFrom(B.filterButton,entries,function(name)B.category=name or nil end)
-  end)
-  N.ButtonArrow(B.filterButton,"down");B.filterButton.label:SetJustifyH("LEFT")
   function B.CloseRoutes()B.focusedRoute=nil;popup:Hide()end
   function B.FocusRoute(recommendation)
    local valid=false;for _,row in ipairs(B.recommendations)do if row==recommendation then valid=true;break end end
@@ -10038,12 +10086,8 @@ function R.Open()
    end
    local unit=N.PixelSize(f,1);B.unit=unit;B.fontExpansion=math.max(0,math.min(1,(f:GetWidth()/unit-400)/80))
    B.wide=f:GetWidth()/unit>=520
-   local inset=14*unit;local width=f:GetWidth()-2*inset-12*unit
+   local inset=14*unit;local footerWidth=f:GetWidth()-2*inset;local width=footerWidth-24*unit
    local header=(N.HeaderSize and N.HeaderSize(f)or 40*unit)+10*unit
-   farmPlace(controls,f,inset,header,width,37*unit)
-   filterLabel:SetText("Category");farmPlace(filterLabel,controls,8*unit,8*unit,68*unit,22*unit)
-   farmPlace(B.filterButton,controls,80*unit,4*unit,width-88*unit,29*unit)
-   B.filterButton.label:SetText(B.category or "All Reagents")
    local activeHeight=F.route and 72*unit or 0
    local activeExcluded=F.route and F.route.item and not R.IsFarmOffering(F.route.item)
    for _,id in ipairs(F.route and F.route.reference and F.route.reference.coveredItemIDs or{})do
@@ -10051,30 +10095,34 @@ function R.Open()
    end
    local statusText=B.sourceError or B.error or(B.loading and 'Preparing route data...')or(B.routing and 'Preparing routes...')or(activeExcluded and "This active target is no longer in the catalogue. Stop Route remains available."
     or #B.selected==0 and "Choose materials, then find routes."or "Ready to compare mapped routes.")
-   setFarmFont(message,13,12,unit,B.fontExpansion);message:SetWidth(width);message:SetText(statusText)
+   setFarmFont(message,13,12,unit,B.fontExpansion);message:SetWidth(footerWidth);message:SetText(statusText)
    local messageHeight=math.max(25*unit,message:GetStringHeight()+3*unit)
    local footerTop=f:GetHeight()-14*unit-activeHeight-29*unit-messageHeight-7*unit
-   local selectionTop=header+45*unit
-   farmPlace(selectedHeader,f,inset,selectionTop,width,27*unit);selectedHeader.label:SetText("Selected Reagents · "..#B.selected.."/8")
-   farmPlace(selection,f,inset,selectionTop+25*unit,width,43*unit)
-   farmPlace(selectionEmpty,selection,8*unit,10*unit,width-16*unit,22*unit);selectionEmpty:SetShown(#B.selected==0)
+   local selectionTop=footerTop-51*unit
+   farmPlace(selection,f,inset,selectionTop,footerWidth,44*unit)
+   selectedCounter:SetText(#B.selected.."/8 selected")
+   farmPlace(selectedCounter,selection,footerWidth-100*unit,10*unit,92*unit,24*unit)
+   farmPlace(selectionEmpty,selection,8*unit,10*unit,footerWidth-116*unit,24*unit);selectionEmpty:SetShown(#B.selected==0)
+   local traySize=math.min(26*unit,math.max(16*unit,(footerWidth-158*unit)/8))
    for i,m in ipairs(B.selected)do
     local button=B.tray[i]
     if not button then
      button=CreateFrame("Button",nil,selection);button.gfFarmRole="selectedReagent"
      button.icon=button:CreateTexture(nil,"ARTWORK");button.icon:SetAllPoints();N.BronzeRectangle(button)
+     button.removeMark=text(button,12,"×");button.removeMark:SetTextColor(1,.92,.73)
+     button.removeMark:SetPoint("TOPRIGHT",button,"TOPRIGHT",3,3);button.removeMark:SetSize(12,12)
      button:SetScript("OnClick",function(self)if not ns.HandleItemChatClick(self.material and(self.material.itemLink or self.material.id))then hideTip();R.ToggleMaterial(self.material)end end)
      button:SetScript("OnEnter",function(self)tooltip(self,self.material.name,"Click to remove",self.material)end);button:SetScript("OnLeave",hideTip);B.tray[i]=button
     end
-    button.material=m;button.icon:SetTexture(icon(m.id));farmPlace(button,selection,(8+(i-1)*32)*unit,9*unit,26*unit,26*unit);button:Show()
+    button.material=m;button.icon:SetTexture(icon(m.id))
+    farmPlace(button,selection,8*unit+(i-1)*(traySize+6*unit),(44*unit-traySize)/2,traySize,traySize)
+    button.removeMark:SetFont(AS.."Naowh.ttf",12*unit,"");button.removeMark:SetSize(12*unit,12*unit);button:Show()
    end
    for i=#B.selected+1,#B.tray do B.tray[i]:Hide()end
-   local contentTop=header+125*unit
-   farmPlace(resourceTitle,f,inset,contentTop,width,27*unit);resourceTitle.label:SetText("Choose Reagents");resourceTitle:Show()
-   farmPlace(resources,f,inset,contentTop+29*unit,width,math.max(64*unit,footerTop-contentTop-37*unit));resources:Show()
+   local contentTop=header
+   farmPlace(resources,f,inset,contentTop,width,math.max(64*unit,selectionTop-contentTop-8*unit));resources:Show()
    reagents:SetWidth(width)
    local current=model();local states=B.groupOpen[current.key]or{};B.groupOpen[current.key]=states
-   resourceTitle.label:SetText('Choose Reagents - '..current.materialCount)
    local entries,spans={},{};local y=0
    local primary={['Ore Veins']=true,Herbs=true,Leather=true,Fish=true}
    local function opened(key,default)local value=states[key];if value==nil then return default end;return value end
@@ -10086,7 +10134,7 @@ function R.Open()
     y=y+math.ceil(#materials/columns)*92*unit+8*unit
    end
    local function groupCard(group,x,w)
-    group.open=opened(group.name,B.category~=nil)
+    group.open=opened(group.name,false)
     entries[#entries+1]={kind='group',group=group,stateKey=group.name,x=x,y=y,width=w,height=31*unit};y=y+31*unit
     if not group.open then return end
     local start=y-4*unit;local pending={}
@@ -10096,7 +10144,7 @@ function R.Open()
      if(not nested and not section.showHeader)or section.familyOnly then for _,m in ipairs(section.materials)do pending[#pending+1]=m end
      else
       flush();local key='section:'..group.name..':'..section.name
-      section.open=opened(key,B.category~=nil)
+      section.open=opened(key,false)
       entries[#entries+1]={kind='section',group=section,stateKey=key,x=x+8*unit,y=y,width=w-16*unit,height=29*unit};y=y+29*unit
       if section.open then tiles(section.materials,x+8*unit,w-16*unit)end
      end
@@ -10109,7 +10157,7 @@ function R.Open()
     else more.materials[#more.materials+1]=group;more.materialCount=more.materialCount+group.materialCount;for _,id in ipairs(group.itemIDs)do more.itemIDs[#more.itemIDs+1]=id end end
    end
    if #more.materials>0 then
-    more.open=opened('__more',B.category~=nil);B.moreOpen=more.open;B.moreGroup=more
+    more.open=opened('__more',true);B.moreOpen=more.open;B.moreGroup=more
     entries[#entries+1]={kind='more',group=more,stateKey='__more',x=0,y=y,width=width,height=31*unit};y=y+31*unit
     if more.open then
      local start=y-4*unit
@@ -10118,22 +10166,22 @@ function R.Open()
     end
    else B.moreOpen=false;B.moreGroup=nil end
    B.resourceEntries,B.resourceSpans=entries,spans;reagents:SetHeight(math.max(1,y))
-   farmPlace(message,f,inset,footerTop,width,messageHeight)
+   farmPlace(message,f,inset,footerTop,footerWidth,messageHeight)
    local actionTop=footerTop+messageHeight+7*unit
-   farmPlace(B.action,f,inset,actionTop,width,29*unit);B.action:Show()
+   farmPlace(B.action,f,inset,actionTop,footerWidth,29*unit);B.action:Show()
    local findReady=#B.selected>0 and B.index~=nil and not B.loading and not B.routing
    if B.action.SetEnabled then B.action:SetEnabled(findReady)end
    B.action:EnableMouse(findReady);B.action:SetAlpha(findReady and 1 or .55)
    if F.route then
     local top=actionTop+36*unit
-    farmPlace(activeHeader,f,inset,top,width,26*unit);farmPlace(active,f,inset,top+24*unit,width,43*unit)
+    farmPlace(activeHeader,f,inset,top,footerWidth,26*unit);farmPlace(active,f,inset,top+24*unit,footerWidth,43*unit)
     local zone=F.route.reference and F.route.reference.zone
-    activeText:SetText(zone or "Farming route in progress");farmPlace(activeText,active,8*unit,9*unit,width-132*unit,25*unit)
-    farmPlace(B.stop,active,width-119*unit,7*unit,110*unit,29*unit);activeHeader:Show();active:Show()
+    activeText:SetText(zone or "Farming route in progress");farmPlace(activeText,active,8*unit,9*unit,footerWidth-132*unit,25*unit)
+    farmPlace(B.stop,active,footerWidth-119*unit,7*unit,110*unit,29*unit);activeHeader:Show();active:Show()
    else activeHeader:Hide();active:Hide()end
-   for _,button in ipairs({B.filterButton,B.action,B.stop})do setFarmFont(button.label,15,13,unit,B.fontExpansion)end
-   for _,label in ipairs({filterLabel,selectionEmpty,message,activeText})do setFarmFont(label,13,12,unit,B.fontExpansion)end
-   for _,button in ipairs({resourceTitle,selectedHeader,activeHeader})do setFarmFont(button.label,14,13,unit,B.fontExpansion)end
+   for _,button in ipairs({B.action,B.stop})do setFarmFont(button.label,15,13,unit,B.fontExpansion)end
+   for _,label in ipairs({selectionEmpty,selectedCounter,message,activeText})do setFarmFont(label,13,12,unit,B.fontExpansion)end
+   setFarmFont(activeHeader.label,14,13,unit,B.fontExpansion)
    syncResources();B.DrawResources();B.filling=nil
   end
   R.body=reagents;K.resourceScroll=resources;K.recommendButton=B.action;K.count=message
@@ -13772,3 +13820,310 @@ local infoTooltip=N.ShowInfoTooltip
 N.ShowInfoTooltip=function(owner,...)local value=infoTooltip(owner,...);local tip=N.root and N.root.infoTooltip;if tip then raise(tip,owner)end;return value end
 end)(ADDON,GF)
 -- GF_UI_APPROVED_CLEANUP_20261121_END
+
+
+-- Reviewed regional circuits and route visibility. Source records are unchanged.
+do
+local ns=GF
+local R,F,N,C,V=ns.MaterialRoutes,ns.FarmingPlanner,ns.NormalUI,ns.Retail.Client,ns.MapControls99
+if R and F and N and V then
+-- Owner-reviewed authored circuits; no source positions or personal data.
+-- Input SHA256: 0FBF831ACF10F112E7401507F36C816AC42DD7D324EB053A192E3F804036DC5B
+local reviewedCircuits={{["id"]="alterac-iron-regional",["zone"]="Alterac Mountains",["mapID"]=1416,["kind"]="Mining",["title"]="Iron \194\183 Alterac foothills circuit",["materials"]={"Iron Ore"},["points"]={{49,69},{44,70},{38,68},{33,64},{30,58},{29,51},{29,44},{31,38},{33,33},{35,29},{36,25},{37,21},{38,17},{41,16},{45,18},{49,22},{53,27},{57,31},{60,36},{61,41},{59,46},{56,51},{53,56},{52,62}},["uncertainSegments"]={3,4,5,6,7,8,9,10,11,14,15,16},["notes"]={"A regional draft around the recorded Iron-bearing Alterac foothills, with a distinct southern return instead of the former three-stop patch.","Keeps east of the lake shoreline and Dalaran, and goes around rather than through the central Ruins. The western and northern foothill passes need an in-game traversal check.","Independent corridor proposal from the current zone artwork and recorded Iron positions. Proposed geometry is not a measured efficiency or safety claim."},["sourceURLs"]={},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="hillsbrad-tin-horde-regional",["zone"]="Hillsbrad Foothills",["mapID"]=1424,["kind"]="Mining",["title"]="Tin \194\183 western hills and Tarren Mill circuit",["materials"]={"Tin Ore","Copper Ore","Silver Ore"},["points"]={{22,55},{24,46},{25,37},{26,32},{32,32},{37,37},{41,40},{45,36},{46,29},{46,23},{48,19},{51,17},{53,21},{56,21},{58,16},{60,14},{61,19},{60,24},{62,29},{61,34},{58,39},{55,43},{50,44},{44,46},{40,50},{36,55},{33,59},{28,60},{24,58}},["uncertainSegments"]={7,8,9,10,13,14,15},["notes"]={"Connects the western resource belt and the Tarren Mill foothills into one closed Horde circuit. The southern return stays north or west of the recorded Southshore guard region.","Removes the old crossing near Tarren Mill and the Southshore approach. The eastern river bank and Dun Garok are excluded from this draft rather than joined by an assumed ford.","The northern ridge approaches still need a native traversal check. Community guidance was consulted for the farming area and Horde context; this is an independently drawn regional proposal."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide#65-125"},["areas"]={},["hazards"]={{["name"]="Southshore guard records",["x"]=50.735,["y"]=55.585,["rx"]=4.155,["ry"]=6.585,["reason"]="Bounds of recorded Alliance Southshore Guard positions, not an aggro-radius or complete patrol envelope."}},["faction"]="Horde",["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="silverpine-tin-regional",["zone"]="Silverpine Forest",["mapID"]=1421,["kind"]="Mining",["title"]="Tin \194\183 mainland forest circuit",["materials"]={"Tin Ore","Copper Ore","Silver Ore"},["points"]={{53,14},{50,18},{48,23},{47,28},{46,34},{47,40},{48,45},{47,51},{45,56},{44,62},{43,67},{42,72},{44,77},{47,80},{51,79},{55,77},{58,74},{57,70},{55,66},{54,61},{54,56},{53,51},{52,46},{52,41},{51,36},{52,31},{51,26},{52,22},{54,18}},["uncertainSegments"]={9,10,11,12,15,16,17},["notes"]={"A north\226\128\147south mainland circuit through the recorded Tin belt, with separate outward and return legs. Fenris Isle, ocean and dungeon interiors are outside this proposal.","Keeps to the western side of Ambermill; the western Pyrewood foothills and southern cave approach are explicit traversal checks, not assumed shortcuts.","The guide marks a compact cave farm near (60,73). It remains an optional area rather than replacing the regional circuit. Its reported respawn timing is the guide author's observation."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide#65-125"},["areas"]={{["x"]=60,["y"]=73,["name"]="Optional cave farm",["kind"]="camp",["radius"]=2.2,["source"]="Visually inspected Forever Mining guide"}},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-ungoro-surface",["zone"]="Un'Goro Crater",["mapID"]=1449,["kind"]="Mining",["title"]="Crater-wall surface circuit",["materials"]={"Thorium Ore","Mithril Ore","Truesilver Ore","Gold Ore"},["points"]={{35,22},{29,26},{25,32},{22,40},{22,47},{24,55},{27,64},{31,72},{37,78},{43,82},{47,80},{49,75},{54,75},{59,79},{65,75},{71,69},{76,62},{79,54},{78,45},{74,37},{75,32},{71,24},{64,19},{61,14},{54,12},{46,12},{40,16}},["uncertainSegments"]={9,10,11,12,13,14,22,23,24},["notes"]={"Follows the crater-floor side of the walls, with a complete northern return. It does not cross Fire Plume Ridge or the central river network.","The southern cave/Slithering Scar is an optional separate excursion; the surface line deliberately stays north of the densest southern cave records. Surface access along that skirt needs a native lap.","Existing saved traces supplied general rim/cave context; this simpler surface sequence is newly proposed, not a copied or already validated trace."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide","https://www.wow-professions.com/classic/thorium-ore-farming","https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="ungoro-herbs",["zone"]="Un'Goro Crater",["mapID"]=1449,["kind"]="Herbalism",["title"]="Outer basin herb circuit",["materials"]={"Golden Sansam","Dreamfoil","Mountain Silversage","Sungrass","Blindweed"},["points"]={{48,19},{54,20},{60,22},{66,26},{70,31},{73,37},{75,43},{75,49},{73,55},{71,61},{68,67},{64,72},{58,76},{52,77},{46,76},{40,77},{34,73},{29,67},{26,60},{25,53},{25,47},{27,40},{29,34},{32,28},{37,23},{42,20}},["uncertainSegments"]={8,9,22,23},["notes"]={"Follows the outer herb-bearing basin, leaving Fire Plume Ridge and the southern hive interior outside the circuit.","Eastern marsh skirts and the northwestern stream approach need an in-game crossing check.","Drafted from current map art and 550 typed herb-site records; not a native travel-tested route."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/490.jpg","https://www.wow-professions.com/forever/herbalism-leveling-guide"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-feralas-mainland",["zone"]="Feralas",["mapID"]=1444,["kind"]="Mining",["title"]="High Wilderness and Lower Wilds",["materials"]={"Mithril Ore","Iron Ore","Truesilver Ore","Gold Ore","Thorium Ore"},["points"]={{48,49},{53,51},{58,52},{63,50},{67,48},{70,46},{74,47},{78,49},{82,48},{86,51},{85,57},{81,61},{77,61},{73,57},{69,55},{67,58},{66,64},{64,70},{60,74},{55,76},{51,72},{48,66},{47,59},{46,53}},["uncertainSegments"]={0,1,2,14,15,16,22,23},["notes"]={"A mainland regional circuit, rather than a swim/boat link to the western islands. It skirts south of Dire Maul and Camp Mojache, joining the southern basin to the Lower Wilds.","The western coastal shelf and the southeastern foothill connector need in-world access checks. The circuit does not assert a road through Dire Maul walls.","Concentrated silithid/nest and ooze-covered nodes can belong to caves. Cave clears are optional excursions, not invisible chords in the surface circuit."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide","https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="feralas-herbs",["zone"]="Feralas",["mapID"]=1444,["kind"]="Herbalism",["title"]="Central and eastern herb belt",["materials"]={"Sungrass","Khadgar's Whisker","Goldthorn","Purple Lotus","Golden Sansam","Liferoot"},["points"]={{72,43},{77,42},{82,44},{85,48},{84,53},{81,57},{77,60},{72,62},{69,64},{66,67},{62,69},{58,70},{54,69},{51,66},{49,62},{48,58},{49,54},{51,51},{54,49},{58,47},{62,44},{66,43},{69,43}},["uncertainSegments"]={8,9,16,17},["notes"]={"A mainland regional circuit for the central/eastern herb belt; the islands and Dire Maul interior are excluded.","The High Wilderness rim and western corridor require a ground-access check; this is not an island or dungeon route.","Camp Mojache is skirted rather than used as a mandatory stop. Coverage is sourced from 683 typed herb-site records."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/357.jpg","https://www.wow-professions.com/forever/herbalism-leveling-guide"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-winterspring-surface",["zone"]="Winterspring",["mapID"]=1452,["kind"]="Mining",["title"]="Northern valley and central ridges",["materials"]={"Thorium Ore","Mithril Ore","Truesilver Ore","Gold Ore"},["points"]={{62,38},{66,34},{67,27},{64,20},{59,16},{53,14},{49,17},{47,23},{46,28},{40,31},{35,34},{32,39},{35,43},{40,44},{46,43},{49,45},{52,49},{54,54},{57,59},{61,62},{65,60},{67,55},{68,48},{66,43}},["uncertainSegments"]={7,8,9,14,15,16},["notes"]={"Combines the northern and central playable valleys with an explicit eastern return. The line does not descend into Darkwhisper Gorge.","Ridge skirts west of Starfall and near Mazthoril need native terrain checks; no cliff shortcut or cave interior is claimed.","The guide identifies southern gorge/elite branches as a separate risk. Recorded southern nodes remain visible even though this surface proposal leaves them off the circuit."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide","https://www.wow-professions.com/classic/thorium-ore-farming","https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="winterspring-herbs",["zone"]="Winterspring",["mapID"]=1452,["kind"]="Herbalism",["title"]="Snowfield and hill-foot herb circuit",["materials"]={"Icecap","Mountain Silversage"},["points"]={{61,32},{58,28},{56,23},{54,18},{54,14},{58,13},{62,16},{65,21},{66,28},{68,35},{68,42},{68,49},{66,56},{64,62},{61,65},{58,63},{55,59},{53,53},{51,48},{47,45},{42,45},{38,48},{34,48},{30,45},{33,42},{38,41},{43,39},{48,37},{53,36},{57,34}},["uncertainSegments"]={1,2,25,26},["notes"]={"Searches open snowfields for Icecap and accessible hill feet for Mountain Silversage.","Stays east/south of the Starfall Village center and north of Darkwhisper Gorge. Frostsaber approaches and the western valley connector still need a native travel check.","592 typed herb-site records support the zone choice. Rare Black Lotus records are incidental, with no guaranteed availability or measured yield claim."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/618.jpg","https://www.wow-professions.com/forever/herbalism-leveling-guide","https://www.wow-professions.com/farming/icecap-farming"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-burning-steppes-surface",["zone"]="Burning Steppes",["mapID"]=1428,["kind"]="Mining",["title"]="Open-plains and foothill circuit",["materials"]={"Thorium Ore","Mithril Ore","Dark Iron Ore","Truesilver Ore","Gold Ore"},["points"]={{35,36},{40,30},{49,27},{58,29},{66,31},{71,35},{74,43},{80,48},{81,55},{76,61},{70,66},{63,64},{56,65},{50,62},{43,63},{36,67},{28,67},{23,64},{20,58},{18,51},{20,47},{25,50},{30,54},{34,50},{35,43}},["uncertainSegments"]={0,1,2,3,20,21,22,23,24},["notes"]={"A broad closed circuit through the exterior plains and ridge feet. It excludes the Blackrock Mountain lava ring and does not route into a dungeon.","Dreadmaul and the caves are optional mob-heavy excursions. Local lava cracks and the western Blackrock foothill skirt require a native pass before activation.","Dark Iron records are retained as supported node information; this proposal does not claim every Dark Iron site is reachable from this surface line."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide","https://www.wow-professions.com/classic/thorium-ore-farming","https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="burning-steppes-herbs",["zone"]="Burning Steppes",["mapID"]=1428,["kind"]="Herbalism",["title"]="Open valley herb circuit",["materials"]={"Dreamfoil","Golden Sansam","Mountain Silversage","Sungrass"},["points"]={{42,37},{48,34},{54,34},{60,35},{66,37},{72,39},{77,43},{79,48},{79,54},{77,59},{72,61},{67,60},{62,59},{57,60},{52,62},{47,63},{42,61},{37,59},{32,57},{28,54},{27,51},{30,49},{35,50},{39,47},{41,42}},["uncertainSegments"]={3,4,19,20},["notes"]={"Uses the central open valley, excluding the Blackrock Mountain/lava interior and the southeastern town center.","Northern ruins frontage and the western mountain-foot connector need a ground/hostile-patrol check.","311 typed herb-site records support the plant distribution; no respawn or per-hour efficiency is inferred."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/46.jpg","https://www.wow-professions.com/forever/herbalism-leveling-guide"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-riverglades-west",["zone"]="Riverglades",["mapID"]=2548,["kind"]="Mining",["title"]="Western foothills and southern plains",["materials"]={"Iron Ore","Mithril Ore","Tin Ore","Gold Ore","Silver Ore","Truesilver Ore"},["points"]={{28,45},{31,41},{36,42},{39,47},{40,52},{38,57},{38,64},{41,70},{44,77},{41,83},{35,81},{30,75},{26,68},{24,60},{23,53},{24,48}},["uncertainSegments"]={0,1,2,3,13,14,15},["notes"]={"Keeps one regional loop on the western bank. It makes no unverified bridge, ford or swim crossing and keeps the Sunnyglade settlement center outside the line.","The Twilight Shroud fringe and western foothill return are provisional access segments. The map and recorded ore locations support a corridor draft, not its walkability or guard safety.","There is no saved Riverglades Mining spine in GF. This is a new map-reviewed proposal; exact town factions, cave interiors and efficiency remain unmeasured."},["sourceURLs"]={"https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="riverglades-herbs",["zone"]="Riverglades",["mapID"]=2548,["kind"]="Herbalism",["title"]="Eastern bank herb circuit",["materials"]={"Kingsblood","Liferoot","Khadgar's Whisker","Goldthorn","Wild Steelbloom"},["points"]={{65,35},{70,30},{75,25},{80,24},{84,28},{86,33},{86,39},{83,44},{79,48},{76,52},{77,57},{75,62},{71,67},{66,70},{61,73},{56,76},{52,76},{50,73},{50,68},{52,63},{54,59},{56,55},{58,51},{61,47},{63,42},{63,38}},["uncertainSegments"]={0,8,9,10,22,23},["notes"]={"An eastern-bank regional draft, avoiding invented crossings of the main river.","The northern hill approach and Powderfuse/Rogmar frontage require ground-access and local faction checks. No town is assumed friendly.","Sunnyglade and the southern keep centers are not mandatory stops. Coastal Stranglekelp dives are optional rather than a required land-circuit leg.179 typed herb-site records support distribution; western-bank mining is separate."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/16591.jpg"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-eastern-plaguelands-west-central",["zone"]="Eastern Plaguelands",["mapID"]=1423,["kind"]="Mining",["title"]="Western and central surface circuit",["materials"]={"Thorium Ore","Mithril Ore","Truesilver Ore","Gold Ore"},["points"]={{17,64},{15,55},{12,44},{10,33},{14,26},{19,21},{24,20},{30,24},{35,29},{39,26},{45,24},{49,20},{54,21},{58,27},{60,34},{56,40},{57,48},{61,55},{58,59},{54,61},{49,61},{45,64},{40,64},{36,65},{31,65},{25,67},{20,69}},["uncertainSegments"]={1,2,3,7,8,9,10,14,15,16,17},["notes"]={"Uses a western/central regional circuit with a complete southern return. The eastern Scarlet/Tyr's Hand/New Avalon region and the northern Zul'Mashar spur stay outside the default line.","This is a cleaner surface alternative to the existing 50-point winding trace, rather than a claim that all EPL nodes fit one accessible loop.","Plaguewood ridge openings and the Corin's Crossing skirt need in-world checks; the southern return stays north of the central lake instead of drawing through water. Ordinary mobs can still be encountered. Recorded eastern nodes remain on the coverage layer."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide","https://www.wow-professions.com/classic/thorium-ore-farming","https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="eastern-plaguelands-herbs",["zone"]="Eastern Plaguelands",["mapID"]=1423,["kind"]="Herbalism",["title"]="Western and central herb circuit",["materials"]={"Plaguebloom","Dreamfoil","Arthas' Tears","Golden Sansam","Sungrass","Mountain Silversage"},["points"]={{45,64},{39,67},{32,68},{25,67},{19,64},{15,59},{12,53},{12,47},{14,41},{17,35},{21,30},{27,26},{33,25},{40,26},{47,29},{54,32},{59,37},{62,43},{61,49},{57,52},{55,57},{53,62},{49,65}},["uncertainSegments"]={9,10,14,15},["notes"]={"A broad western/central herb search, leaving Stratholme, Zul Mashar and the southeastern Scarlet/New Avalon approaches outside the circuit.","The Plaguewood approach and northeastern ridge connector need a native ground check; undead camps and patrols remain possible.","935 typed herb-site records support the zone. Rare Black Lotus records are incidental rather than a guarantee."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/139.jpg","https://www.wow-professions.com/forever/herbalism-leveling-guide"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"}}
+
+R.ReviewedCircuits=reviewedCircuits
+R.RequireConnectedRouteChoice=true
+local byID={};for _,ref in ipairs(reviewedCircuits)do byID[ref.id]=ref end
+local function step()if R.RoutePreparationStep then R.RoutePreparationStep()end end
+local function finite(n)return type(n)=='number'and n==n and n>-math.huge and n<math.huge end
+local function coordinate(n)return finite(n)and n>=0 and n<=100 end
+local function same(a,b)return a and b and math.abs(a[1]-b[1])<1e-8 and math.abs(a[2]-b[2])<1e-8 end
+local function cross(a,b,c)return (b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1])end
+local function on(a,b,c)
+ return math.abs(cross(a,b,c))<=1e-8 and c[1]>=math.min(a[1],b[1])-1e-8 and c[1]<=math.max(a[1],b[1])+1e-8
+  and c[2]>=math.min(a[2],b[2])-1e-8 and c[2]<=math.max(a[2],b[2])+1e-8
+end
+local function conflict(a,b,c,d)
+ return cross(a,b,c)*cross(a,b,d)<-1e-8 and cross(c,d,a)*cross(c,d,b)<-1e-8
+  or on(a,b,c)or on(a,b,d)or on(c,d,a)or on(c,d,b)
+end
+function R.ValidateCircuitGeometry(points,mode)
+ if type(points)~='table'or #points==0 or #points>256 then return false,'Invalid circuit size.' end
+ local count=mode=='loop'and #points or #points-1
+ if mode=='loop'and #points<3 then return false,'A circuit needs a return leg.'end
+ for i,p in ipairs(points)do if type(p)~='table'or not coordinate(p[1])or not coordinate(p[2])then return false,'Invalid map coordinate.'end end
+ for i=1,count do
+  step();local a,b=points[i],points[i%#points+1]
+  if same(a,b)then return false,'The circuit contains an empty leg.'end
+  for j=i+1,count do
+   if j~=i+1 and not(mode=='loop'and i==1 and j==count)then
+    if conflict(a,b,points[j],points[j%#points+1])then return false,'The circuit crosses or retraces itself.'end
+   end
+  end
+ end
+ return true
+end
+function R.CircuitGeometryAllowed(ref)
+ if type(ref)~='table'then return false end
+ local mode=ref.mode or'loop'
+ if type(ref.points)=='table'and #ref.points<3 and mode=='loop'then mode='open'end
+ return R.ValidateCircuitGeometry(ref.points,mode)
+end
+local function distance(a,b)return math.sqrt((a[1]-b[1])^2+(a[2]-b[2])^2)end
+local function projection(p,a,b)
+ local dx,dy=b[1]-a[1],b[2]-a[2];local den=dx*dx+dy*dy
+ local t=den>0 and math.max(0,math.min(1,((p[1]-a[1])*dx+(p[2]-a[2])*dy)/den))or 0
+ return distance(p,{a[1]+t*dx,a[2]+t*dy})
+end
+local function supports(ref,m)
+ for _,name in ipairs(ref.materials)do
+  if name==m.name then return true end
+  -- Legacy exact stone/gem targets keep their typed source qualification.
+  for _,parent in ipairs(R.materials)do if parent.name==name then
+   for _,child in ipairs(R.Byproducts(parent))do if child.id==m.id then return true end end
+  end end
+ end
+ return false
+end
+local function sourceAllowed(source,kind,faction)
+ return source and source.provenance~='Bundled route'and source.isInferredAssociation~=true and source.routeEligible~=false
+  and(not source.faction or source.faction==faction)and coordinate(source.x)and coordinate(source.y)
+  and(source.sourceKind==kind or source.kind==(kind=='Mining'and'mine'or'herb'))
+end
+local function approach(map,points,p)
+ local start,cost,rank=1,nil,nil
+ for i,point in ipairs(points)do
+  local candidate,native
+  if p and C.WorldPosition then
+   local a,x,y=C.WorldPosition(map,point[1],point[2]);local b,px,py=C.WorldPosition(p.mapID,p.x*100,p.y*100)
+   if a and a==b and finite(x)and finite(y)and finite(px)and finite(py)then candidate=math.sqrt((x-px)^2+(y-py)^2);native=true end
+  end
+  if not candidate and p and p.mapID==map then candidate=distance(point,{p.x*100,p.y*100})*100 end
+  local value=(candidate or 16000)+(p and p.mapID~=map and 4000 or 0)
+  if not rank or value<rank then start,cost,rank=i,native and candidate or nil,value end
+ end
+ return start,cost,rank
+end
+function R.ReviewedCircuitChoice(zone,materials,p,level,faction)
+ if not zone or not zone.mapID or #materials==0 then return end
+ local info=C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(zone.mapID)
+ if info and(info.mapType and info.mapType~=3 or info.name and info.name~=zone.name)then return end
+ for _,base in ipairs(reviewedCircuits)do
+  step()
+  if base.mapID==zone.mapID and base.zone==zone.name and(not base.faction or base.faction==faction)then
+   local valid=R.ValidateCircuitGeometry(base.points,'loop')
+   local coverage,ids,required,sourceCount,totalQuality,measured={}, {}, {}, 0,0,false
+   for _,m in ipairs(materials)do
+    if not supports(base,m)then valid=false;break end
+    local nearest,gap,count=nil,nil,0
+    for _,source in ipairs(zone.items[m.id]or{})do
+     step()
+     if sourceAllowed(source,base.kind,faction)then
+      local pnt={source.x,source.y};local closest
+      for i,a in ipairs(base.points)do
+       local d=projection(pnt,a,base.points[i%#base.points+1]);if not closest or d<closest then closest=d end
+      end
+      -- Corridor association is an approach allowance, never a new source or a
+      -- claim that the authored line itself runs through every recorded spawn.
+      if closest<=6 then
+       count=count+1
+       if not gap or closest<gap then nearest,gap=source,closest end
+      end
+     end
+    end
+    if not nearest then valid=false;break end
+    coverage[m.id]='spine';ids[#ids+1]=m.id;sourceCount=sourceCount+count
+    local node=nearest.nodeID and F.meta[nearest.nodeID]
+    required[base.kind]=math.max(required[base.kind]or 0,m.skill or 1,nearest.skill or node and node.skill or 1)
+    -- This remains the existing planner's conservative estimate, with no new
+    -- drop-rate, spawn-rate, yield, or terrain-ease assertion.
+    local quality,recorded=R.ReviewedSourceQuality(nearest,level)
+    totalQuality=totalQuality+quality*(1+math.min(count,12)/12);measured=measured or recorded
+   end
+   if valid then
+    local points={};local travel=0
+    for i,pnt in ipairs(base.points)do points[i]={pnt[1],pnt[2]};travel=travel+distance(pnt,base.points[i%#base.points+1])end
+    local start,cost,rank=approach(base.mapID,points,p)
+    local ref={};for k,v in pairs(base)do ref[k]=v end
+    table.sort(ids);ref.points=points;ref.coverage=coverage;ref.coveredItemIDs=ids
+    ref.traced=true;ref.preserveStops=true;ref.hybrid=true;ref.minLevel=1
+    ref.minSkill=1;ref.maxSkill=300;ref.spurs={};ref.sourceReference=base
+    ref.spine={points=base.points,mode='loop',provenance='Owner-reviewed authored regional circuit'}
+    ref.provenance='Owner-reviewed authored regional circuit; terrain unverified'
+    return {mapID=base.mapID,materials=materials,start=start,cost=cost,measured=measured,
+     reference=ref,routeKind='reviewed-circuit',styleLabel='Regional circuit',requiredSkills=required,
+     score=totalQuality/(1+travel/24+(rank or 16000)/18000),qualifiedSourceCount=sourceCount}
+   end
+  end
+ end
+end
+local oldHybrid=R.HybridChoice
+function R.HybridChoice(zone,materials,p,level,faction)
+ local choice=R.ReviewedCircuitChoice(zone,materials,p,level,faction)or oldHybrid(zone,materials,p,level,faction)
+ if choice and not choice.reference.reviewedCircuit then
+  local ref=choice.reference;local base=ref.spine or ref
+  if #base.points<3 then
+   if (ref.mode or'loop')=='loop'then ref.mode='open';base.mode='open'end
+   choice.styleLabel='Local farming area';choice.localFarm=true
+  end
+ end
+ return choice
+end
+local oldValidate=R.ValidateRouteChoice
+function R.ValidateRouteChoice(choice,materials,level,faction)
+ local valid,why=oldValidate(choice,materials,level,faction);if not valid then return valid,why end
+ local ref=choice.reference
+ if ref.reviewedCircuit then
+  local base=byID[ref.id]
+  if not base or base.revision~=ref.revision or base.mapID~=choice.mapID or #base.points~=#ref.points then return false,'Choose the reviewed circuit again.'end
+  if base.faction and base.faction~=faction then return false,'This reviewed circuit is not available to your faction.'end
+  for _,material in ipairs(materials)do if not supports(base,material)then return false,'This reviewed circuit does not cover the full selection.'end end
+  for i,p in ipairs(base.points)do if not same(p,ref.points[i])then return false,'Circuit geometry changed. Choose the route again.'end end
+  return R.ValidateCircuitGeometry(ref.points,'loop')
+ end
+ -- Validate the underlying loop, keeping deliberate optional approach spurs
+ -- distinguishable from a crossing in the saved base circuit.
+ local base=ref.spine or ref
+ return R.ValidateCircuitGeometry(base.points,base.mode or ref.mode or'loop')
+end
+local oldMatch=R.MatchZones
+function R.MatchZones(index,materials,p,level,faction)
+ local choices,overlap=oldMatch(index,materials,p,level,faction)
+ local filtered={}
+ for _,choice in ipairs(choices)do
+  step();local ref=choice.reference
+  if choice.routeKind=='generated'and #ref.points>0 and #ref.points<3 then ref.mode='open';choice.localFarm=true;choice.styleLabel='Local farming area'end
+  if choice.start and R.CircuitGeometryAllowed(ref.spine or ref)then
+   if choice.routeKind=='generated'then
+    -- Small generated clusters are local farms, not broad zone circuits.
+    local minX,maxX,minY,maxY=100,0,100,0
+    for _,point in ipairs(ref.points)do minX=math.min(minX,point[1]);maxX=math.max(maxX,point[1]);minY=math.min(minY,point[2]);maxY=math.max(maxY,point[2])end
+    if math.max(maxX-minX,maxY-minY)<12 then choice.styleLabel='Local farming area';choice.localFarm=true end
+   end
+   filtered[#filtered+1]=choice
+  end
+ end
+ return filtered,overlap
+end
+local oldRecommendations=R.RecommendRouteChoices
+function R.RecommendRouteChoices(choices,materials,p,level,faction)
+ local result=oldRecommendations(choices,materials,p,level,faction)
+ for _,row in ipairs(result)do
+  if row.choice.reference.reviewedCircuit then
+   row.reason='Regional circuit. Dashed passes need a terrain check; follow accessible ground.'
+   if #row.choice.reference.areas>0 then row.reason=row.reason..' Cave farm is an optional area.'end
+  elseif row.choice.localFarm then row.reason='Compact local farm; no broad regional circuit is mapped here.'end
+ end
+ return result
+end
+
+-- One pooled renderer serves recommendation previews and the native map. Gold
+-- strokes with dark outlines stay readable alongside unchanged numbered pins.
+local function style(line,r,g,b,a,thickness)
+ if line.SetColorTexture then line:SetColorTexture(r,g,b,a)else N.BronzeWire(line);if line.SetVertexColor then line:SetVertexColor(r,g,b,a)end end
+ line:SetThickness(thickness)
+end
+local function ends(line,owner,x1,y1,x2,y2)
+ line:SetStartPoint('TOPLEFT',owner,x1,y1);line:SetEndPoint('TOPLEFT',owner,x2,y2);line:Show()
+end
+local function hidden(pool,first)for i=first or 1,#pool do pool[i]:Hide()end end
+local function uncertain(ref,from,to)
+ if not ref or not ref.reviewedCircuit then return false end
+ local points=ref.points
+ for i,a in ipairs(points)do local b=points[i%#points+1]
+  if same(a,from)and same(b,to)or same(a,to)and same(b,from)then
+   for _,edge in ipairs(ref.uncertainSegments)do if edge==i-1 then return true end end
+   return false
+  end
+ end
+ return false
+end
+local function render(owner,state,points,mode,ref,width,height,level,strata)
+ state.edges=state.edges or{};state.arrows=state.arrows or{}
+ if not owner.CreateLine then hidden(state.edges);hidden(state.arrows);return nil end
+ local count=mode=='loop'and #points or math.max(0,#points-1)
+ local total,travel=0,{}
+ for i=1,count do
+  local a,b=points[i],points[i%#points+1]
+  local dx,dy=(b[1]-a[1])*width/100,-(b[2]-a[2])*height/100
+  local length=math.sqrt(dx*dx+dy*dy)
+  if not finite(length)or length<.000001 then hidden(state.edges);hidden(state.arrows);state.count=0;return 0 end
+  total=total+length;travel[i]=length
+  local edge=state.edges[i]
+  if not edge then
+   edge=CreateFrame('Frame',nil,owner);edge:EnableMouse(false);edge:SetAllPoints(owner)
+   edge.halo=edge:CreateLine(nil,'ARTWORK');style(edge.halo,.05,.025,.01,.94,6)
+   edge.line=edge:CreateLine(nil,'OVERLAY');style(edge.line,1,.76,.22,1,3)
+   edge.pieces={};state.edges[i]=edge
+  end
+  edge:SetParent(owner);edge:SetAllPoints(owner);edge:SetFrameStrata(strata);edge:SetFrameLevel(level)
+  local x1,y1,x2,y2=a[1]*width/100,-a[2]*height/100,b[1]*width/100,-b[2]*height/100
+  ends(edge.halo,edge,x1,y1,x2,y2);ends(edge.line,edge,x1,y1,x2,y2)
+  local n=0;edge.uncertain=uncertain(ref,a,b)
+  if edge.uncertain and length>0 then
+   edge.line:Hide()
+   for offset=0,length,14 do
+    n=n+1;local piece=edge.pieces[n]
+    if not piece then piece=edge:CreateLine(nil,'OVERLAY');style(piece,1,.76,.22,1,3);edge.pieces[n]=piece end
+    local t1,t2=offset/length,math.min(length,offset+8)/length
+    ends(piece,edge,x1+(x2-x1)*t1,y1+(y2-y1)*t1,x1+(x2-x1)*t2,y1+(y2-y1)*t2)
+   end
+  end
+  for j=n+1,#edge.pieces do edge.pieces[j]:Hide()end
+  edge.from=a;edge.to=b;edge:Show()
+ end
+ hidden(state.edges,count+1)
+ local arrows=ref and ref.reviewedCircuit and math.min(5,math.floor(total/90))or 0
+ for i=1,arrows do
+  local target=total*(i-.45)/arrows;local sum,index=0,1
+  while index<count and sum+travel[index]<target do sum=sum+travel[index];index=index+1 end
+  local a,b=points[index],points[index%#points+1];local length=travel[index]
+  local t=length>0 and(target-sum)/length or .5
+  local dx,dy=(b[1]-a[1])*width/100,-(b[2]-a[2])*height/100
+  local ux,uy=dx/length,dy/length;local x,y=(a[1]+(b[1]-a[1])*t)*width/100,-(a[2]+(b[2]-a[2])*t)*height/100
+  local arrow=state.arrows[i]
+  if not arrow then
+   arrow=CreateFrame('Frame',nil,owner);arrow:EnableMouse(false);arrow:SetAllPoints(owner);arrow.lines={}
+   for j=1,4 do arrow.lines[j]=arrow:CreateLine(nil,j<=2 and'ARTWORK'or'OVERLAY');style(arrow.lines[j],j<=2 and .05 or 1,j<=2 and .025 or .76,j<=2 and .01 or .22,1,j<=2 and 6 or 3)end
+   state.arrows[i]=arrow
+  end
+  arrow:SetParent(owner);arrow:SetAllPoints(owner);arrow:SetFrameStrata(strata);arrow:SetFrameLevel(level+1)
+  for j=1,2 do local sign=j==1 and -1 or 1;local tx,ty=x-ux*9-uy*sign*5,y-uy*9+ux*sign*5
+   ends(arrow.lines[j],arrow,x,y,tx,ty);ends(arrow.lines[j+2],arrow,x,y,tx,ty)
+  end
+  arrow:Show()
+ end
+ hidden(state.arrows,arrows+1);state.count=count
+ return count
+end
+function R.DrawReviewedCircuit(card,ref,width,height)
+ card.circuitInk=card.circuitInk or{}
+ if not ref.reviewedCircuit then hidden(card.circuitInk.edges or{});hidden(card.circuitInk.arrows or{});return end
+ for _,line in ipairs(card.lines)do line:Hide()end
+ render(card.plot,card.circuitInk,ref.points,ref.mode,ref,width,height,card.plot:GetFrameLevel(),card.plot:GetFrameStrata())
+end
+function V.DrawRoute(canvas,map)
+ local route=F.route;local steps=route and route.steps
+ V.circuitInk=V.circuitInk or{};V.routeSegments=V.circuitInk.edges or{}
+ local function clear()hidden(V.circuitInk.edges or{});hidden(V.circuitInk.arrows or{});V.routeLayout=nil;V.routeReport=nil end
+ if not canvas or not steps or #steps<2 or not steps[1].destination or steps[1].destination.mapID~=map then clear();return end
+ local width,height=canvas:GetWidth(),canvas:GetHeight();if width<=0 or height<=0 then clear();return end
+ local strata,level=canvas:GetFrameStrata(),canvas:GetFrameLevel()+4
+ local ref=route.reference;local mode=ref and(ref.mode or'loop')or'open';local layout=V.routeLayout
+ if layout and layout.route==route and layout.canvas==canvas and layout.width==width and layout.height==height and layout.strata==strata
+  and layout.level==level and layout.reference==ref and layout.mode==mode then return end
+ local points={}
+ for _,row in ipairs(steps)do local d=row.destination
+  if not d or d.mapID~=map or not coordinate(d.x)or not coordinate(d.y)then clear();return end
+  points[#points+1]={d.x,d.y}
+ end
+ -- Start rotates the waypoint order. Match uncertainty by coordinates, so the
+ -- same accepted geometry and return leg appear in every route view.
+ local count=render(canvas,V.circuitInk,points,mode,ref,width,height,level,strata)
+ V.routeSegments=V.circuitInk.edges or{}
+ if not count then V.routeReport='Native map lines unavailable on this client';V.routeLayout=nil;return end
+ V.routeLayout={route=route,canvas=canvas,width=width,height=height,strata=strata,level=level,reference=ref,mode=mode}
+ V.routeReport=string.format('Map %d: %d native segments%s',map,count,ref and ref.reviewedCircuit and'; regional circuit; dashed passes unverified'or'')
+end
+end
+end
