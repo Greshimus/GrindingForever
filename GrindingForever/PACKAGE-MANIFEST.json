@@ -83,8 +83,8 @@
       "SHA256": "3655586F85AFCB78B569367003221EA364D04575CC483F7E32BC970BBB6088E0"
     },
     "Main.lua": {
-      "Bytes": 1212031,
-      "SHA256": "76467D5837A645DD72DC26F0F7A72054315FE0905726A5AB482BB83B212A7D31"
+      "Bytes": 1215924,
+      "SHA256": "B54900DAF48001D4F716D112B3416F8C12E3DEADB710655AF9A8A689676075A9"
     },
     "Media/BannerEnamelButton.tga": {
       "Bytes": 8388626,
@@ -1135,6 +1135,7 @@
     "ApprovedCleanCircuitCount": 15,
     "NativeTravelValidation": false,
     "GuideVendorHitchFix": true,
-    "ScopedResourceReconciliation": true
+    "ScopedResourceReconciliation": true,
+    "QuestAndGatheringSourceHotpaths": true
   }
 }

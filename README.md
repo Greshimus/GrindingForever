@@ -40,6 +40,7 @@ These corridors have been reviewed on the map and checked geometrically; none ha
 - Nearby vendor checks and guide refreshes reuse unchanged catalogue lookups, coordinates and window geometry. Current quest, skill, stock, affordability and learned-recipe checks remain active.
 - Background guide planning and vendor checks avoid repeated full work when relevant inputs remain unchanged, retaining current priorities and dynamic eligibility.
 - Guide ordering passes share personal resource-source reconciliation within one synchronous refresh. Later refreshes and standalone source queries still read current observations.
+- Quest building and gathering-source lookup avoid repeated catalogue and geometry work while retaining current guide decisions, source eligibility and source freshness.
 - Clicking Farming again closes the material chooser or route-options window while retaining selected materials and the active route.
 - Approved Ragefire Chasm and Temple artwork, map controls, floor selection and source credits are included. Indoor player projection remains limited to usable client APIs and verified projection metadata.
 

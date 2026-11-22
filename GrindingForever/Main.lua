@@ -5039,9 +5039,18 @@ function Q.Build(s)
    (procedures and procedures.SuggestPickup(id) or
     (q.type or 0)==0 and (q.level or q.min_level)<=s.level+2)
  end
+ local function pickupPossible(id,q)
+  return not hasActiveAtGiver(q)and(itemOffers[id]or prepCandidates[id]or canSuggestPickup(id,q))
+ end
  local function emit(id,remote)
   if not Q.SeasonalAvailable(id) then return end
-  local q=D.quests[id];local live=qs(id,s)
+  local q=D.quests[id];local pickup
+  -- A complete live log already identifies accepted quests. Reject inert
+  -- catalogue pickups before allocating a fallback quest-state record.
+  if q and id~=97583 and s.questLogAvailable==true and not(s.quests[id]and s.quests[id].inLog)then
+   pickup=pickupPossible(id,q);if not pickup then return end
+  end
+  local live=qs(id,s)
   if not q then
    if live.inLog then
     local title=live.title or ('quest '..id)
@@ -5052,6 +5061,12 @@ function Q.Build(s)
     end
    end
    return
+  end
+  -- Unaccepted catalogue entries cannot produce a row unless they are an
+  -- actionable pickup. Avoid walking prerequisites for every future quest in
+  -- the zone; accepted quests and the special live WRIGGLE flow remain intact.
+  if id~=97583 and not live.inLog then
+   if pickup==nil and not pickupPossible(id,q)then return end
   end
   if not Q.Eligible(id,s)then return end
   if id==97583 then
@@ -11405,13 +11420,30 @@ function R.Sources(plan,pos,rows)
  if not next(sources) then return sources end
  local learned=skills()
  local tools={Mining=not learned.Mining or count(2901)>0,Skinning=not learned.Skinning or count(7005)>0}
- for _,node in ipairs(R.ZoneNodes(pos))do
-  local list=sources[node.item]
-  local skill=list and learned[node.kind]
-  local yards=skill and tools[node.kind]~=false and skill.rank>=node.skill and distance(pos,node.location)
-  if yards and yards<=100 then
-   sources[node.item][#sources[node.item]+1]={nearby=true,distance=yards,learned=true,eligible=true,name=node.location.name,location=node.location,kind=node.kind,fishing=node.kind=='Fishing' and skill.cap and skill.rank<skill.cap}
+ local token=E.snapshotScope and E.snapshotToken
+ local keys={};for id in pairs(plan.needs)do keys[#keys+1]=id end;table.sort(keys)
+ local parts={table.concat(keys,','),tostring(tools.Mining),tostring(tools.Skinning)}
+ for _,kind in ipairs({'Mining','Herbalism','Fishing','Skinning'})do local skill=learned[kind];parts[#parts+1]=kind..':'..tostring(skill and skill.rank)..':'..tostring(skill and skill.cap)end
+ local coverageOwner,coverageVersion=read(F and F.CoverageVersion)
+ local signature=table.concat(parts,';');local memo=R.sourceGeometry
+ local hit=token and memo and memo.token==token and memo.mapID==(pos and pos.mapID)and memo.x==(pos and pos.x)and memo.y==(pos and pos.y)
+  and memo.signature==signature and memo.epoch==R.epoch and memo.nodes==R.ZoneNodes and memo.distance==E.Distance and memo.world==E.World
+  and memo.coverageOwner==coverageOwner and memo.coverageVersion==coverageVersion and memo.coverageProvider==(F and F.CoverageVersion)
+  and memo.guideProvider==(F and F.GuideResourcePoints)and memo.pointProvider==(F and F.ResourcePoints)
+ local nearby
+ if hit then nearby=memo.nearby else
+  nearby={}
+  for _,node in ipairs(R.ZoneNodes(pos,plan.needs))do
+   local skill=sources[node.item]and learned[node.kind]
+   local yards=skill and tools[node.kind]~=false and skill.rank>=node.skill and distance(pos,node.location)
+   if yards and yards<=100 then nearby[#nearby+1]={node=node,distance=yards,fishing=node.kind=='Fishing'and skill.cap and skill.rank<skill.cap}end
   end
+  R.sourceGeometry=token and{token=token,mapID=pos and pos.mapID,x=pos and pos.x,y=pos and pos.y,signature=signature,epoch=R.epoch,
+   nodes=R.ZoneNodes,distance=E.Distance,world=E.World,nearby=nearby,coverageOwner=coverageOwner,coverageVersion=coverageVersion,
+   coverageProvider=F and F.CoverageVersion,guideProvider=F and F.GuideResourcePoints,pointProvider=F and F.ResourcePoints}or nil
+ end
+ for _,entry in ipairs(nearby)do local node=entry.node
+  sources[node.item][#sources[node.item]+1]={nearby=true,distance=entry.distance,learned=true,eligible=true,name=node.location.name,location=node.location,kind=node.kind,fishing=entry.fishing}
  end
  return sources
 end
@@ -12743,12 +12775,12 @@ local function has(mask,flag)return math.floor((mask or 0)/flag)%2>=1 end
 local function maskOr(a,b)local value,bit=0,1;while a>0 or b>0 do if a%2>=1 or b%2>=1 then value=value+bit end;a=math.floor(a/2);b=math.floor(b/2);bit=bit*2 end;return value end
 local function data()return ns.ForeverCatalog and ns.ForeverCatalog.resourceLocations end
 local function ids(values)if type(values)=='number'then return{values}elseif type(values)=='table'then return values end;return{}end
-local cache={};local owner;local knownNames={}
+local cache,guideCache={},{};local owner;local knownNames={}
 F.CoverageStats={mapBuilds=0,sourceBuilds=0,sourceQueries=0,markerBuilds=0,markerPaints=0}
 local function prepare()
  local d=data();if not d then return end
  if owner~=d then
-  owner=d;cache={};knownNames={};F.resourceTypeNames={};F.knownAlternatives={};F.resourceRevision=(F.resourceRevision or 0)+1
+  owner=d;cache={};guideCache={};knownNames={};F.resourceTypeNames={};F.knownAlternatives={};F.resourceRevision=(F.resourceRevision or 0)+1
   for id,t in pairs(d.types or{})do
    knownNames[id]={[t.name]=true}
    if type(t.name)=="string"then local list=F.resourceTypeNames[t.name]or{};F.resourceTypeNames[t.name]=list;list[#list+1]=id end
@@ -12867,26 +12899,34 @@ local function personal()
  if token then personalScope={token=token,owner=owner,observer=G,provider=provider,memory=memory,rows=canonicalRows,version=personalEpoch}end
  return canonicalRows,personalEpoch
 end
-function F.ResourceSites(mapID)
+function F.ResourceSites(mapID,wanted)
  if R.SourcePreparationStats then R.SourcePreparationStats.phase="map sites"end
  local d=prepare();if not d then return nil end
- local live=personal();local version=personalMapVersions[mapID]or 0;local entry=cache[mapID]
+ local live=personal();local version=personalMapVersions[mapID]or 0
+ local queryKey
+ if wanted then local keys={};for id in pairs(wanted)do keys[#keys+1]=id end;table.sort(keys);queryKey=table.concat(keys,',')end
+ local storage=wanted and guideCache or cache;local entry=storage[mapID]
  local foreground=not(R.SourcePreparationActive and R.SourcePreparationActive())
- if foreground then foregroundMaps[mapID]=true end
- if entry and foreground then entry.foreground=true end
- if entry and entry.version==version then return entry.sites end
+ if not wanted and foreground then foregroundMaps[mapID]=true end
+ if entry and foreground and not wanted then entry.foreground=true end
+ if entry and entry.version==version and entry.guideQuery==queryKey then return entry.sites end
  local f=fields(d);local sites,byKey={},{}
+ -- Guide-only queries allocate and sort the requested materials. Full map and
+ -- route consumers keep their complete cache and all shared alternatives.
+ local function addSelected(sites,byKey,x,y,id,t,...)
+  if not wanted or t and wanted[t.itemID]~=nil then add(sites,byKey,x,y,id,t,...)end
+ end
  for _,row in ipairs(d.maps and d.maps[mapID]or{})do if R.SourcePreparationStep then R.SourcePreparationStep()end;
   local id=row[f.nodeTypeID];local t=d.types[id]
-  add(sites,byKey,row[f.x],row[f.y],id,t,row[f.roleMask],row[f.evidenceIDs],row[f.objectIDs])
+  addSelected(sites,byKey,row[f.x],row[f.y],id,t,row[f.roleMask],row[f.evidenceIDs],row[f.objectIDs])
  end
  for _,row in ipairs(d.observations and d.observations[mapID]or{})do if R.SourcePreparationStep then R.SourcePreparationStep()end;
-  local id=row[f.nodeTypeID];add(sites,byKey,row[f.x],row[f.y],id,d.types[id],row[f.roleMask],row[f.evidenceIDs],row[f.objectIDs],{coordinateRole='player-approach',exactNodePosition=false})
+  local id=row[f.nodeTypeID];addSelected(sites,byKey,row[f.x],row[f.y],id,d.types[id],row[f.roleMask],row[f.evidenceIDs],row[f.objectIDs],{coordinateRole='player-approach',exactNodePosition=false})
  end
  local cf=d.catchFields or{itemID=1,mapID=2,x=3,y=4,evidenceID=5,observationID=6,observedUnix=7,quantity=8}
  for _,row in ipairs(d.fishingCatches or{})do if R.SourcePreparationStep then R.SourcePreparationStep()end; if row[cf.mapID]==mapID then
   local item=row[cf.itemID]
-  add(sites,byKey,row[cf.x],row[cf.y],nil,{kind='Fishing',name=E.ItemName(item),itemID=item,skillKnown=false},4,{row[cf.evidenceID]},nil,
+  addSelected(sites,byKey,row[cf.x],row[cf.y],nil,{kind='Fishing',name=E.ItemName(item),itemID=item,skillKnown=false},4,{row[cf.evidenceID]},nil,
    {coordinateRole='player-approach',exactNodePosition=false,observationID=row[cf.observationID],observedUnix=row[cf.observedUnix],evidence='native-fishing-loot'})
  end end
  for _,row in ipairs(live)do if R.SourcePreparationStep then R.SourcePreparationStep()end; if row.mapID==mapID and valid(row.x)and valid(row.y)then
@@ -12898,7 +12938,7 @@ function F.ResourceSites(mapID)
    -- A plain catch never inherits a pool relationship from a nearby marker.
    if row.evidence=='native-fishing-loot'and not row.nodeTypeID and not row.objectID then id=nil;t={kind='Fishing',name=row.name or E.ItemName(row.itemID),itemID=row.itemID,skillKnown=false}end
    local role=row.evidence=='hovered-fishing-pool'and 16 or 4
-   add(sites,byKey,row.x,row.y,id,t,role,nil,row.objectID and{row.objectID}or nil,row)
+   addSelected(sites,byKey,row.x,row.y,id,t,role,nil,row.objectID and{row.objectID}or nil,row)
   end
  end end
  -- Existing named node memory is an approach observation, never a newly
@@ -12913,7 +12953,7 @@ function F.ResourceSites(mapID)
    local old=F.meta[node.sourceNodeID]
    local named=t and type(node.name)=='string'and(knownNames[id]and knownNames[id][node.name]or old and node.name==old.name)
    if named and node.profession==t.kind then
-    add(sites,byKey,p.x,p.y,id,t,2,nil,node.objectID and{node.objectID}or nil,
+    addSelected(sites,byKey,p.x,p.y,id,t,2,nil,node.objectID and{node.objectID}or nil,
      {coordinateRole='player-approach',exactNodePosition=false,evidence='named-node-memory',observedByPlayer=true})
    end
   end
@@ -12927,13 +12967,14 @@ function F.ResourceSites(mapID)
  end end
  -- Compatibility remains scalar. All current coverage consumers use the
  -- alternatives above; no invented coordinates encode additional node types.
- for _,site in ipairs(sites)do if R.SourcePreparationStep then R.SourcePreparationStep()end; for _,alt in ipairs(site.alternatives)do if R.SourcePreparationStep then R.SourcePreparationStep()end; if alt.nodeTypeID then
+ for _,site in ipairs(not wanted and sites or{})do if R.SourcePreparationStep then R.SourcePreparationStep()end; for _,alt in ipairs(site.alternatives)do if R.SourcePreparationStep then R.SourcePreparationStep()end; if alt.nodeTypeID then
   F.known[alt.kind]=F.known[alt.kind]or{};F.known[alt.kind][mapID]=F.known[alt.kind][mapID]or{}
   local coord=math.floor(site.x*100+.5)*1000000+math.floor(site.y*100+.5)*100
   local old=F.known[alt.kind][mapID][coord]
   if not old or alt.nodeTypeID<old then F.known[alt.kind][mapID][coord]=alt.nodeTypeID end
  end end end
- cache[mapID]={sites=sites,byKey=byKey,version=version,points=points,byItem=byItem,foreground=foregroundMaps[mapID]==true};F.knownAlternatives[mapID]=byKey
+ storage[mapID]={sites=sites,byKey=byKey,version=version,points=points,byItem=byItem,foreground=not wanted and foregroundMaps[mapID]==true,guideQuery=queryKey}
+ if not wanted then F.knownAlternatives[mapID]=byKey end
  F.CoverageStats.mapBuilds=F.CoverageStats.mapBuilds+1
  return sites
 end
@@ -12952,6 +12993,14 @@ function F.ResourcePoints(mapID,wanted)
  local list={};for _,id in ipairs(keys)do for _,point in ipairs(entry.byItem[id]or{})do list[#list+1]=point end end
  entry.queryKey,entry.queryPoints=signature,list
  return list
+end
+function F.GuideResourcePoints(mapID,wanted)
+ if not wanted then return F.ResourcePoints(mapID)end
+ local d=prepare();if not d then return nil end
+ personal();local version=personalMapVersions[mapID]or 0;local full=cache[mapID]
+ if full and full.version==version then return F.ResourcePoints(mapID,wanted)end
+ if not F.ResourceSites(mapID,wanted)then return nil end
+ return guideCache[mapID].points
 end
 function F.ResourceAlternatives(mapID,x,y)
  F.ResourceSites(mapID);local entry=cache[mapID];local site=entry and entry.byKey[key(x,y)];return site and site.alternatives or{}
@@ -13088,16 +13137,18 @@ end
 -- representative must never make Tin disappear behind Copper or Silver.
 local Q=ns.QuestGathering and ns.QuestGathering.Runtime
 if Q and Q.ZoneNodes then local previous=Q.ZoneNodes
- Q.ZoneNodes=function(pos)
+ Q.ZoneNodes=function(pos,wanted)
   if not pos or not prepare()then return previous(pos)end
-  local d,version=F.CoverageVersion();local signature=tostring(d)..':'..version
-  if Q.coverageMap==pos.mapID and Q.coverageSignature==signature then return Q.coverageNodes end
+  local d,version=F.CoverageVersion();local keys={};for id in pairs(wanted or{})do keys[#keys+1]=id end;table.sort(keys)
+  local signature=tostring(d)..':'..version..':'..(wanted and table.concat(keys,',')or'all')
+  local provider=wanted and F.GuideResourcePoints or F.ResourcePoints
+  if Q.coverageMap==pos.mapID and Q.coverageSignature==signature and Q.coverageProvider==provider then return Q.coverageNodes end
   local nodes={}
-  for _,point in ipairs(F.ResourcePoints(pos.mapID)or{})do local a=point.alternative
+  for _,point in ipairs((wanted and F.GuideResourcePoints(pos.mapID,wanted)or F.ResourcePoints(pos.mapID))or{})do local a=point.alternative
    if a.itemID and not a.notRecipeReagent and routing(a)then nodes[#nodes+1]={item=a.itemID,kind=a.kind,skill=a.skill or 0,skillKnown=a.skillKnown,
     location={mapID=pos.mapID,x=point.x,y=point.y,name=a.name,coordinateRole=has(a.roleMask,1)and'possible-spawn'or'player-approach'}}end
   end
-  Q.coverageMap,Q.coverageSignature,Q.coverageNodes=pos.mapID,signature,nodes;return nodes
+  Q.coverageMap,Q.coverageSignature,Q.coverageNodes,Q.coverageProvider=pos.mapID,signature,nodes,provider;return nodes
  end
 end
 end)(ADDON,GF)
