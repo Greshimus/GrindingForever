@@ -341,7 +341,8 @@ function E.WithSnapshot(fn,...)
   local value=xs[y];if not value then value={world(map,x,y)};xs[y]=value end;return unpack(value)
  end
  if known then E.Known=function(r)local v=recipeKnowledge[r];if not v then v={known(r)};recipeKnowledge[r]=v end;return v[1]end end
- E.snapshotScope=true;E.Snapshot=function()return state end
+ local snapshotToken=E.snapshotToken
+ E.snapshotScope=true;E.snapshotToken={};E.Snapshot=function()return state end
  E.QuestState=function(id)
   if state.quests[id]then return state.quests[id]end
   if state.completed[id]then return{rewarded=true,inLog=false}end
@@ -366,7 +367,7 @@ function E.WithSnapshot(fn,...)
  end
  local function pack(...)return{n=select('#',...),...}end
  local result=pack(pcall(fn,...))
- E.Snapshot=snapshot;E.QuestState=questState;E.Known=known;E.World=world;E.snapshotScope=nil;E.vendorWorldBase=vendorWorldBase
+ E.Snapshot=snapshot;E.QuestState=questState;E.Known=known;E.World=world;E.snapshotScope=nil;E.snapshotToken=snapshotToken;E.vendorWorldBase=vendorWorldBase
  if not result[1]then error(result[2],0)end
  return unpack(result,2,result.n)
 end
@@ -12794,8 +12795,21 @@ local function observationKey(row)
  for _,id in ipairs(row.possibleObjectIDs or{})do values[#values+1]='object:'..tostring(id)end
  return table.concat(values,'|')
 end
+local personalScope
 local function personal()
- local G=ns.GatheringObserver;local rows,rawVersion=read(G and G.PersonalObservations)
+ local G=ns.GatheringObserver
+ local token=E and E.snapshotScope and E.snapshotToken
+ local provider=G and G.PersonalObservations
+ local memory=G and G.data and G.data.nodes
+ -- Both guide ordering passes ask for the same personal source geometry. Share
+ -- that scan only inside one synchronous snapshot; ordinary source consumers
+ -- and the next refresh continue to see new observations and changed nodes.
+ if token and personalScope and personalScope.token==token and personalScope.owner==owner
+  and personalScope.observer==G and personalScope.provider==provider and personalScope.memory==memory then
+  return personalScope.rows,personalScope.version
+ end
+ personalScope=nil
+ local rows,rawVersion=read(provider)
  rows=type(rows)=='table'and rows or{}
  local byMap,nextRows,nextByKey={},{},{}
  local function remember(map,k)
@@ -12850,6 +12864,7 @@ local function personal()
  end
  if changed then personalEpoch=personalEpoch+1 end
  personalMapSignatures,canonicalRows,canonicalByKey=signatures,nextRows,nextByKey
+ if token then personalScope={token=token,owner=owner,observer=G,provider=provider,memory=memory,rows=canonicalRows,version=personalEpoch}end
  return canonicalRows,personalEpoch
 end
 function F.ResourceSites(mapID)
