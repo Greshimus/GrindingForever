@@ -811,28 +811,33 @@ function E.RecipeOpportunity(r,state,vendorDistances)
  if not itemID then return end
  local candidates,requirements,prices=VendorMemo.Lookup(r,itemID)
  local distanceContext=vendorDistances or{}
- if not next(candidates) or not E.Eligible(r,state) then return end
+ if not next(candidates) then return end
  local key=r.spellID or itemID
  local deferred=E.db and E.db.recipeDeferred and E.db.recipeDeferred[key]
- local best,distance,bestPrice,bestCostText
+ local best,distance,bestPrice,bestCostText,recipeEligible
  local merchant=E.activeRecipeMerchant
  for _,candidate in pairs(candidates)do
   local v=candidate.location
   local npcID=v.npcID
-  local price=prices[npcID] and prices[npcID].value
-  local live=merchant and merchant.npcID==npcID and merchant.items[itemID]
-  if live and live.price~=nil then price=live.price end
-  if not (deferred and deferred.npcID==npcID and not deferred.left)
-     and not (live and (live.stock==0 or live.hasExtendedCost and not live.costText))
-     and recipeVendorAllowed(v,state,requirements[npcID],live)
-     and not (price and num(state.money,0,1e12) and price>state.money) then
-   local yards=vendorDistances and vendorDistances[v]
-   if yards==nil then
-    yards=E.RecipeVendorDistance(state.position,v,distanceContext)or false
-    if vendorDistances then vendorDistances[v]=yards end
-   end
-   if yards and yards<=E.RecipeVendorRadius and (not distance or yards<distance or yards==distance and npcID<best.npcID) then
-    best,distance,bestPrice,bestCostText=v,yards,price,live and live.costText
+  -- Movement polling visits many far-away sources. Reject their cached geometry
+  -- before querying live quest/reputation/seasonal gates; those gates remain live
+  -- for every nearby candidate rather than being cached as an eligible offer.
+  local yards=vendorDistances and vendorDistances[v]
+  if yards==nil then
+   yards=E.RecipeVendorDistance(state.position,v,distanceContext)or false
+   if vendorDistances then vendorDistances[v]=yards end
+  end
+  if yards and yards<=E.RecipeVendorRadius then
+   if recipeEligible==nil then recipeEligible=E.Eligible(r,state)end
+   local price=prices[npcID] and prices[npcID].value
+   local live=merchant and merchant.npcID==npcID and merchant.items[itemID]
+   if live and live.price~=nil then price=live.price end
+   if recipeEligible and not (deferred and deferred.npcID==npcID and not deferred.left)
+      and not (live and (live.stock==0 or live.hasExtendedCost and not live.costText))
+      and recipeVendorAllowed(v,state,requirements[npcID],live)
+      and not (price and num(state.money,0,1e12) and price>state.money)
+      and (not distance or yards<distance or yards==distance and npcID<best.npcID) then
+     best,distance,bestPrice,bestCostText=v,yards,price,live and live.costText
    end
   end
  end
@@ -3475,11 +3480,57 @@ events:SetScript("OnEvent",function(_,event,unit)
 end)
 ns.RegisterMessage("GF_LOADED",updateMini)
 
+local professionDirty=true;local professionElapsed=0
+local planPosition,planIndoors,planDeadline,planRecorded
+-- A successful plan records only its cheap freshness inputs, never a retained
+-- live snapshot. Dirty events still request a complete fresh plan.
+function N.RememberGuidePlan(state)
+ local E=ns.Forever;local now=E.Time();local position=state and state.position
+ planPosition=position and {mapID=position.mapID,x=position.x,y=position.y}or nil
+ planIndoors=E.Call(IsIndoors);planDeadline=nil
+ local function deadline(value)
+  if E.Public(value)and type(value)=='number'and value>=now and(not planDeadline or value<planDeadline)then planDeadline=value end
+ end
+ for _,value in pairs(E.db and E.db.deferred or{})do deadline(value)end
+ for _,camp in ipairs(E.camps or{})do deadline(camp.expires)end
+ -- Cooldowns can become ready without an inventory or skill event. Preserve
+ -- those wakeups without rebuilding the entire guide every thirty seconds.
+ local itemCooldown=C_Item and C_Item.GetItemCooldown or GetItemCooldown
+ local bagItem=C_Container and C_Container.GetContainerItemID or GetContainerItemID
+ local bagSize=C_Container and C_Container.GetContainerNumSlots or GetContainerNumSlots
+ if itemCooldown and bagItem and bagSize then
+  for bag=0,NUM_BAG_SLOTS or 4 do
+   local count=E.Call(bagSize,bag)
+   if E.Public(count)and type(count)=='number'and count>=0 and count<=1000 then
+    for slot=1,count do
+     local id=E.Call(bagItem,bag,slot)
+     if E.Public(id)and type(id)=='number'then
+      local start,duration=E.Call(itemCooldown,id)
+      if E.Public(start)and E.Public(duration)and type(start)=='number'and type(duration)=='number'and duration>1.5 then deadline(start+duration-1.5)end
+     end
+    end
+   end
+  end
+ end
+ for _,feature in ipairs(ns.ForeverFacts and ns.ForeverFacts.campFeatures or{})do
+  local start,duration=E.Call(GetSpellCooldown,feature.spellID)
+  if E.Public(start)and E.Public(duration)and type(start)=='number'and type(duration)=='number'and duration>1.5 then deadline(start+duration)end
+ end
+ planRecorded=true;professionDirty=false;P.dirty=false;elapsed=0
+end
+function N.GuidePlanTimeChanged()
+ return planDeadline~=nil and ns.Forever.Time()>planDeadline
+end
+function N.GuidePlanPositionChanged()
+ if not planRecorded then return true end
+ local E=ns.Forever;local p=E.CurrentPosition()
+ return (p~=nil)~=(planPosition~=nil)or p and(p.mapID~=planPosition.mapID or p.x~=planPosition.x or p.y~=planPosition.y)
+  or E.Call(IsIndoors)~=planIndoors
+end
 function N.RefreshGuidePlan()
  return ns.Forever.WithSnapshot(function()P.Refresh();session:Reconcile();N.Refresh(true)end)
 end
 local professionEvents=CreateFrame("Frame")
-local professionDirty=true;local professionElapsed=0
 for _,event in ipairs({"TRADE_SKILL_DATA_SOURCE_CHANGED","NEW_RECIPE_LEARNED"})do pcall(professionEvents.RegisterEvent,professionEvents,event)end
 professionEvents:SetScript("OnEvent",function()professionDirty=true end)
 local navigationElapsed=0
@@ -3494,9 +3545,10 @@ professionEvents:SetScript("OnUpdate",function(_,delta)
  professionElapsed=professionElapsed+delta
  if professionElapsed<.5 then return end
  elapsed=elapsed+professionElapsed;professionElapsed=0
- if professionDirty or P.dirty or elapsed>=30 then
-  professionDirty=false;P.dirty=false;elapsed=0;N.RefreshGuidePlan()
- end
+ local timed=elapsed>=30
+ if professionDirty or P.dirty or N.GuidePlanTimeChanged()or timed and N.GuidePlanPositionChanged()then
+  N.RefreshGuidePlan()
+ elseif timed then elapsed=0 end
 end)
 
 ns.RegisterMessage("GF_LOGIN",function()P.Refresh();session:Reconcile();N.Refresh()end)
@@ -14127,3 +14179,19 @@ function V.DrawRoute(canvas,map)
 end
 end
 end
+
+-- GF_GUIDE_FRESHNESS_20261121_BEGIN
+;(function(_,ns)
+local P,N=ns.ProfessionGuide,ns.NormalUI
+if not(P and N and N.RememberGuidePlan)then return end
+local refresh=P.Refresh
+local function pack(...)return{n=select('#',...),...}end
+function P.Refresh(...)
+ local result=pack(refresh(...))
+ -- This runs after every planner overlay has completed successfully. Runtime,
+ -- manual and profession refreshes therefore consume the same dirty request.
+ N.RememberGuidePlan(P.character)
+ return unpack(result,1,result.n)
+end
+end)(ADDON,GF)
+-- GF_GUIDE_FRESHNESS_20261121_END

@@ -38,6 +38,7 @@ These corridors have been reviewed on the map and checked geometrically; none ha
 - Quest-source corrections and supported facts remain available across Steps and Journal preparation. Missing information is distinguished from a known negative requirement.
 - Recorded vendor prices in Steps use normal coin denominations, such as 45 silver for a recorded 4,500-copper price. Stored costs and affordability checks are unchanged.
 - Nearby vendor checks and guide refreshes reuse unchanged catalogue lookups, coordinates and window geometry. Current quest, skill, stock, affordability and learned-recipe checks remain active.
+- Background guide planning and vendor checks avoid repeated full work when relevant inputs remain unchanged, retaining current priorities and dynamic eligibility.
 - Clicking Farming again closes the material chooser or route-options window while retaining selected materials and the active route.
 - Approved Ragefire Chasm and Temple artwork, map controls, floor selection and source credits are included. Indoor player projection remains limited to usable client APIs and verified projection metadata.
 
