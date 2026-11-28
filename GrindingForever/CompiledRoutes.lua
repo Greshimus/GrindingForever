@@ -3,7 +3,7 @@ local R, F, K, N = ns.MaterialRoutes, ns.FarmingPlanner, ns.NavigationCompass, n
 local Runtime = GrindingForeverRouteRuntime
 if not (R and F and K and N and Runtime and Runtime.InspectSelection) then return end
 
-local CR = { maxMaterials = 4, revision = "world-routes-20261126.1" }
+local CR = { maxMaterials = 4, revision = "world-routes-20261128.2" }
 ns.CompiledRoutes = CR
 local abs, floor, max, min, sqrt = math.abs, math.floor, math.max, math.min, math.sqrt
 local sort, concat = table.sort, table.concat
@@ -97,7 +97,10 @@ function CR.WarningText(metadata, compact)
     local parts = { string.format("%s · %.0f yd · %.1f%% water", profileNames[metadata.profile] or metadata.profile,
         metadata.total_units, metadata.water_pct) }
     if metadata.requires_dismount then parts[#parts + 1] = "Dismount required." end
-    if metadata.has_provisional_stops then parts[#parts + 1] = "Pool approach unverified." end
+    if metadata.pool_approaches and #metadata.pool_approaches > 0 then
+        parts[#parts + 1] = "Pool approach unverified."
+    elseif metadata.has_provisional_stops then parts[#parts + 1] = "Some source approaches unverified." end
+    if metadata.has_source_references then parts[#parts + 1] = "Uses Classic skinning references; Forever yields unverified." end
     if metadata.max_swim_units > 0 then parts[#parts + 1] = string.format("Longest swim: %.0f yd.", metadata.max_swim_units) end
     if metadata.season_dependent then parts[#parts + 1] = "Seasonal source." end
     if metadata.source_skill_notes then parts[#parts + 1] = metadata.source_skill_notes end
@@ -184,7 +187,16 @@ local function choiceFor(mapID, materials, ids, profile, player, scores)
 end
 
 local function rankChoices(choices)
+    local preferBroad = false
+    for _, choice in ipairs(choices) do
+        if choice.reference.compiledMetadata.has_source_references then preferBroad = true; break end
+    end
     sort(choices, function(a, b)
+        local am, bm = a.reference.compiledMetadata, b.reference.compiledMetadata
+        if preferBroad then
+            local ab, bb = am.route_kind == "broad_circuit", bm.route_kind == "broad_circuit"
+            if ab ~= bb then return ab end
+        end
         if a.score ~= b.score then return a.score > b.score end
         if a.cost ~= b.cost then return a.cost < b.cost end
         return a.mapID < b.mapID

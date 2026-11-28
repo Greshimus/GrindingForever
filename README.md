@@ -1,3 +1,5 @@
+> November 28 update: quest completion follows the native ready flag, including numeric completion, while preserving explicit quest procedure guards. Farming Routes adds leather and mixed resource options and keeps Classic skinning references distinct from provisional pool approaches. Automatic pickup suggestions avoid opposing capitals while preserving accepted and manually chosen quests. Existing certified routes remain intact; Forever yields, casting reach and native travel are not claimed as verified.
+
 **Catalogue update:** Farming Routes now shows nine main categories. Pristine Hide, Thin Kodo Leather, and Raptor Hide appear as informational yields within ordinary leather flyouts.
 
 **Forever 55:** Farming Routes supports exact selections of one to four materials, up to four zone recommendations, and Auto, Walking, Mounted, and Aquatic profiles. The selected recommendation shows its complete circuit. Route notes distinguish swims, dismounts, provisional pool approaches, seasonal sources, and recorded gathering requirements. Existing Recipe Sources and Dungeon Journal features remain available.

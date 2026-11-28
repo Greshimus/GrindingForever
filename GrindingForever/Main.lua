@@ -211,7 +211,7 @@ function E.QuestState(id)
   else rewarded=nil end
   if inLog~=true then return{status=inLog==false and'available'or'unavailable',inLog=false,rewarded=rewarded,ready=false,complete=false}end
  local objectives=call(q.GetQuestObjectives,id);local ready=call(q.IsComplete or IsQuestComplete,id)
- if type(objectives)~='table'then local index=call(q.GetLogIndexForQuestID or GetQuestLogIndexByID,id);if index and index>0 then objectives={};for slot=1,call(GetNumQuestLeaderBoards,index)or 0 do local text,kind,done=call(GetQuestLogLeaderBoard,slot,index);if text then local current,total=text:match('(%d+)%s*/%s*(%d+)');objectives[#objectives+1]={text=text,type=kind,finished=done==true,numFulfilled=tonumber(current),numRequired=tonumber(total)}end end end end
+ if type(objectives)~='table'then local index=call(q.GetLogIndexForQuestID or GetQuestLogIndexByID,id);if index and index>0 then objectives={};for slot=1,call(GetNumQuestLeaderBoards,index)or 0 do local text,kind,done=call(GetQuestLogLeaderBoard,slot,index);if text then local current,total=text:match('(%d+)%s*/%s*(%d+)');objectives[#objectives+1]={text=text,type=kind,finished=done==true or done==1,numFulfilled=tonumber(current),numRequired=tonumber(total)}end end end end
  return{status=type(inLog)=='boolean'and'available'or'unavailable',inLog=inLog,rewarded=rewarded,complete=ready,ready=ready,objectives=type(objectives)=='table'and objectives or nil}
 end
 local wellFedXP, wellFedSpell = 1243969, 1249521
@@ -4682,10 +4682,11 @@ function Q.Ready(live,id,s)
  -- The campfire tracker can include an optional sit objective. The server's
  -- ready flag decides when the adventurer accepts the hand-in.
  if procedures and procedures.IsCampIntro(id)then return ready end
+ if ready then return true end
  local required,finished=0,true
  for _,o in ipairs(live.objectives or{})do if not o.isOptional then
   required=required+1
-  local done=o.finished==true or type(o.numRequired)=='number'and o.numRequired>0 and type(o.numFulfilled)=='number'and o.numFulfilled>=o.numRequired
+  local done=o.finished==true or o.finished==1 or type(o.numRequired)=='number'and o.numRequired>0 and type(o.numFulfilled)=='number'and o.numFulfilled>=o.numRequired
   if not done then finished=false end
  end end
  if required>0 then return finished end
@@ -4695,29 +4696,76 @@ local function locationScore(loc,s)
  local distance=E.Distance(s.position,loc)
  return distance or (s.position and s.position.mapID==loc.mapID and math.sqrt((loc.x-s.position.x)^2+(loc.y-s.position.y)^2)*50) or 1e8
 end
-function Q.NearestSource(sources,s,knownPoints)
- local best,score
+Q.pickupCapitalFactions={ [1453]='Alliance',[1455]='Alliance',[1457]='Alliance',
+ [1454]='Horde',[1456]='Horde',[1458]='Horde' }
+function Q.PickupCapitalAlias(location,points)
+ if not location.worldMap or not location.worldX or not location.worldY then return false end
+ for _,point in ipairs(points)do
+  if point.worldMap==location.worldMap and math.abs(point.worldX-location.worldX)<.01
+   and math.abs(point.worldY-location.worldY)<.01 then return true end
+ end
+ return false
+end
+function Q.AutomaticPickupAllowed(location,s,source)
+ local faction=s and s.faction
+ local owner=location and Q.pickupCapitalFactions[location.mapID]
+ if faction~='Alliance' and faction~='Horde' then return true end
+ if owner then return owner==faction end
+ if not location then return true end
+ local contact=source and(source.kind..':'..source.id)
+  or location.npcID and('npc:'..location.npcID) or location.objectID and('object:'..location.objectID)
+ if not contact then return true end
+ local cache=Q.pickupCapitalSourceCache
+ if not cache or cache.spawns~=D.spawns or cache.faction~=faction then
+  cache={spawns=D.spawns,faction=faction,contacts={}};Q.pickupCapitalSourceCache=cache
+ end
+ local blocked=cache.contacts[contact]
+ if blocked==nil then
+  blocked={}
+  for _,point in ipairs(D.spawns[contact]or{})do
+   local city=Q.pickupCapitalFactions[point.mapID]
+   if city and city~=faction and point.worldMap and point.worldX and point.worldY then blocked[#blocked+1]=point end
+  end
+  if #blocked==0 then blocked=false end
+  cache.contacts[contact]=blocked
+ end
+ if not blocked then return true end
+ if Q.PickupCapitalAlias(location,blocked)then return false end
+ for _,point in ipairs(D.spawns[contact]or{})do
+  if point.mapID==location.mapID and math.abs(point.x-location.x)<.01 and math.abs(point.y-location.y)<.01
+   and Q.PickupCapitalAlias(point,blocked)then return false end
+ end
+ return true
+end
+function Q.NearestSource(sources,s,knownPoints,automaticPickup)
+ local best,score,blocked
  for _,loc in ipairs(knownPoints or {})do
-  local value=locationScore(loc,s)
-  if not score or value<score then best,score=loc,value end
+  if not automaticPickup or Q.AutomaticPickupAllowed(loc,s)then
+   local value=locationScore(loc,s)
+   if not score or value<score then best,score=loc,value end
+  else blocked=true end
  end
  if best then return best end
  for _,src in ipairs(sources or{})do for _,pos in ipairs(D.spawns[src.kind..':'..src.id]or{})do
   if not continentMaps[pos.mapID]then
-   local loc={mapID=pos.mapID,x=pos.x,y=pos.y,name=D.names[src.kind..':'..src.id]or'Quest source',npcID=src.kind=='npc'and src.id or nil}
-   local value=locationScore(loc,s)
-   if not score or value<score then best,score=loc,value end
+   if not automaticPickup or Q.AutomaticPickupAllowed(pos,s,src)then
+    local loc={mapID=pos.mapID,x=pos.x,y=pos.y,name=D.names[src.kind..':'..src.id]or'Quest source',npcID=src.kind=='npc'and src.id or nil,objectID=src.kind=='object'and src.id or nil}
+    local value=locationScore(loc,s)
+    if not score or value<score then best,score=loc,value end
+   else blocked=true end
   end
  end end
- return best
+ return best,not best and blocked or nil
 end
-local function questContact(id,kind,s)
+local function questContact(id,kind,s,automaticPickup)
  local q,evidence=D.quests[id] or {},locations[id] or {}
  if kind=='accept' then
   local itemStart=itemQuestStarts[id]
   if not itemStart then
    local resolved=ns.ResolveQuestContact and ns.ResolveQuestContact(id,true)
-   return resolved or Q.NearestSource(q.starts,s,evidence.startPoints)
+   if resolved and(not automaticPickup or Q.AutomaticPickupAllowed(resolved,s))then return resolved end
+   local location,blocked=Q.NearestSource(q.starts,s,evidence.startPoints,automaticPickup)
+   return location,not location and(blocked or automaticPickup and resolved~=nil) or nil
   end
   if #itemStart.direct==0 then return end
   local points={}
@@ -4727,7 +4775,7 @@ local function questContact(id,kind,s)
     points[#points+1]=loc
    end
   end
-  return Q.NearestSource(itemStart.direct,s,points)
+  return Q.NearestSource(itemStart.direct,s,points,automaticPickup)
  end
  local procedures=ns.QuestProcedures
  local site=procedures and procedures.TurnInSite(id)
@@ -5124,7 +5172,7 @@ function Q.Build(s)
     row.itemID,row.questStarterItem=itemID,itemID
     row.body='Right-click '..E.ItemName(itemID)..' in your bags to start the quest.'
    elseif prepCandidates[id] or canSuggestPickup(id,q) then
-    local loc=questContact(id,'accept',s)
+    local loc=questContact(id,'accept',s,true)
     local distance=loc and E.Distance(s.position,loc)
     local explicit=trustedTravel and loc and loc.mapID==legMap
     local reachable=prepCandidates[id] or explicit or distance and distance<=3000
@@ -5148,7 +5196,7 @@ function Q.Build(s)
   -- Exhaust local work before suggesting one reachable next-zone hub.
   local nextZone,best
   for id,q in pairs(D.quests)do if not candidates[id]and canSuggestPickup(id,q) and q.min_level<=s.level and(q.level or q.min_level)>=s.level-3 and Q.Eligible(id,s)then
-   local loc=questContact(id,'accept',s)
+   local loc=questContact(id,'accept',s,true)
    local d=loc and E.Distance(s.position,loc)
    -- A fallback is a nearby next hub, not a continent-wide pickup tour.
    -- Explicit dungeon goals and accepted quests are handled independently.
@@ -5201,7 +5249,7 @@ E.Eligible=function(row,s,levelsDescribeNPC)
   if isPvPQuest(D.quests[row.quest]) or not Q.AllowsQuest(row.quest,s.faction) then return false end
   local live=qs(row.quest,s)
   if not live.inLog and not Q.Eligible(row.quest,s)then return false end
-  if row.kind=='accept'and live.inLog then return false end
+  if row.kind=='accept'and(live.inLog or not Q.AutomaticPickupAllowed(row.destination,s))then return false end
   if row.questStarterItem and carriedStarterOffers()[row.quest]~=row.questStarterItem then return false end
   if(row.kind=='objective'or row.kind=='turnin')and not(s.quests and s.quests[row.quest]and s.quests[row.quest].inLog==true)then return false end
   if row.kind=='turnin'and not Q.Ready(live,row.quest,s)then return false end
@@ -11767,7 +11815,7 @@ end)(ADDON,GF)
    local slots={}
    for i,goal in ipairs(live.objectives or{})do
     if not(E.Public(goal.finished)and E.Public(goal.numRequired)and E.Public(goal.numFulfilled)and E.Public(goal.isOptional))then return end
-    local done=goal.finished==true or type(goal.numRequired)=='number'and goal.numRequired>0 and type(goal.numFulfilled)=='number'and goal.numFulfilled>=goal.numRequired
+    local done=goal.finished==true or goal.finished==1 or type(goal.numRequired)=='number'and goal.numRequired>0 and type(goal.numFulfilled)=='number'and goal.numFulfilled>=goal.numRequired
     slots[i]=done and '1' or '0'
    end
    if not(E.Public(live.ready)and E.Public(live.complete))then return end
@@ -12076,8 +12124,9 @@ end
 local function compatible(id,ref,s)
  local q=D.quests[id];local planner=ns.ForeverQuestPlanner
  if q and planner and planner.CharacterAllows and not planner.CharacterAllows(id,s,true)then return false end
- if planner and not planner.AllowsQuest(id,s.faction,ref)then return false end
- return not ref or not ref.classOnly or ref.classOnly==s.class
+ local accepted=q and progress(id,s).inLog==true
+ if not accepted and planner and not planner.AllowsQuest(id,s.faction,ref)then return false end
+ return accepted or not ref or not ref.classOnly or ref.classOnly==s.class
 end
 local function localPoint(point)
  if not point then return end
@@ -12094,8 +12143,14 @@ end
 local function dungeonQuests(instance,s)
  local roots,refs,seen,candidates={},{},{},{}
  local candidateCount=0
+ for _,reference in ipairs(ns.DungeonReferencesFor(instance.name) or {})do
+  for _,ref in ipairs(reference.quests or {})do
+   if not refs[ref.id] or not compatible(ref.id,refs[ref.id],s) and compatible(ref.id,ref,s)then refs[ref.id]=ref end
+  end
+ end
  local function add(id,ref,row)
   if type(id)~='number'then return end
+  ref=ref or refs[id]
   if not candidates[id]then candidates[id]=true;candidateCount=candidateCount+1 end
   local q=D.quests[id]
   local publication=D.publication and D.publication.quests and D.publication.quests[id]
@@ -12109,9 +12164,7 @@ local function dungeonQuests(instance,s)
   if not seen[id]then seen[id]=true;roots[#roots+1]=row or {id=id,name=ref and ref.name or D.quests[id] and D.quests[id].title,record=D.quests[id],reference=ref}end
  end
  for _,row in ipairs(ns.DungeonQuestRows(instance,instance.name,true) or {})do add(row.id,row.reference,row)end
- for _,reference in ipairs(ns.DungeonReferencesFor(instance.name) or {})do
-  for _,ref in ipairs(reference.quests or {})do add(ref.id,ref)end
- end
+ for id,ref in pairs(refs)do add(id,ref)end
  table.sort(roots,function(a,b)return a.id<b.id end)
  return roots,refs,candidateCount
 end
@@ -12169,7 +12222,8 @@ local function sourceLocation(id,s,ref)
  local points=evidence and evidence.startPoints
  if ref and ref.startPoint then points={localPoint(ref.startPoint)}end
  local planner=ns.ForeverQuestPlanner
- return planner and planner.NearestSource(q.starts,s,points) or points and points[1]
+ if planner then return planner.NearestSource(q.starts,s,points,true)end
+ return points and points[1]
 end
 function prep.Plan(s,instance)
  local override=instance~=nil
@@ -12381,7 +12435,9 @@ function prep.Plan(s,instance)
    if inside(instance) and #itemStarter(id)==0 then plan.frontier[id]=true end
   else
    local planner=ns.ForeverQuestPlanner
-   if not D.quests[id] or not planner or planner.Eligible(id,s)then
+   local _,blockedContact=sourceLocation(id,s,ref)
+   if blockedContact then plan.blocked[id]='No faction-safe automatic pickup contact is recorded.'
+   elseif not D.quests[id] or not planner or planner.Eligible(id,s)then
     if stages[id]=='During'then stages[id]='Before'end
     plan.frontier[id]=true
    else plan.blocked[id]='Availability is not confirmed yet.'end
@@ -12610,7 +12666,9 @@ function P.Refresh(...)
    local quest={id=id,name=q.title or ref and ref.name or ('Quest '..id),record=q,reference=ref}
    local hint,points=ns.DungeonQuestLocations(quest,kind=='accept')
    local planner=ns.ForeverQuestPlanner
-   local location=planner and planner.NearestSource and planner.NearestSource(nil,s,points) or E.Nearest(points or {},s)
+   local location
+   if planner and planner.NearestSource then location=planner.NearestSource(nil,s,points,kind=='accept')
+   else location=E.Nearest(points or {},s)end
    if kind=='objective'then
     -- Contact endpoints can route a pickup or turn-in, never an objective.
     location=ref and localPoint(ref.objectivePoint) or nil
