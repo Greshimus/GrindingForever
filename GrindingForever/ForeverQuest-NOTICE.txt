@@ -1,6 +1,6 @@
 Grinding Forever: Forever quest data
 
-Forever-54 fishing-pool possible-site facts: normalized from QuestieDB Forever v1.1.2, commit e1652ce62113c152da682baf2d6fb85f1396bcfb. Coordinates and resource associations are source records, not proof of a currently spawned pool or an observed catch. Pinned fishing-layer source URLs, hashes and upstream license/provenance notices are retained under tools/fishing-pools; immutable upstream input links are listed in source-manifest.json. Upstream LICENSE.md distinguishes newer GPLv3 contributions and historic imported/contributor material; this notice does not assert a uniform license for every historic contribution.
+Forever-54 fishing-pool possible-site facts: normalized from QuestieDB Forever v1.1.2, commit e1652ce62113c152da682baf2d6fb85f1396bcfb. Coordinates and resource associations are source records, not proof of a currently spawned pool or an observed catch. Full rebuild inputs, provenance and the pinned upstream license are in tools/fishing-pools in the source checkout. Upstream LICENSE.md distinguishes newer GPLv3 contributions and historic imported/contributor material; this notice does not assert a uniform license for every historic contribution.
 Source: https://github.com/Questie/QuestieDB/blob/e1652ce62113c152da682baf2d6fb85f1396bcfb/data/Forever/foreverObjectDB.lua
 License/provenance: https://github.com/Questie/QuestieDB/blob/e1652ce62113c152da682baf2d6fb85f1396bcfb/LICENSE.md
 

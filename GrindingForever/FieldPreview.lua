@@ -1098,9 +1098,55 @@ local function showRecipes()
         end
         if drawVisible then drawVisible() end
     end
+    local measurements,measurementCount={},0
+    local measurementWidth,measurementUnit
     local function measured(text,width,size)
-        font(measure,size,true);measure:SetWidth(math.max(px(10),width));measure:SetText(text or "")
-        return math.max(px(size+2),measure:GetStringHeight())
+        local panelWidth,unit=panel:GetWidth(),px(1)
+        if measurementWidth~=panelWidth or measurementUnit~=unit then
+            measurements,measurementCount={},0
+            measurementWidth,measurementUnit=panelWidth,unit
+        end
+        text=text or "";width=math.max(px(10),width)
+        local sizes=measurements[size]
+        local texts=sizes and sizes[width]
+        local cached=texts and texts[text]
+        if cached then return cached end
+        font(measure,size,true);measure:SetWidth(width);measure:SetText(text)
+        local height=math.max(px(size+2),measure:GetStringHeight())
+        if measurementCount<4096 then
+            if not sizes then sizes={};measurements[size]=sizes end
+            if not texts then texts={};sizes[width]=texts end
+            texts[text]=height;measurementCount=measurementCount+1
+        end
+        return height
+    end
+    local function opened(values,key)
+        local value=values[key]
+        if value==nil then return queryText()~="" or singleProfession() end
+        return value
+    end
+    local function headerText(kind,row)
+        return kind=="category" and row.name or kind=="group" and (row.name.." · "..#row.rows) or row.recipe.name
+    end
+    local function prepareHeaderMeasurements(preparedGroups,checkpoint)
+        local usable=panel:GetWidth()-px(51)
+        local previousTier
+        for _,group in ipairs(preparedGroups) do
+            local tier=professionTier[group.name]
+            if tier and tier~=previousTier then
+                measured(professionTiers[tier].name,usable-px(40),14);checkpoint()
+            end
+            previousTier=tier
+            if not tier or opened(state.categoryOpen,tier) then
+                local inset=tier and px(8) or 0
+                measured(headerText("group",group),usable-inset*2-px(40),14);checkpoint()
+                if opened(state.groupOpen,group.name) then
+                    for _,row in ipairs(group.rows) do
+                        measured(row.recipe.name,usable-(inset+px(8))*2-px(40),14);checkpoint()
+                    end
+                end
+            end
+        end
     end
     local function sourceDescription(loc)
         local area=loc.zone or loc.dungeon or "Location unrecorded"
@@ -1556,6 +1602,7 @@ local function showRecipes()
             selected=state.expanded
             local row=selected and preparedRows[selected]
             if row and not row.acquisition then row.acquisition=prepareAcquisition(row.recipe,row.sources,checkpoint) end
+            prepareHeaderMeasurements(preparedGroups,checkpoint)
             if active then checkpoint(true) end
             if not job.valid(true) then return false end
         until selected==state.expanded
@@ -1637,7 +1684,7 @@ local function showRecipes()
         viewport:SetSize(usable,math.max(px(65),panel:GetHeight()-y-px(55)-feedbackHeight))
         content:SetWidth(usable);entries={};categorySpans={};local cursor=0
         local function addHeader(kind,row,x,w)
-            local text=kind=="category" and row.name or kind=="group" and (row.name.." · "..#row.rows) or row.recipe.name
+            local text=headerText(kind,row)
             local titleHeight=measured(text,w-px(40),14)
             local h=titleHeight+px(kind=="recipe" and 29 or 15)
             entries[#entries+1]={kind=kind,row=row,x=x,y=cursor,width=w,height=h,titleHeight=titleHeight}
@@ -1656,9 +1703,7 @@ local function showRecipes()
             if tier~=previousTier then
                 finishCategory();category=nil;previousTier=tier
                 if tier then
-                    local opened=state.categoryOpen[tier]
-                    if opened==nil then opened=queryText()~="" or singleProfession() end
-                    category={kind="category",key=tier,name=professionTiers[tier].name,open=opened}
+                    category={kind="category",key=tier,name=professionTiers[tier].name,open=opened(state.categoryOpen,tier)}
                     addHeader("category",category,0,usable)
                     if category.open then
                         span={key=tier,name=category.name,x=0,y=cursor-px(4),width=usable}
@@ -1666,8 +1711,7 @@ local function showRecipes()
                     end
                 end
             end
-            group.open=state.groupOpen[group.name]
-            if group.open==nil then group.open=queryText()~="" or singleProfession() end
+            group.open=opened(state.groupOpen,group.name)
             if not category or category.open then
                 local inset=category and px(8) or 0
                 addHeader("group",group,inset,usable-inset*2)

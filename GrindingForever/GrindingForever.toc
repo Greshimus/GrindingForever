@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Grinding Forever
 ## Notes: Quest steps, dungeon maps, and profession guidance for WoW: Forever.
-## Version: Forever-54
+## Version: Forever-55
 ## SavedVariablesPerCharacter: GrindingForeverLiveCharacterDB
 ## X-GF-Client: FOREVER
 QuestData.lua
@@ -13,6 +13,52 @@ ProfessionKnowledge.lua
 ForeverCatalog.lua
 FishingPoolNodeData.lua
 FishingPoolReferenceData.lua
+Data\RouteIndex.lua
+Data\Routes\Zone1411.lua
+Data\Routes\Zone1412.lua
+Data\Routes\Zone1413.lua
+Data\Routes\Zone1416.lua
+Data\Routes\Zone1417.lua
+Data\Routes\Zone1418.lua
+Data\Routes\Zone1419.lua
+Data\Routes\Zone1420.lua
+Data\Routes\Zone1421.lua
+Data\Routes\Zone1422.lua
+Data\Routes\Zone1423.lua
+Data\Routes\Zone1424.lua
+Data\Routes\Zone1425.lua
+Data\Routes\Zone1426.lua
+Data\Routes\Zone1427.lua
+Data\Routes\Zone1428.lua
+Data\Routes\Zone1429.lua
+Data\Routes\Zone1430.lua
+Data\Routes\Zone1431.lua
+Data\Routes\Zone1432.lua
+Data\Routes\Zone1433.lua
+Data\Routes\Zone1434.lua
+Data\Routes\Zone1435.lua
+Data\Routes\Zone1436.lua
+Data\Routes\Zone1437.lua
+Data\Routes\Zone1438.lua
+Data\Routes\Zone1439.lua
+Data\Routes\Zone1440.lua
+Data\Routes\Zone1441.lua
+Data\Routes\Zone1442.lua
+Data\Routes\Zone1443.lua
+Data\Routes\Zone1444.lua
+Data\Routes\Zone1445.lua
+Data\Routes\Zone1446.lua
+Data\Routes\Zone1447.lua
+Data\Routes\Zone1448.lua
+Data\Routes\Zone1449.lua
+Data\Routes\Zone1450.lua
+Data\Routes\Zone1451.lua
+Data\Routes\Zone1452.lua
+Data\Routes\Zone2482.lua
+Data\Routes\Zone2521.lua
+Data\Routes\Zone2548.lua
+Data\Routes\Zone2652.lua
+Data\RouteSkills.lua
 Main.lua
 GatheringMemory.lua
 DungeonLandmarks.lua
@@ -32,3 +78,5 @@ GroupedSteps.lua
 ProfessionOnboardingTrainers.lua
 ProfessionOnboarding.lua
 DungeonWorldMap.lua
+CompiledNavigation.lua
+CompiledRoutes.lua

@@ -146,10 +146,45 @@ local function gatherDetail(id, names, kind)
  return gather.action, gather.source, gather.prerequisite
 end
 
-local function craftDetail(id, remaining)
+local craftingIndex
+local function inCraftingScope(work, ...)
+ if craftingIndex then return work(...) end
+ craftingIndex = {}
+ local ok, result = pcall(work, ...)
+ craftingIndex = nil
+ if not ok then error(result, 0) end
+ return result
+end
+
+local function craftingRecipes()
+ local index = craftingIndex or {}
+ if index.recipes then return index.recipes, index.books end
+ local recipes, rows = {}, {}
+ local function add(target, item, value)
+  if not item then return end
+  local list = target[item]
+  if not list then list = {}; target[item] = list end
+  list[#list+1] = value
+ end
+ for _, recipe in pairs(E.recipes or {}) do
+  if recipe.productID and recipe.spellID then add(recipes, recipe.productID, recipe) end
+ end
  local runtime = ns.QuestGathering and ns.QuestGathering.Runtime
  local books = runtime and runtime.books or {}
  local saved = E.db and E.db.craftingBooks or {}
+ for profession in pairs(E.state and E.state.skills or {}) do
+  local book = books[profession] or saved[profession]
+  for _, row in ipairs(book and book.rows or {}) do
+   if row.product and row.known and row.id and row.name then
+    add(rows, row.product, {recipe=row, profession=profession})
+   end
+  end
+ end
+ index.recipes, index.books = recipes, rows
+ return recipes, rows
+end
+
+local function craftDetail(id, remaining)
  local r, fulfillment, learned, rank
  local function consider(recipe, observed, known)
   if not recipe.name or recipe.catalogOnly then return end
@@ -160,19 +195,15 @@ local function craftDetail(id, remaining)
    r, fulfillment, learned, rank = recipe, exact and observed or nil, known, score
   end
  end
- for _, recipe in pairs(E.recipes or {}) do
-  if recipe.productID == id and recipe.spellID then consider(recipe, recipe.fulfillment, E.Known(recipe)) end
+ local recipes, books = craftingRecipes()
+ for _, recipe in ipairs(recipes[id] or {}) do
+  consider(recipe, recipe.fulfillment, E.Known(recipe))
  end
- local skills = E.state and E.state.skills or {}
- for profession in pairs(skills) do
-  local book = books[profession] or saved[profession]
-  for _, row in ipairs(book and book.rows or {}) do
-   if row.product == id and row.known and row.id and row.name then
-    local recipe = E.recipes and E.recipes[row.id]
-    if not recipe or recipe.catalogOnly then recipe = {spellID=row.id, name=row.name, profession=profession} end
-    if E.Known(recipe) ~= false then consider(recipe, {yield=row.output,reagents=row.reagents}, true) end
-   end
-  end
+ for _, entry in ipairs(books[id] or {}) do
+  local row = entry.recipe
+  local recipe = E.recipes and E.recipes[row.id]
+  if not recipe or recipe.catalogOnly then recipe = {spellID=row.id, name=row.name, profession=entry.profession} end
+  if E.Known(recipe) ~= false then consider(recipe, {yield=row.output,reagents=row.reagents}, true) end
  end
  if not r then return end
  local description = (r.profession and r.profession..': ' or '')..r.name
@@ -828,16 +859,19 @@ function Steps.RouteGroups(rows, state)
 end
 
 local refresh = P.Refresh
-function P.Refresh(...)
+local function refreshGrouped(...)
  local rows = refresh(...)
  if ns.FarmingPlanner and ns.FarmingPlanner.route then return rows end
  P.steps = Steps.Group(Steps.RouteGroups(rows, E.state), E.state)
  P.firstPending = P.steps[1] and P.steps[1].id
  return P.steps
 end
+function P.Refresh(...)
+ return inCraftingScope(refreshGrouped, ...)
+end
 
 local display = N.WorkflowLive
-function N.WorkflowLive(step)
+local function workflowLive(step)
  if step.materialBoard then
   local row=copy(step)
   local completed=0
@@ -858,4 +892,8 @@ function N.WorkflowLive(step)
  row.actionContext = row.context
  row.body, row.craftingBody = '', ''
  return row
+end
+function N.WorkflowLive(step, summaryOnly)
+ if summaryOnly then return display(step) end
+ return inCraftingScope(workflowLive, step)
 end

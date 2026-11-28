@@ -3500,12 +3500,14 @@ function N.RememberGuidePlan(state)
  local bagItem=C_Container and C_Container.GetContainerItemID or GetContainerItemID
  local bagSize=C_Container and C_Container.GetContainerNumSlots or GetContainerNumSlots
  if itemCooldown and bagItem and bagSize then
+  local seenItemIDs={}
   for bag=0,NUM_BAG_SLOTS or 4 do
    local count=E.Call(bagSize,bag)
    if E.Public(count)and type(count)=='number'and count>=0 and count<=1000 then
     for slot=1,count do
      local id=E.Call(bagItem,bag,slot)
-     if E.Public(id)and type(id)=='number'then
+     if E.Public(id)and type(id)=='number'and id>0 and id%1==0 and not seenItemIDs[id]then
+      seenItemIDs[id]=true
       local start,duration=E.Call(itemCooldown,id)
       if E.Public(start)and E.Public(duration)and type(start)=='number'and type(duration)=='number'and duration>1.5 then deadline(start+duration-1.5)end
      end
@@ -6289,7 +6291,7 @@ function N.LayoutStepRows(visible,start)
   local step=visible[start+i-1];row:Hide();row.stepID,row.step=nil,nil;row.itemID=nil;row.itemLink=nil
   if step and not hidden and y+40<room then
    local route=step.routeGroup
-   if not route then step=N.WorkflowLive(step) end
+   if not route then step=N.WorkflowLive(step,step.id~=selected) end
    row.itemID=step.itemID or step.procedure and step.procedure.itemID
    row.itemLink=step.itemLink or step.procedure and step.procedure.itemLink
    local active=step.id==selected
@@ -8600,7 +8602,7 @@ local layout=ns.WindowWorkflow.Layout;ns.WindowWorkflow.Layout=function(...)loca
 local tick=N.Tick
 N.Tick=function(...)
  local result=tick(...);local r=F.route
- if r and r.traced then local p=pos();local s=r.steps[r.cursor];local d=s and s.destination;local now=read(GetTime)or 0
+ if r and r.traced and not r.compiledCircuit then local p=pos();local s=r.steps[r.cursor];local d=s and s.destination;local now=read(GetTime)or 0
   if p and d and now-(R.lastAdvance or-10)>1.5 then local dist=yards(d.mapID,d.x,d.y,p);if dist and dist<=12 then R.lastAdvance=now;F.Advance()end end
  end;return result
 end
@@ -8949,7 +8951,7 @@ function K.Collect()
   rows[1]={key='active',name=d.name or row and row.title or'Current Objective',zone=d.zone,location=d,icon=id and icon(id)or'Interface\\AddOns\\GrindingForever\\Media\\RecipePin',active=true,pin=not id,professionPin=row and (row.kind=='recipe' or row.kind=='farmRecipe')}
  end
  local route=F.route;local p=position()
- if route and route.multiMaterials then
+ if route and route.multiMaterials and not route.compiledCircuit then
   local current=route.steps[route.cursor or 1]
   if N.model and N.model.Current then current=N.model:Current()or current end
   local currentID=current and current.destination and current.destination.materialID
@@ -9114,11 +9116,18 @@ function K.Update(elapsed)
   return
  end
  local route=F.route
+ local guidance,guidanceRevision,guidanceInfo
+ if route and route.compiledCircuit and ns.CompiledNavigation then
+  guidance,guidanceRevision,guidanceInfo=ns.CompiledNavigation.GetTarget(route)
+  if guidanceInfo and guidanceInfo.nextWaypointIndex then route.cursor=guidanceInfo.nextWaypointIndex end
+ end
+ if K.guidanceRevision~=guidanceRevision then K.guidanceRevision=guidanceRevision;K.revision=(K.revision or 0)+1 end
  local step=route and route.steps[route.cursor or 1]
  if K.arrowStep~=step or K.arrowRevision~=K.revision then
   K.arrowStep,K.arrowRevision=step,K.revision
   local _,bearing
-  if step then _,bearing=distance(step.destination,position())end
+  if route and route.compiledCircuit then if guidance then _,bearing=distance(guidance,position())end
+  elseif step then _,bearing=distance(step.destination,position())end
   K.routeBearing=bearing
   K.routeButton:SetShown(bearing~=nil)
  end
@@ -9214,7 +9223,7 @@ function R.Fill()
 end
 function R.ValidateStartMaterials(materials,choice,snapshotFresh)
  if #materials==0 then return false,'Select at least one resource.' end
- if #materials>8 then return false,'Select up to eight resources.' end
+ if #materials>4 then return false,'Max 4 materials per route.' end
  for _,m in ipairs(materials)do if not R.IsFarmOffering(m)then return false,'This resource is no longer offered for farming.' end end
  if read(IsInInstance)then return false,'Use an outdoor farming route.' end
  -- This runs only on an explicit Start, never while browsing or resizing.
@@ -9224,8 +9233,10 @@ function R.ValidateStartMaterials(materials,choice,snapshotFresh)
  if type(position)~='table' or position.status~='available' or type(position.mapID)~='number' then return false,'Outdoor position unavailable.' end
  local ranks={}
  for _,m in ipairs(materials) do
-  local rank=m.kind=='Cloth' and 1 or F.Skill(m.kind)
-  local required=math.max(m.skill or 1,choice and choice.requiredSkills and choice.requiredSkills[m.kind] or 0)
+  local compiler=ns.CompiledRoutes
+  local creatureFish=m.kind=='Fishing' and compiler and (not choice or not compiler.RequiresFishing(choice,m.id))
+  local rank=(m.kind=='Cloth' or creatureFish) and 1 or F.Skill(m.kind)
+  local required=creatureFish and 1 or math.max(m.skill or 1,choice and choice.requiredSkills and choice.requiredSkills[m.kind] or 0)
   if not rank or rank<required then return false,'Requires '..m.kind..' '..tostring(required)..' for '..m.name..'.' end
   ranks[m.id]=rank
   if m.kind=='Mining' and (read(C_Item and C_Item.GetItemCount or GetItemCount,2901,false) or 0)<1 then return false,'Carry a Mining Pick.' end
@@ -9240,13 +9251,13 @@ function R.Start(m,target)
  if not valid then return false,why end
  return startMaterialRoute(m,target)
 end
-function R.StartSelection()
+function R.StartSelection(materialOverride,snapshotFresh,preserveBrowser)
  local choice=K.confirmed
  K.confirmed=nil
  local materials={}
- for _,m in ipairs(R.materials)do if K.selected[m.id]then materials[#materials+1]=m end end
+ for _,m in ipairs(materialOverride or R.materials)do if materialOverride or K.selected[m.id]then materials[#materials+1]=m end end
  table.sort(materials,function(a,b)return a.id<b.id end)
- local valid,ranks=R.ValidateStartMaterials(materials,choice)
+ local valid,ranks=R.ValidateStartMaterials(materials,choice,snapshotFresh)
  if not valid then return false,ranks end
  local level=read(UnitLevel,'player') or 1
  local faction=read(UnitFactionGroup,'player')
@@ -9256,7 +9267,7 @@ function R.StartSelection()
   if not ok then return false,reason end
  else
   local position=read(ns.Retail.Client.PlayerPosition)
-  local choices=R.MatchZones(R.BuildSourceIndex(),materials,position,level,faction)
+  local choices=ns.CompiledRoutes and ns.CompiledRoutes.Choices(materials,position)or R.MatchZones(R.BuildSourceIndex(),materials,position,level,faction)
   for _,candidate in ipairs(choices)do
    if candidate.start and (K.scope~='current' or candidate.mapID==position.mapID) then
     if not choice or candidate.recommendation=='Recommended' then choice=candidate end
@@ -9309,7 +9320,7 @@ function R.StartSelection()
  K.age=1
  N.Refresh()
  if F.DrawPins then F.DrawPins() end
- if R.menu then R.menu:Hide() end
+ if R.menu and not preserveBrowser then R.menu:Hide() end
  K.SyncFooter()
  return true
 end
@@ -9342,7 +9353,13 @@ local destination=P.Destination
 P.Destination=function(...)
  if F.route then
   local route=F.route;local current=N.model and N.model.Current and N.model:Current()
-  for _,step in ipairs(route.steps)do if current and step.id==current.id then return step.destination end end
+  if route.compiledCircuit then
+   if current and route.compiledStepIDs and route.compiledStepIDs[current.id]and ns.CompiledNavigation then return(ns.CompiledNavigation.GetTarget(route))end
+   return destination(...)
+  end
+  for _,step in ipairs(route.steps)do if current and step.id==current.id then
+   return step.destination
+  end end
  end
  return destination(...)
 end
@@ -9590,7 +9607,7 @@ function R.ToggleMaterial(m)
  if K.selected[m.id]then K.selected[m.id]=nil
  else
   local count=0;for _ in pairs(K.selected)do count=count+1 end
-  if count>=8 then ns.Print("Select up to eight resources.");return end
+  if count>=4 then return false,"Max 4 materials per route." end
   K.selected[m.id]=true
  end
  K.confirmed=nil;R.selectionChanged=true;R.Fill()
@@ -9611,7 +9628,9 @@ function R.Open()
   local B={frame=f,routePopup=popup,groupOpen=saved.contexts,models={},recommendations={},
    selected={},choices={},compatible={},resourceEntries={},routeEntries={},resourceSpans={},
    resourceHeaders={},resourceTiles={},resourceBodies={},zoneHeaders={},routeDetails={},tray={},
+   categoryOrder={'Ore Veins','Herbs','Leather','Cloth','Fish','Raw Ingredients','Curatives','Elemental Drops','Specialty Reagents'},categoryRank={},
    routeDescriptions={},counters={models=0,drawResources=0,drawRoutes=0,maps=0}}
+  for i,name in ipairs(B.categoryOrder)do B.categoryRank[name]=i end
   function B.RunRoutePreparationBatch(callback)return callback()end
   ns.FarmingBrowser=B;R.UI=B;K.gridMenu=f;K.resourceMenu=f;R.menu=f
   local resources,reagents,syncResources=farmList(f,function()if B.DrawResources then B.CloseYields();B.DrawResources()end end)
@@ -9627,6 +9646,7 @@ function R.Open()
   local empty=text(results,13);empty:SetWordWrap(true)
   B.selectedCard,B.activeCard,B.activeHeader=selection,active,activeHeader
   B.selectedCounter,B.status=selectedCounter,message
+  B.limitLabel=text(selection,10,"Max 4 materials per route");B.limitLabel:SetTextColor(.43,.34,.22);B.limitLabel:Hide()
   B.routeSummary=text(popup,13);B.routeSummary:SetWordWrap(true);B.routeSummary:SetJustifyH("LEFT")
   B.routeStatus=text(popup,13);B.routeStatus:SetWordWrap(true);B.routeStatus:SetJustifyH("LEFT")
   local menuHost=CreateFrame("Frame",nil,f);menuHost:SetFrameStrata("TOOLTIP");menuHost:Hide()
@@ -9705,6 +9725,10 @@ function R.Open()
     if not definition then for id in pairs(group.itemSet)do group.itemIDs[#group.itemIDs+1]=id;all[id]=true end;table.sort(group.itemIDs)end
     group.materialCount=#group.itemIDs
    end
+   table.sort(cached.groups,function(a,b)
+    local ar,br=B.categoryRank[a.name]or 99,B.categoryRank[b.name]or 99
+    return ar~=br and ar<br or ar==br and a.name<b.name
+   end)
    for id in pairs(all)do cached.itemIDs[#cached.itemIDs+1]=id end;table.sort(cached.itemIDs)
    cached.materialCount=#cached.itemIDs
    B.models[key]=cached;B.model=cached;B.counters.models=B.counters.models+1
@@ -9768,7 +9792,7 @@ function R.Open()
     end
    end
    for _,entry in ipairs(B.resourceEntries)do if inView(entry,top,bottom)then
-    if entry.kind=='group'or entry.kind=='more'or entry.kind=='section'then
+    if entry.kind=='group'or entry.kind=='section'then
      headerCount=headerCount+1;local header=B.resourceHeaders[headerCount]
      if not header then
       header=farmHeader(reagents,'','resourceGroup',function(self)
@@ -9780,7 +9804,7 @@ function R.Open()
      end
      local record=entry.group
      header.group=record;header.record=record;header.stateKey=entry.stateKey
-     header.gfFarmRole=entry.kind=='more'and'moreMaterials'or entry.kind=='section'and'materialSection'or'resourceGroup'
+     header.gfFarmRole=entry.kind=='section'and'materialSection'or'resourceGroup'
      local selected=0;for _,id in ipairs(record.itemIDs or{})do if K.selected[id]then selected=selected+1 end end
      local count=record.materialCount or #record.materials
      header.label:SetText((record.label or record.name)..' · '..(selected>0 and(selected..'/')or'')..count)
@@ -9810,7 +9834,8 @@ function R.Open()
   local function routeLayout(recommendation,width,mapCap,sideBySide)
    local unit=B.routeUnit;local pad=8*unit
    local art=ns.ForeverFacts.maps[recommendation.choice.reference.zone]
-   local mapHeight=art and math.min(mapCap,(width-2*pad)*683/1024)or 0
+   local selectedPreview=not recommendation.choice.reference.compiledCircuit or B.focusedRoute==recommendation
+   local mapHeight=art and selectedPreview and math.min(mapCap,(width-2*pad)*683/1024)or 0
    local mapWidth=mapHeight*1024/683
    local label=recommendation.reason
    if not art then label=label.." Map preview unavailable." end
@@ -9843,7 +9868,7 @@ function R.Open()
     card.dot:SetShown(#ref.points==1)
     if #ref.points==1 then card.dot:ClearAllPoints();card.dot:SetPoint("CENTER",card.plot,"TOPLEFT",ref.points[1][1]*w/100,-ref.points[1][2]*layout.mapHeight/100)end
     local count=ref.mode=="loop"and #ref.points or #ref.points-1
-    for i=1,math.max(0,count)do
+    for i=1,(ref.reviewedCircuit or ref.compiledCircuit)and 0 or math.max(0,count)do
      if not card.lines[i]then
       local line=card.plot.CreateLine and card.plot:CreateLine(nil,"ARTWORK")or card.plot:CreateTexture(nil,"ARTWORK")
       N.BronzeWire(line);if line.SetThickness then line:SetThickness(2)end;card.lines[i]=line
@@ -9886,7 +9911,7 @@ function R.Open()
    local summaryHeight=math.max(22*unit,B.routeSummary:GetStringHeight()+3*unit)
    farmPlace(B.routeSummary,popup,inset,header,width,summaryHeight)
    B.routeStatus:SetFont(AS.."Naowh.ttf",13*unit,"");B.routeStatus:SetWidth(width)
-   B.routeStatus:SetText(B.routeError or(#B.recommendations==0 and "Edit your selection to compare other materials."or "Choose a route, or edit your selection."))
+   B.routeStatus:SetText(B.routeError or(#B.recommendations==0 and "Edit your selection to compare other materials."or ns.CompiledRoutes and "Choose a route. Combat access and harvest reach are unverified."or "Choose a route, or edit your selection."))
    local statusHeight=math.max(22*unit,B.routeStatus:GetStringHeight()+3*unit)
    local footerTop=popup:GetHeight()-14*unit-29*unit-statusHeight-7*unit
    farmPlace(B.routeStatus,popup,inset,footerTop,width,statusHeight)
@@ -9969,14 +9994,15 @@ function R.Open()
    B.availabilityIndex,B.availabilityFaction,B.availability=index,faction,zones
    return zones
   end
-  local function refreshSelection()
-   cancelRoutePreparation();B.routeDescriptions={};B.selected={}
+  local function refreshSelection(keepCompiledJob)
+   if not(keepCompiledJob and B.routeJob and B.routeJob.compiled)then cancelRoutePreparation()end
+   B.routeDescriptions={};B.selected={}
    local removed=false
    for id in pairs(K.selected)do
     local m=R.byID[id]
     if m and R.IsFarmOffering(m)then B.selected[#B.selected+1]=m else K.selected[id]=nil;removed=true end
    end
-   if removed then K.confirmed=nil end
+   if removed then K.confirmed=nil;cancelRoutePreparation()end
    table.sort(B.selected,function(a,b)return a.name<b.name end)
    B.choices,B.compatible={},{}
    if B.index and #B.selected>0 then
@@ -10009,10 +10035,10 @@ function R.Open()
    end
    local token=B.sourceToken
    B.sourceHandle=R.PrepareSourceIndex(function(index,why)
-    if token~=B.sourceToken or not(B.opening or f:IsShown())then return end
+    if token~=B.sourceToken or not(B.opening or f:IsShown()or popup:IsShown()or F.route)then return end
     B.sourceHandle=nil;B.loading=false
     if not index then B.sourceError='Route data could not be prepared. Close and reopen Farming Routes to retry.';R.Fill();return end
-    B.index=index;B.sourceError=nil;refreshSelection();R.Fill()
+    B.index=index;B.sourceError=nil;refreshSelection(true);if f:IsShown()then R.Fill()end
    end)
   end
   local function scheduleRoute(job,callback)
@@ -10048,18 +10074,18 @@ function R.Open()
     local tool=kind=='Mining'and 2901 or kind=='Skinning'and 7005
     if tool then requirements[#requirements+1]=tostring(tool)..':'..tostring(read(C_Item and C_Item.GetItemCount or GetItemCount,tool,false)or 0)end
    end
-   return table.concat(ids,',')..':'..tostring(p.mapID)..':'..tostring(p.x)..':'..tostring(p.y)..':'..tostring(level)..':'..tostring(faction)..':'..table.concat(requirements,';')
+   return table.concat(ids,',')..':'..tostring(p.mapID)..':'..tostring(p.x)..':'..tostring(p.y)..':'..tostring(level)..':'..tostring(faction)..':'..table.concat(requirements,';')..':'..(ns.CompiledRoutes and ns.CompiledRoutes.CacheKey()or'legacy')
   end
   local function presentRoutes(choices,recommendations)
    B.choices=choices;B.recommendations=recommendations;B.routing=false;B.routeJob=nil
    if not B.popupSized then popup:SetSize(f:GetWidth(),f:GetHeight());B.popupSized=true end
-   matches:SetVerticalScroll(0);f:Hide();popup:Show();B.LayoutRoutes()
+   matches:SetVerticalScroll(0);B.presentingRoutes=true;f:Hide();popup:Show();B.presentingRoutes=nil;B.LayoutRoutes()
   end
   local function changeContext()
    B.CloseYields();menuHost:Hide();B.error=nil
    resources:SetVerticalScroll(0);R.Fill()
   end
-  local function selectFrom(anchor,entries,selectValue)
+  local function selectFrom(anchor,entries,selectValue,preserveContext)
    B.CloseYields()
    if menuHost:IsShown()and menu.anchor==anchor then menuHost:Hide();return end
    menu.anchor=anchor
@@ -10071,26 +10097,38 @@ function R.Open()
     if not button then button=N.PlainButton(options,"",width,nil,true);button.label:SetTextColor(.98,.85,.62);menuButtons[i]=button end
     button.label:SetText(entry.label);button.label:SetFont(AS.."Naowh.ttf",14*unit,"");button.label:SetJustifyH("LEFT");button.label:SetWordWrap(false)
     button.label:ClearAllPoints();button.label:SetPoint("LEFT",button,"LEFT",8*unit,0);button.label:SetPoint("RIGHT",button,"RIGHT",-8*unit,0)
-    button:SetScript("OnClick",function()hideTip();menuHost:Hide();selectValue(entry.value);changeContext()end)
+    button:SetScript("OnClick",function()hideTip();menuHost:Hide();selectValue(entry.value);if not preserveContext then changeContext()end end)
     farmPlace(button,options,4*unit,(4+(i-1)*32)*unit,width-24*unit,30*unit);button:Show()
    end
    for i=#entries+1,#menuButtons do menuButtons[i]:Hide()end
    menuHost:Show();syncMenu(true)
   end
   B.menu,B.menuHost,B.menuButtons,B.menuDismiss=menu,menuHost,menuButtons,menuDismiss
-  function B.CloseRoutes()B.focusedRoute=nil;popup:Hide()end
+  function B.ShowProfileMenu(anchor)
+   if not ns.CompiledRoutes then return end
+   selectFrom(anchor,ns.CompiledRoutes.ProfileOptions(),function(value)
+    local ok,why=ns.CompiledRoutes.SetProfile(value);if not ok then B.error=why;R.Fill()end
+   end,true)
+  end
+  function B.CloseRoutes()if ns.CompiledRoutes then ns.CompiledRoutes.ReleasePreview()end;B.focusedRoute=nil;popup:Hide()end
   function B.FocusRoute(recommendation)
    local valid=false;for _,row in ipairs(B.recommendations)do if row==recommendation then valid=true;break end end
    if not valid then return false end
-   if B.focusedRoute==recommendation then B.focusedRoute=nil else B.focusedRoute=recommendation end
+   local focus=B.focusedRoute~=recommendation
+   if ns.CompiledRoutes and recommendation.choice.reference.compiledCircuit then
+    local ok,why=ns.CompiledRoutes.FocusPreview(focus and recommendation.choice or nil)
+    if not ok then B.routeError=why;B.LayoutRoutes();return false end
+   end
+   if focus then B.focusedRoute=recommendation else B.focusedRoute=nil end
    matches:SetVerticalScroll(0);B.LayoutRoutes();return true
   end
-  B.routeBack=N.WoodButton(popup,"Back to recommendations",240,function()B.focusedRoute=nil;matches:SetVerticalScroll(0);B.LayoutRoutes()end)
+  B.routeBack=N.WoodButton(popup,"Back to recommendations",240,function()if ns.CompiledRoutes then ns.CompiledRoutes.ReleasePreview()end;B.focusedRoute=nil;matches:SetVerticalScroll(0);B.LayoutRoutes()end)
   B.routeBack.gfFarmRole="backToRouteOptions";B.routeBack:Hide()
   B.routeEdit=N.WoodButton(popup,"Edit selection",150,B.CloseRoutes)
   B.routeClose=N.WoodButton(popup,"Close",100,B.CloseRoutes)
   B.routeEdit.gfFarmRole="editRouteSelection";B.routeClose.gfFarmRole="closeRouteOptions"
   function B.FindRoutes()
+   if ns.CompiledRoutes then return ns.CompiledRoutes.FindRoutes(B,presentRoutes)end
    if #B.selected==0 then B.error='Choose at least one material.';R.Fill();return false end
    if B.routing then return false end
    if B.loading or not B.index then return false end
@@ -10161,17 +10199,20 @@ function R.Open()
    for _,id in ipairs(F.route and F.route.reference and F.route.reference.coveredItemIDs or{})do
     if not R.IsFarmOffering(id)then activeExcluded=true;break end
    end
-   local statusText=B.sourceError or B.error or(B.loading and 'Preparing route data...')or(B.routing and 'Preparing routes...')or(activeExcluded and "This active target is no longer in the catalogue. Stop Route remains available."
+   local statusText=B.sourceError or B.error or(B.loading and not ns.CompiledRoutes and 'Preparing route data...')or(B.routing and 'Preparing routes...')or(activeExcluded and "This active target is no longer in the catalogue. Stop Route remains available."
+    or #B.selected>4 and "Remove materials to use a compiled route; your selection is preserved."
     or #B.selected==0 and "Choose materials, then find routes."or "Ready to compare mapped routes.")
    setFarmFont(message,13,12,unit,B.fontExpansion);message:SetWidth(footerWidth);message:SetText(statusText)
    local messageHeight=math.max(25*unit,message:GetStringHeight()+3*unit)
    local footerTop=f:GetHeight()-14*unit-activeHeight-29*unit-messageHeight-7*unit
    local selectionTop=footerTop-51*unit
    farmPlace(selection,f,inset,selectionTop,footerWidth,44*unit)
-   selectedCounter:SetText(#B.selected.."/8 selected")
-   farmPlace(selectedCounter,selection,footerWidth-100*unit,10*unit,92*unit,24*unit)
+   selectedCounter:SetText(#B.selected.."/4 selected")
+   farmPlace(selectedCounter,selection,footerWidth-112*unit,5*unit,104*unit,22*unit)
+   B.limitLabel:SetFont(AS.."Naowh.ttf",10*unit,"");B.limitLabel:SetShown(#B.selected>=4)
+   farmPlace(B.limitLabel,selection,footerWidth-160*unit,27*unit,152*unit,13*unit)
    farmPlace(selectionEmpty,selection,8*unit,10*unit,footerWidth-116*unit,24*unit);selectionEmpty:SetShown(#B.selected==0)
-   local traySize=math.min(26*unit,math.max(16*unit,(footerWidth-158*unit)/8))
+   local traySize=math.min(26*unit,math.max(16*unit,(footerWidth-176*unit)/math.max(4,#B.selected)))
    for i,m in ipairs(B.selected)do
     local button=B.tray[i]
     if not button then
@@ -10192,7 +10233,6 @@ function R.Open()
    reagents:SetWidth(width)
    local current=model();local states=B.groupOpen[current.key]or{};B.groupOpen[current.key]=states
    local entries,spans={},{};local y=0
-   local primary={['Ore Veins']=true,Herbs=true,Leather=true,Fish=true}
    local function opened(key,default)local value=states[key];if value==nil then return default end;return value end
    local function tiles(materials,x,w)
     if #materials==0 then return end
@@ -10209,7 +10249,7 @@ function R.Open()
     local function flush()if #pending>0 then tiles(pending,x,w);pending={}end end
     local nested=#group.sections>1
     for _,section in ipairs(group.sections)do
-     if(not nested and not section.showHeader)or section.familyOnly then for _,m in ipairs(section.materials)do pending[#pending+1]=m end
+     if group.name=='Leather'or(not nested and not section.showHeader)or section.familyOnly then for _,m in ipairs(section.materials)do pending[#pending+1]=m end
      else
       flush();local key='section:'..group.name..':'..section.name
       section.open=opened(key,false)
@@ -10219,25 +10259,19 @@ function R.Open()
     end
     flush();spans[#spans+1]={x=x,y=start,width=w,height=y-start+2*unit};y=y+7*unit
    end
-   local more={name='More materials',materials={},itemIDs={},materialCount=0}
-   for _,group in ipairs(current.groups)do
-    if primary[group.name]then groupCard(group,0,width)
-    else more.materials[#more.materials+1]=group;more.materialCount=more.materialCount+group.materialCount;for _,id in ipairs(group.itemIDs)do more.itemIDs[#more.itemIDs+1]=id end end
-   end
-   if #more.materials>0 then
-    more.open=opened('__more',true);B.moreOpen=more.open;B.moreGroup=more
-    entries[#entries+1]={kind='more',group=more,stateKey='__more',x=0,y=y,width=width,height=31*unit};y=y+31*unit
-    if more.open then
-     local start=y-4*unit
-     for _,group in ipairs(more.materials)do groupCard(group,8*unit,width-16*unit)end
-     table.insert(spans,1,{x=0,y=start,width=width,height=y-start+2*unit});y=y+5*unit
-    end
-   else B.moreOpen=false;B.moreGroup=nil end
+   for _,group in ipairs(current.groups)do groupCard(group,0,width)end
    B.resourceEntries,B.resourceSpans=entries,spans;reagents:SetHeight(math.max(1,y))
    farmPlace(message,f,inset,footerTop,footerWidth,messageHeight)
    local actionTop=footerTop+messageHeight+7*unit
-   farmPlace(B.action,f,inset,actionTop,footerWidth,29*unit);B.action:Show()
-   local findReady=#B.selected>0 and B.index~=nil and not B.loading and not B.routing
+   if B.profileButton then
+    local profileWidth=math.min(170*unit,footerWidth*.46)
+    farmPlace(B.profileButton,f,inset,actionTop,profileWidth,29*unit);B.profileButton:Show()
+    setFarmFont(B.profileButton.label,13,12,unit,B.fontExpansion)
+    B.profileButton.label:SetText(ns.CompiledRoutes.ProfileLabel())
+    farmPlace(B.action,f,inset+profileWidth+8*unit,actionTop,footerWidth-profileWidth-8*unit,29*unit)
+   else farmPlace(B.action,f,inset,actionTop,footerWidth,29*unit)end
+   B.action:Show()
+   local findReady=#B.selected>0 and #B.selected<=4 and not B.routing and(ns.CompiledRoutes~=nil or B.index~=nil and not B.loading)
    if B.action.SetEnabled then B.action:SetEnabled(findReady)end
    B.action:EnableMouse(findReady);B.action:SetAlpha(findReady and 1 or .55)
    if F.route then
@@ -10253,9 +10287,14 @@ function R.Open()
    syncResources();B.DrawResources();B.filling=nil
   end
   R.body=reagents;K.resourceScroll=resources;K.recommendButton=B.action;K.count=message
-  f:HookScript("OnHide",function()cancelRoutePreparation();cancelSourcePreparation();B.CloseYields();menuHost:Hide();hideTip();K.confirmed=nil end)
+  f:HookScript("OnHide",function()
+   cancelRoutePreparation()
+   if not(B.presentingRoutes or popup:IsShown()or F.route)then cancelSourcePreparation()end
+   B.CloseYields();menuHost:Hide();hideTip();K.confirmed=nil
+  end)
   f:HookScript("OnMouseDown",function()B.CloseYields();menuHost:Hide()end)
   popup:HookScript("OnHide",function()
+   if ns.CompiledRoutes then ns.CompiledRoutes.ReleasePreview()end
    hideTip();K.confirmed=nil
    if not B.suppressRouteReturn then f:Show();R.Fill()end
   end)
@@ -13657,6 +13696,24 @@ local _,ns=ADDON,GF
 local R,K=ns.MaterialRoutes,ns.NavigationCompass
 if not(R and K and R.CatalogueOrganization)then return end
 local P={["groups"]={{["name"]="Ore Veins",["itemIDs"]={2770,2771,2775,2772,2776,3858,7911,11370,10620,248815},["sourceItemIDs"]={2770,2835,774,249391,1210,818,2771,2836,1529,1705,1206,2775,2772,2838,7909,3864,2776,249425,3858,7912,9262,7910,7911,249426,11370,11754,11382,10620,12365,12363,12800,12361,12364,12799,248815,248819,248820},["sections"]={{["name"]="Ore Veins",["label"]="Ore Veins",["itemIDs"]={2770,2771,2775,2772,2776,3858,7911,11370,10620,248815},["showHeader"]=false}}},{["name"]="Herbs",["itemIDs"]={2447,765,2449,249399,785,2452,2450,3820,2453,3355,3369,3356,3357,249424,3818,3821,3358,3819,4625,8831,8153,8836,249274,8838,8839,8845,8846,13464,13463,13465,13466,13467,13468,248822,248821,248823},["sourceItemIDs"]={2447,765,2449,249399,785,2452,2450,3820,2453,3355,3369,3356,3357,249424,3818,3821,3358,3819,4625,8831,8153,8836,249274,8838,8839,8845,8846,13464,13463,13465,13466,13467,13468,248822,248821,248823},["sections"]={{["name"]="Herbs",["label"]="Herbs",["itemIDs"]={2447,765,2449,249399,785,2452,2450,3820,2453,3355,3369,3356,3357,249424,3818,3821,3358,3819,4625,8831,8153,8836,249274,8838,8839,8845,8846,13464,13463,13465,13466,13467,13468,248822,248821,248823},["showHeader"]=false}}},{["name"]="Leather",["itemIDs"]={2934,2318,2319,4234,4304,8170,5082,249427,249428,4461,248824,248825,15417,8150,5784,5785,7072,8167,249429,12607,20498,20500,20501},["sourceItemIDs"]={2934,2318,783,2319,4232,4234,4235,4304,8169,8170,8171,5082,249427,249428,4461,7428,8368,15423,15419,248824,248825,15422,15417,6470,8150,6471,5784,5785,7286,7287,7072,8167,249429,15408,12607,20498,20500,20501,8165,15416,15415,15412,15414,7392,8154},["sections"]={{["name"]="Ordinary leather, hides, and scales",["label"]="Ordinary leather, hides, and scales",["itemIDs"]={2934,2318,2319,4234,4304,8170,5082,249427,249428,4461,248824,248825,15417,8150,5784,5785,7072,8167,249429,12607,20498,20500,20501},["showHeader"]=true}}},{["name"]="Fish",["itemIDs"]={6291,6289,6522,6358,6308,6317,21071,251524,6362,4603,13754,13759,13756,13760,13755,13888,13893,13890,13889,6359,21153,8365,6361,13758,6303,8959,13422},["sourceItemIDs"]={6291,6289,6522,6358,6308,6317,21071,251524,6362,4603,13754,13759,13756,13760,13755,13888,13893,13890,13889,6359,21153,8365,6361,13758,6303,8959,13422},["sections"]={{["name"]="Fish",["label"]="Fish",["itemIDs"]={6291,6289,6522,6358,6308,6317,21071,251524,6362,4603,13754,13759,13756,13760,13755,13888,13893,13890,13889,6359,21153,8365,6361,13758,6303,8959,13422},["showHeader"]=false}}},{["name"]="Cloth",["itemIDs"]={2589,2592,4306,4338,14047,14256,3182,4337,10285,14227,12735},["sourceItemIDs"]={2589,2592,4306,4338,14047,14256,3182,4337,10285,14227,12735},["sections"]={{["name"]="Cloth",["label"]="Cloth",["itemIDs"]={2589,2592,4306,4338,14047,14256,3182,4337,10285,14227,12735},["showHeader"]=false}}},{["name"]="Raw Ingredients",["itemIDs"]={769,5051,2672,5503,2886,5466,6889,5465,5469,5504,12223,5467,2675,2674,2924,3172,2677,2673,1081,729,3173,723,730,731,5468,5470,3731,1468,2251,1015,5471,1080,12037,12203,3730,3667,3685,3712,12184,12202,3404,12207,12204,4655,12205,12208,12206,20424,21024,7974},["sourceItemIDs"]={769,5051,2672,5503,2886,5466,6889,5465,5469,5504,12223,5467,2675,2674,2924,3172,2677,2673,1081,729,3173,723,730,731,5468,5470,3731,1468,2251,1015,5471,1080,12037,12203,3730,3667,3685,3712,12184,12202,3404,12207,12204,4655,12205,12208,12206,20424,21024,7974},["sections"]={{["name"]="Raw Ingredients",["label"]="Raw Ingredients",["itemIDs"]={769,5051,2672,5503,2886,5466,6889,5465,5469,5504,12223,5467,2675,2674,2924,3172,2677,2673,1081,729,3173,723,730,731,5468,5470,3731,1468,2251,1015,5471,1080,12037,12203,3730,3667,3685,3712,12184,12202,3404,12207,12204,4655,12205,12208,12206,20424,21024,7974},["showHeader"]=false}}},{["name"]="Curatives",["itemIDs"]={3174,1475,1288,255645,19441},["sourceItemIDs"]={3174,1475,1288,255645,19441},["sections"]={{["name"]="Curatives",["label"]="Curatives",["itemIDs"]={3174,1475,1288,255645,19441},["showHeader"]=false}}},{["name"]="Elemental Drops",["itemIDs"]={7069,7070,7068,7067,7081,7075,7077,7079,7076,12808,12803,7078,7080,7082},["sourceItemIDs"]={7069,7070,7068,7067,7081,7075,7077,7079,7076,12808,12803,7078,7080,7082},["sections"]={{["name"]="Elemental Drops",["label"]="Elemental Drops",["itemIDs"]={7069,7070,7068,7067,7081,7075,7077,7079,7076,12808,12803,7078,7080,7082},["showHeader"]=false}}},{["name"]="Specialty Reagents",["itemIDs"]={5498,7971,5500,4611,13926,17056,5116,8168,15420,814,255007,7191,215430,5635,5637,8146,5373,4096,10286,12938,4402,7972,18512,8151,8152,12804,12662,12809,273127,12753,273131,273129,273125,273128,18240,13180,11188,11184,11185,11186},["sourceItemIDs"]={5498,7971,5500,4611,13926,17056,5116,8168,15420,814,255007,7191,215430,5635,5637,8146,5373,4096,10286,12938,4402,7972,18512,8151,8152,12804,12662,12809,273127,12753,273131,273129,273125,273128,18240,13180,11188,11184,11185,11186},["sections"]={{["name"]="Specialty Reagents",["label"]="Specialty Reagents",["itemIDs"]={5498,7971,5500,4611,13926,17056,5116,8168,15420,814,255007,7191,215430,5635,5637,8146,5373,4096,10286,12938,4402,7972,18512,8151,8152,12804,12662,12809,273127,12753,273131,273129,273125,273128,18240,13180,11188,11184,11185,11186},["showHeader"]=false}}}},["items"]={[2770]={["name"]="Copper Ore",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=1},[2835]={["name"]="Rough Stone",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=2},[774]={["name"]="Malachite",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=3},[249391]={["name"]="Pyrite",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=4},[1210]={["name"]="Shadowgem",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=5},[818]={["name"]="Tigerseye",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=6},[2771]={["name"]="Tin Ore",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=7},[2836]={["name"]="Coarse Stone",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=8},[1529]={["name"]="Jade",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=9},[1705]={["name"]="Lesser Moonstone",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=10},[1206]={["name"]="Moss Agate",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=11},[2775]={["name"]="Silver Ore",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=12},[2772]={["name"]="Iron Ore",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=13},[2838]={["name"]="Heavy Stone",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=14},[7909]={["name"]="Aquamarine",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=15},[3864]={["name"]="Citrine",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=16},[2776]={["name"]="Gold Ore",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=17},[249425]={["name"]="Bauxite",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=18},[3858]={["name"]="Mithril Ore",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=19},[7912]={["name"]="Solid Stone",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=20},[9262]={["name"]="Black Vitriol",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=21},[7910]={["name"]="Star Ruby",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=22},[7911]={["name"]="Truesilver Ore",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=23},[249426]={["name"]="Pitchblende",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=24},[11370]={["name"]="Dark Iron Ore",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=25},[11754]={["name"]="Black Diamond",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=26},[11382]={["name"]="Blood of the Mountain",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=27},[10620]={["name"]="Thorium Ore",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=28},[12365]={["name"]="Dense Stone",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=29},[12363]={["name"]="Arcane Crystal",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=30},[12800]={["name"]="Azerothian Diamond",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=31},[12361]={["name"]="Blue Sapphire",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=32},[12364]={["name"]="Huge Emerald",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=33},[12799]={["name"]="Large Opal",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=34},[248815]={["name"]="Heavy Thorium Ore",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=35},[248819]={["name"]="Fel Crystal",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=36},[248820]={["name"]="Torbernite",["group"]="Ore Veins",["section"]="Ore Veins",["displayOrder"]=37},[2447]={["name"]="Peacebloom",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=1},[765]={["name"]="Silverleaf",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=2},[2449]={["name"]="Earthroot",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=3},[249399]={["name"]="Frilled Lichen",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=4},[785]={["name"]="Mageroyal",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=5},[2452]={["name"]="Swiftthistle",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=6},[2450]={["name"]="Briarthorn",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=7},[3820]={["name"]="Stranglekelp",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=8},[2453]={["name"]="Bruiseweed",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=9},[3355]={["name"]="Wild Steelbloom",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=10},[3369]={["name"]="Grave Moss",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=11},[3356]={["name"]="Kingsblood",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=12},[3357]={["name"]="Liferoot",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=13},[249424]={["name"]="Rosecap",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=14},[3818]={["name"]="Fadeleaf",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=15},[3821]={["name"]="Goldthorn",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=16},[3358]={["name"]="Khadgar's Whisker",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=17},[3819]={["name"]="Wintersbite",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=18},[4625]={["name"]="Firebloom",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=19},[8831]={["name"]="Purple Lotus",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=20},[8153]={["name"]="Wildvine",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=21},[8836]={["name"]="Arthas' Tears",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=22},[249274]={["name"]="Stranglevine",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=23},[8838]={["name"]="Sungrass",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=24},[8839]={["name"]="Blindweed",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=25},[8845]={["name"]="Ghost Mushroom",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=26},[8846]={["name"]="Gromsblood",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=27},[13464]={["name"]="Golden Sansam",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=28},[13463]={["name"]="Dreamfoil",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=29},[13465]={["name"]="Mountain Silversage",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=30},[13466]={["name"]="Plaguebloom",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=31},[13467]={["name"]="Icecap",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=32},[13468]={["name"]="Black Lotus",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=33},[248822]={["name"]="Death Lotus",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=34},[248821]={["name"]="Demonsage",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=35},[248823]={["name"]="Marefoil",["group"]="Herbs",["section"]="Herbs",["displayOrder"]=36},[2934]={["name"]="Ruined Leather Scraps",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=1},[2318]={["name"]="Light Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=2},[783]={["name"]="Light Hide",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=3},[2319]={["name"]="Medium Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=4},[4232]={["name"]="Medium Hide",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=5},[4234]={["name"]="Heavy Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=6},[4235]={["name"]="Heavy Hide",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=7},[4304]={["name"]="Thick Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=8},[8169]={["name"]="Thick Hide",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=9},[8170]={["name"]="Rugged Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=10},[8171]={["name"]="Rugged Hide",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=11},[5082]={["name"]="Thin Kodo Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=12},[249427]={["name"]="Pristine Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=13},[249428]={["name"]="Pristine Hide",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=14},[4461]={["name"]="Raptor Hide",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=15},[7428]={["name"]="Shadowcat Hide",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=16},[8368]={["name"]="Thick Wolfhide",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=17},[15423]={["name"]="Chimera Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=18},[15419]={["name"]="Warbear Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=19},[248824]={["name"]="Fel Hide",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=20},[248825]={["name"]="Fel Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=21},[15422]={["name"]="Frostsaber Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=22},[15417]={["name"]="Devilsaur Leather",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=23},[6470]={["name"]="Deviate Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=24},[8150]={["name"]="Deeprock Salt",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=25},[6471]={["name"]="Perfect Deviate Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=26},[5784]={["name"]="Slimy Murloc Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=27},[5785]={["name"]="Thick Murloc Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=28},[7286]={["name"]="Black Whelp Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=29},[7287]={["name"]="Red Whelp Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=30},[7072]={["name"]="Naga Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=31},[8167]={["name"]="Turtle Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=32},[249429]={["name"]="Pristine Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=33},[15408]={["name"]="Heavy Scorpid Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=34},[12607]={["name"]="Brilliant Chromatic Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=35},[20498]={["name"]="Silithid Chitin",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=36},[20500]={["name"]="Light Silithid Carapace",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=37},[20501]={["name"]="Heavy Silithid Carapace",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=38},[8165]={["name"]="Worn Dragonscale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=39},[15416]={["name"]="Black Dragonscale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=40},[15415]={["name"]="Blue Dragonscale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=41},[15412]={["name"]="Green Dragonscale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=42},[15414]={["name"]="Red Dragonscale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=43},[7392]={["name"]="Green Whelp Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=44},[8154]={["name"]="Scorpid Scale",["group"]="Leather",["section"]="Ordinary leather, hides, and scales",["displayOrder"]=45},[6291]={["name"]="Raw Brilliant Smallfish",["group"]="Fish",["section"]="Fish",["displayOrder"]=1},[6289]={["name"]="Raw Longjaw Mud Snapper",["group"]="Fish",["section"]="Fish",["displayOrder"]=2},[6522]={["name"]="Deviate Fish",["group"]="Fish",["section"]="Fish",["displayOrder"]=3},[6358]={["name"]="Oily Blackmouth",["group"]="Fish",["section"]="Fish",["displayOrder"]=4},[6308]={["name"]="Raw Bristle Whisker Catfish",["group"]="Fish",["section"]="Fish",["displayOrder"]=5},[6317]={["name"]="Raw Loch Frenzy",["group"]="Fish",["section"]="Fish",["displayOrder"]=6},[21071]={["name"]="Raw Sagefish",["group"]="Fish",["section"]="Fish",["displayOrder"]=7},[251524]={["name"]="Whimsyfin",["group"]="Fish",["section"]="Fish",["displayOrder"]=8},[6362]={["name"]="Raw Rockscale Cod",["group"]="Fish",["section"]="Fish",["displayOrder"]=9},[4603]={["name"]="Raw Spotted Yellowtail",["group"]="Fish",["section"]="Fish",["displayOrder"]=10},[13754]={["name"]="Raw Glossy Mightfish",["group"]="Fish",["section"]="Fish",["displayOrder"]=11},[13759]={["name"]="Raw Nightfin Snapper",["group"]="Fish",["section"]="Fish",["displayOrder"]=12},[13756]={["name"]="Raw Summer Bass",["group"]="Fish",["section"]="Fish",["displayOrder"]=13},[13760]={["name"]="Raw Sunscale Salmon",["group"]="Fish",["section"]="Fish",["displayOrder"]=14},[13755]={["name"]="Raw Winter Squid",["group"]="Fish",["section"]="Fish",["displayOrder"]=15},[13888]={["name"]="Darkclaw Lobster",["group"]="Fish",["section"]="Fish",["displayOrder"]=16},[13893]={["name"]="Large Raw Mightfish",["group"]="Fish",["section"]="Fish",["displayOrder"]=17},[13890]={["name"]="Raw Plated Armorfish",["group"]="Fish",["section"]="Fish",["displayOrder"]=18},[13889]={["name"]="Raw Whitescale Salmon",["group"]="Fish",["section"]="Fish",["displayOrder"]=19},[6359]={["name"]="Firefin Snapper",["group"]="Fish",["section"]="Fish",["displayOrder"]=20},[21153]={["name"]="Raw Greater Sagefish",["group"]="Fish",["section"]="Fish",["displayOrder"]=21},[8365]={["name"]="Raw Mithril Head Trout",["group"]="Fish",["section"]="Fish",["displayOrder"]=22},[6361]={["name"]="Raw Rainbow Fin Albacore",["group"]="Fish",["section"]="Fish",["displayOrder"]=23},[13758]={["name"]="Raw Redgill",["group"]="Fish",["section"]="Fish",["displayOrder"]=24},[6303]={["name"]="Raw Slitherskin Mackerel",["group"]="Fish",["section"]="Fish",["displayOrder"]=25},[8959]={["name"]="Raw Spinefin Halibut",["group"]="Fish",["section"]="Fish",["displayOrder"]=26},[13422]={["name"]="Stonescale Eel",["group"]="Fish",["section"]="Fish",["displayOrder"]=27},[2589]={["name"]="Linen Cloth",["group"]="Cloth",["section"]="Cloth",["displayOrder"]=1},[2592]={["name"]="Wool Cloth",["group"]="Cloth",["section"]="Cloth",["displayOrder"]=2},[4306]={["name"]="Silk Cloth",["group"]="Cloth",["section"]="Cloth",["displayOrder"]=3},[4338]={["name"]="Mageweave Cloth",["group"]="Cloth",["section"]="Cloth",["displayOrder"]=4},[14047]={["name"]="Runecloth",["group"]="Cloth",["section"]="Cloth",["displayOrder"]=5},[14256]={["name"]="Felcloth",["group"]="Cloth",["section"]="Cloth",["displayOrder"]=6},[3182]={["name"]="Spider's Silk",["group"]="Cloth",["section"]="Cloth",["displayOrder"]=7},[4337]={["name"]="Thick Spider's Silk",["group"]="Cloth",["section"]="Cloth",["displayOrder"]=8},[10285]={["name"]="Shadow Silk",["group"]="Cloth",["section"]="Cloth",["displayOrder"]=9},[14227]={["name"]="Ironweb Spider Silk",["group"]="Cloth",["section"]="Cloth",["displayOrder"]=10},[12735]={["name"]="Frayed Abomination Stitching",["group"]="Cloth",["section"]="Cloth",["displayOrder"]=11},[769]={["name"]="Chunk of Boar Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=1},[5051]={["name"]="Dig Rat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=2},[2672]={["name"]="Stringy Wolf Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=3},[5503]={["name"]="Clam Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=4},[2886]={["name"]="Crag Boar Rib",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=5},[5466]={["name"]="Scorpid Stinger",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=6},[6889]={["name"]="Small Egg",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=7},[5465]={["name"]="Small Spider Leg",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=8},[5469]={["name"]="Strider Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=9},[5504]={["name"]="Tangy Clam Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=10},[12223]={["name"]="Meaty Bat Wing",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=11},[5467]={["name"]="Kodo Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=12},[2675]={["name"]="Crawler Claw",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=13},[2674]={["name"]="Crawler Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=14},[2924]={["name"]="Crocolisk Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=15},[3172]={["name"]="Boar Intestines",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=16},[2677]={["name"]="Boar Ribs",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=17},[2673]={["name"]="Coyote Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=18},[1081]={["name"]="Crisp Spider Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=19},[729]={["name"]="Stringy Vulture Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=20},[3173]={["name"]="Bear Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=21},[723]={["name"]="Goretusk Liver",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=22},[730]={["name"]="Murloc Eye",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=23},[731]={["name"]="Goretusk Snout",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=24},[5468]={["name"]="Soft Frenzy Flesh",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=25},[5470]={["name"]="Thunder Lizard Tail",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=26},[3731]={["name"]="Lion Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=27},[1468]={["name"]="Murloc Fin",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=28},[2251]={["name"]="Gooey Spider Leg",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=29},[1015]={["name"]="Lean Wolf Flank",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=30},[5471]={["name"]="Stag Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=31},[1080]={["name"]="Tough Condor Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=32},[12037]={["name"]="Mystery Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=33},[12203]={["name"]="Red Wolf Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=34},[3730]={["name"]="Big Bear Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=35},[3667]={["name"]="Tender Crocolisk Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=36},[3685]={["name"]="Raptor Egg",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=37},[3712]={["name"]="Turtle Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=38},[12184]={["name"]="Raptor Flesh",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=39},[12202]={["name"]="Tiger Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=40},[3404]={["name"]="Buzzard Wing",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=41},[12207]={["name"]="Giant Egg",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=42},[12204]={["name"]="Heavy Kodo Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=43},[4655]={["name"]="Giant Clam Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=44},[12205]={["name"]="White Spider Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=45},[12208]={["name"]="Tender Wolf Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=46},[12206]={["name"]="Tender Crab Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=47},[20424]={["name"]="Sandworm Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=48},[21024]={["name"]="Chimaerok Tenderloin",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=49},[7974]={["name"]="Zesty Clam Meat",["group"]="Raw Ingredients",["section"]="Raw Ingredients",["displayOrder"]=50},[3174]={["name"]="Spider Ichor",["group"]="Curatives",["section"]="Curatives",["displayOrder"]=1},[1475]={["name"]="Small Venom Sac",["group"]="Curatives",["section"]="Curatives",["displayOrder"]=2},[1288]={["name"]="Large Venom Sac",["group"]="Curatives",["section"]="Curatives",["displayOrder"]=3},[255645]={["name"]="Swollen Venom Sac",["group"]="Curatives",["section"]="Curatives",["displayOrder"]=4},[19441]={["name"]="Huge Venom Sac",["group"]="Curatives",["section"]="Curatives",["displayOrder"]=5},[7069]={["name"]="Elemental Air",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=1},[7070]={["name"]="Elemental Water",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=2},[7068]={["name"]="Elemental Fire",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=3},[7067]={["name"]="Elemental Earth",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=4},[7081]={["name"]="Breath of Wind",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=5},[7075]={["name"]="Core of Earth",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=6},[7077]={["name"]="Heart of Fire",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=7},[7079]={["name"]="Globe of Water",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=8},[7076]={["name"]="Essence of Earth",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=9},[12808]={["name"]="Essence of Undeath",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=10},[12803]={["name"]="Living Essence",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=11},[7078]={["name"]="Essence of Fire",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=12},[7080]={["name"]="Essence of Water",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=13},[7082]={["name"]="Essence of Air",["group"]="Elemental Drops",["section"]="Elemental Drops",["displayOrder"]=14},[5498]={["name"]="Small Lustrous Pearl",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=1},[7971]={["name"]="Black Pearl",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=2},[5500]={["name"]="Iridescent Pearl",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=3},[4611]={["name"]="Blue Pearl",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=4},[13926]={["name"]="Golden Pearl",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=5},[17056]={["name"]="Light Feather",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=6},[5116]={["name"]="Long Tail Feather",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=7},[8168]={["name"]="Jet Black Feather",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=8},[15420]={["name"]="Ironfeather",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=9},[814]={["name"]="Flask of Oil",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=10},[255007]={["name"]="Golem Isospring",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=11},[7191]={["name"]="Fused Wiring",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=12},[215430]={["name"]="Gnomeregan Fallout",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=13},[5635]={["name"]="Sharp Claw",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=14},[5637]={["name"]="Large Fang",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=15},[8146]={["name"]="Wicked Claw",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=16},[5373]={["name"]="Lucky Charm",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=17},[4096]={["name"]="Coarse Gorilla Hair",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=18},[10286]={["name"]="Heart of the Wild",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=19},[12938]={["name"]="Blood of Heroes",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=20},[4402]={["name"]="Small Flame Sac",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=21},[7972]={["name"]="Ichor of Undeath",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=22},[18512]={["name"]="Larval Acid",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=23},[8151]={["name"]="Flask of Mojo",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=24},[8152]={["name"]="Flask of Big Mojo",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=25},[12804]={["name"]="Powerful Mojo",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=26},[12662]={["name"]="Demonic Rune",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=27},[12809]={["name"]="Guardian Stone",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=28},[273127]={["name"]="Golem Heart",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=29},[12753]={["name"]="Skin of Shadow",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=30},[273131]={["name"]="Bottled Screams",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=31},[273129]={["name"]="Essence of Anarchy",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=32},[273125]={["name"]="Lich's Index Finger",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=33},[273128]={["name"]="Maker's Spark",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=34},[18240]={["name"]="Ogre Tannin",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=35},[13180]={["name"]="Stratholme Holy Water",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=36},[11188]={["name"]="Yellow Power Crystal",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=37},[11184]={["name"]="Blue Power Crystal",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=38},[11185]={["name"]="Green Power Crystal",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=39},[11186]={["name"]="Red Power Crystal",["group"]="Specialty Reagents",["section"]="Specialty Reagents",["displayOrder"]=40},[4605]={["name"]="Red-speckled Mushroom",["group"]="Specialty Reagents",["section"]="Produce - raw cooking ingredients",["displayOrder"]=17},[18255]={["name"]="Runn Tum Tuber",["group"]="Specialty Reagents",["section"]="Produce - raw cooking ingredients",["displayOrder"]=18},[17202]={["name"]="Snowball",["group"]="Specialty Reagents",["section"]="Other named natural ingredients",["displayOrder"]=26},[239016]={["name"]="Holy Salts",["group"]="Specialty Reagents",["section"]="Other named natural ingredients",["displayOrder"]=29},[20520]={["name"]="Dark Rune",["group"]="Specialty Reagents",["section"]="Runes and stones",["displayOrder"]=47}},["oreInfo"]={774,818,1206,1210,1529,1705,2835,2836,2838,3864,7909,7910,7912,9262,11382,11754,12361,12363,12364,12365,12799,12800,248819,248820,249391,249425,249426},["skinInfo"]={783,4232,4235,6470,6471,7286,7287,7392,7428,8154,8165,8169,8171,8368,15408,15412,15414,15415,15416,15419,15422,15423},["skinRules"]={[2318]={["itemIDs"]={783,6470,6471,7286,7287},["children"]={[783]={},[6470]={["NPCIDs"]={3630,3631,3632,3633,3634,3636,3637,3641,5048,5056,5755,5756,5912,8886},["Examples"]={"Deviate Coiler","Deviate Stinglash","Deviate Creeper","Deviate Slayer"},["classicReference"]=true},[6471]={["NPCIDs"]={3630,3631,3632,3633,3634,3636,3637,3641,5048,5056,5755,5756,5912,8886},["Examples"]={"Deviate Coiler","Deviate Stinglash","Deviate Creeper","Deviate Slayer"},["classicReference"]=true},[7286]={["NPCIDs"]={441,14272},["Examples"]={"Black Dragon Whelp","Snarlflare"},["classicReference"]=true},[7287]={["NPCIDs"]={1042,1043,1069},["Examples"]={"Red Whelp","Lost Whelp","Crimson Whelp"},["classicReference"]=true}}},[2319]={["itemIDs"]={4232,6470,6471,7287,7392},["children"]={[4232]={},[6470]={["NPCIDs"]={3630,3631,3632,3633,3634,3636,3637,3641,5048,5056,5755,5756,5912,8886},["Examples"]={"Deviate Coiler","Deviate Stinglash","Deviate Creeper","Deviate Slayer"},["classicReference"]=true},[6471]={["NPCIDs"]={3630,3631,3632,3633,3634,3636,3637,3641,5048,5056,5755,5756,5912,8886},["Examples"]={"Deviate Coiler","Deviate Stinglash","Deviate Creeper","Deviate Slayer"},["classicReference"]=true},[7287]={["NPCIDs"]={1042,1043,1044,1069},["Examples"]={"Red Whelp","Lost Whelp","Flamesnorting Whelp","Crimson Whelp"},["classicReference"]=true},[7392]={["NPCIDs"]={740,741},["Examples"]={"Adolescent Whelp","Dreaming Whelp"},["classicReference"]=true}}},[4234]={["itemIDs"]={4235,7428,8368,7287,8165,15412,7392,8154},["children"]={[4235]={},[7428]={["NPCIDs"]={684,768,1713},["Examples"]={"Shadowmaw Panther","Shadow Panther","Elder Shadowmaw Panther"},["classicReference"]=true},[8368]={["NPCIDs"]={2730,2923,2924,5286,5287,8211},["Examples"]={"Rabid Crag Coyote","Mangy Silvermane","Silvermane Wolf","Longtooth Runner"},["classicReference"]=true},[7287]={["NPCIDs"]={1044},["Examples"]={"Flamesnorting Whelp"},["classicReference"]=true},[8165]={["NPCIDs"]={742,743,744,745,746,2447,2725,2726,4323,4324,4328,4329,4331,4334,4339,5278},["Examples"]={"Green Wyrmkin","Wyrmkin Dreamwalker","Green Scalebane","Scalebane Captain"},["classicReference"]=true},[15412]={["NPCIDs"]={742,743,744,745,746},["Examples"]={"Green Wyrmkin","Wyrmkin Dreamwalker","Green Scalebane","Scalebane Captain"},["classicReference"]=true},[7392]={["NPCIDs"]={740,741},["Examples"]={"Adolescent Whelp","Dreaming Whelp"},["classicReference"]=true},[8154]={["NPCIDs"]={5422,5423,7405},["Examples"]={"Scorpid Hunter","Scorpid Tail Lasher","Deadly Cleft Scorpid"},["classicReference"]=true}}},[4304]={["itemIDs"]={8169,7428,8368,15423,15419,15422,15408,8165,15416,15415,15412,15414,8154},["children"]={[8169]={},[7428]={["NPCIDs"]={684,768,1713},["Examples"]={"Shadowmaw Panther","Shadow Panther","Elder Shadowmaw Panther"},["classicReference"]=true},[8368]={["NPCIDs"]={1817,2680,2681,2730,2923,2924,2925,2926,5286,5287,5288,5984,5985,7055,8211,8718,8921,8922,9042,9416,9690,9694,9696,9697,10221,12418,13036},["Examples"]={"Diseased Wolf","Vilebranch Wolf Pup","Vilebranch Raiding Wolf","Rabid Crag Coyote"},["classicReference"]=true},[15423]={["NPCIDs"]={7447,7448,7449,8763,8764,10807},["Examples"]={"Fledgling Chillwind","Chillwind Chimaera","Chillwind Ravager","Mistwing Rogue"},["classicReference"]=true},[15419]={["NPCIDs"]={1815,1816,7443,7444,7445,7446,8957,10806},["Examples"]={"Diseased Black Bear","Diseased Grizzly","Shardtooth Mauler","Shardtooth Bear"},["classicReference"]=true},[15422]={["NPCIDs"]={7430,7431,7432,7433,7434},["Examples"]={"Frostsaber Cub","Frostsaber","Frostsaber Stalker","Frostsaber Huntress"},["classicReference"]=true},[15408]={["NPCIDs"]={8301,9691,9695,9698,11735,11736,11737,15196},["Examples"]={"Clack the Reaver","Venomtip Scorpid","Deathlash Scorpid","Firetail Scorpid"},["classicReference"]=true},[8165]={["NPCIDs"]={193,742,743,744,745,746,1045,1046,1047,1048,1049,1050,2447,2725,2726,4323,4324,4328,4329,4331,4334,4339,5276,5277,5278,5280,5283,5319,5320,5709,6129,6130,6131,7040,7041,7042,7043,7044,7045,7046,7047,7048,7049,7435,7436,7437,8196,8197,8198,8319,8497,8976,9096,9568,10083,10202,10264,10363,10366,10371,10372,10447,10659,10660,10661,10662,10663,10664,10678,10814,12129,12474,12477,12479,14398,14445},["Examples"]={"Blue Dragonspawn","Green Wyrmkin","Wyrmkin Dreamwalker","Green Scalebane"},["classicReference"]=true},[15416]={["NPCIDs"]={7040,7041,7042,7043,7044,7045,7046,7047,7048,7049,8976,9096,9568,10083,10264,10363,10366,10371,10372,10442,10447,10814},["Examples"]={"Black Dragonspawn","Black Wyrmkin","Flamescale Dragonspawn","Flamescale Wyrmkin"},["classicReference"]=true},[15415]={["NPCIDs"]={193,6129,6130,6131,7435,7436,7437,10202,10442,10447,10659,10660,10661,10662,10663,10664,10814},["Examples"]={"Blue Dragonspawn","Draconic Magelord","Blue Scalebane","Draconic Mageweaver"},["classicReference"]=true},[15412]={["NPCIDs"]={742,743,744,745,746,5277,5280,5283,5319,5320,5709,8319,8497,10442,10447,10814,12474,12476,12477,12479,14445},["Examples"]={"Green Wyrmkin","Wyrmkin Dreamwalker","Green Scalebane","Scalebane Captain"},["classicReference"]=true},[15414]={["NPCIDs"]={1045,1046,1047,1048,1049,1050,10442,10447,10814},["Examples"]={"Red Dragonspawn","Red Wyrmkin","Red Scalebane","Scalebane Lieutenant"},["classicReference"]=true},[8154]={["NPCIDs"]={5422,5423,5424,5988,7405,8301,9691,9695},["Examples"]={"Scorpid Hunter","Scorpid Tail Lasher","Scorpid Dunestalker","Scorpok Stinger"},["classicReference"]=true}}},[8170]={["itemIDs"]={8171,8368,15423,15419,15422,15408,8165,15416,15415,15412,15414,8154},["children"]={[8171]={},[8368]={["NPCIDs"]={1817,2680,2681,2925,2926,5288,5984,5985,7055,8718,8921,8922,9042,9416,9690,9694,9696,9697,10221,12418,13036},["Examples"]={"Diseased Wolf","Vilebranch Wolf Pup","Vilebranch Raiding Wolf","Silvermane Howler"},["classicReference"]=true},[15423]={["NPCIDs"]={7447,7448,7449,8763,8764,10807},["Examples"]={"Fledgling Chillwind","Chillwind Chimaera","Chillwind Ravager","Mistwing Rogue"},["classicReference"]=true},[15419]={["NPCIDs"]={1815,1816,7443,7444,7445,7446,8957,10806},["Examples"]={"Diseased Black Bear","Diseased Grizzly","Shardtooth Mauler","Shardtooth Bear"},["classicReference"]=true},[15422]={["NPCIDs"]={7430,7431,7432,7433,7434},["Examples"]={"Frostsaber Cub","Frostsaber","Frostsaber Stalker","Frostsaber Huntress"},["classicReference"]=true},[15408]={["NPCIDs"]={8301,9691,9695,9698,11735,11736,11737,15196},["Examples"]={"Clack the Reaver","Venomtip Scorpid","Deathlash Scorpid","Firetail Scorpid"},["classicReference"]=true},[8165]={["NPCIDs"]={193,1045,1046,1047,1048,1049,1050,1749,5276,5277,5280,5283,5312,5314,5319,5320,5709,6129,6130,6131,7040,7041,7042,7043,7044,7045,7046,7047,7048,7049,7435,7436,7437,7997,8196,8197,8198,8319,8479,8497,8662,8964,8976,9096,9568,10083,10162,10196,10202,10264,10296,10363,10366,10371,10372,10447,10659,10660,10661,10662,10663,10664,10667,10678,10740,10814,10929,12017,12129,12422,12435,12474,12475,12477,12479,12496,12498,12899,13020,13976,14022,14023,14024,14025,14388,14398,14445,15185,15192,15378,15379,15380},["Examples"]={"Blue Dragonspawn","Red Dragonspawn","Red Wyrmkin","Red Scalebane"},["classicReference"]=true},[15416]={["NPCIDs"]={7040,7041,7042,7043,7044,7045,7046,7047,7048,7049,8976,9096,9568,10083,10264,10363,10366,10371,10372,10442,10447,10814,12460,12461,12463,12464,12465,12467,12468},["Examples"]={"Black Dragonspawn","Black Wyrmkin","Flamescale Dragonspawn","Flamescale Wyrmkin"},["classicReference"]=true},[15415]={["NPCIDs"]={193,6129,6130,6131,7435,7436,7437,10196,10202,10442,10447,10659,10660,10661,10662,10663,10664,10814},["Examples"]={"Blue Dragonspawn","Draconic Magelord","Blue Scalebane","Draconic Mageweaver"},["classicReference"]=true},[15412]={["NPCIDs"]={1749,5277,5280,5283,5312,5314,5319,5320,5709,7997,8319,8479,8497,8662,8964,10162,10296,10442,10447,10667,10740,10814,10929,12017,12422,12435,12474,12475,12476,12477,12479,12496,12498,13020,13976,14022,14023,14024,14025,14388,14445,15185,15192,15378,15379,15380},["Examples"]={"Lady Katrana Prestor","Nightmare Scalebane","Nightmare Wyrmkin","Nightmare Wanderer"},["classicReference"]=true},[15414]={["NPCIDs"]={1045,1046,1047,1048,1049,1050,10442,10447,10814,12899},["Examples"]={"Red Dragonspawn","Red Wyrmkin","Red Scalebane","Scalebane Lieutenant"},["classicReference"]=true},[8154]={["NPCIDs"]={5424,5988,8301,9691,9695},["Examples"]={"Scorpid Dunestalker","Scorpok Stinger","Clack the Reaver","Venomtip Scorpid"},["classicReference"]=true}}}},["primaryGroups"]={"Ore Veins","Herbs","Leather","Fish"},["additionalGroups"]={"Cloth","Raw Ingredients","Curatives","Elemental Drops","Specialty Reagents"}}
+local relatedLeatherSources={[2318]={[249427]={NPCIDs={157,213,335,345,441,454,547,565,628,819,833,923,1015,1016,1017,1020,1021,1022,1042,1043,1069,1186,1188,1189,1191,1192,1224,1225,1258,1400,1417,1693,1766,1769,1770,1778,1779,1782,1797,1892,1893,1896,1923,1924,1972,2069,2071,2089,2163,2164,2165,2175,2185,2187,2237,2321,2322,2323,2351,2354,2356,2384,2529,2974,3056,3058,3231,3234,3235,3236,3237,3238,3239,3240,3241,3242,3243,3244,3245,3246,3247,3248,3249,3252,3254,3255,3256,3398,3415,3416,3424,3425,3426,3461,3463,3466,3472,3473,3474,3475,3529,3630,3631,3632,3633,3634,3636,3637,3641,3653,3721,3774,3809,3810,3816,3817,3823,3824,3851,3853,3854,3855,3857,3859,3861,3862,3864,3866,3868,3886,3914,4008,4009,4011,4012,4013,4014,4015,4016,4018,4019,4031,4032,4042,4044,4067,4117,4126,4127,4128,4129,4279,4316,4511,4514,4824,4827,4887,5048,5053,5056,5755,5756,5829,5831,5832,5834,5865,5912,6788,8886,12431,12432,12678,14272},Examples={"Goretusk","Starving Dire Wolf","Singe","Bellygrub"},sharedCreatureSource=true},[5082]={NPCIDs={2972,2973,2974,3058,3234,3235,3236,3237,3474},Examples={"Kodo Calf","Kodo Bull","Kodo Matriarch","Arra'chea"},sharedCreatureSource=true}},[2319]={[249427]={NPCIDs={213,335,345,547,565,628,819,923,1015,1016,1017,1020,1021,1022,1042,1043,1069,1189,1192,1224,1225,1258,1400,1417,1923,2071,2089,2165,2187,2237,2323,2351,2354,2356,2384,2529,3235,3236,3237,3238,3239,3240,3245,3247,3249,3252,3256,3398,3416,3424,3426,3463,3466,3472,3473,3474,3475,3630,3631,3632,3633,3634,3636,3637,3641,3653,3674,3721,3774,3809,3810,3816,3817,3823,3824,3851,3853,3854,3855,3857,3859,3861,3862,3864,3866,3868,3886,3914,4008,4009,4011,4012,4013,4014,4015,4016,4018,4019,4031,4032,4042,4044,4067,4117,4126,4128,4129,4279,4511,4514,4824,4827,4887,5048,5053,5056,5755,5756,5829,5831,5832,5834,5912,6788,8886,10357,12678},Examples={"Starving Dire Wolf","Singe","Bellygrub","Great Goretusk"},sharedCreatureSource=true},[249428]={NPCIDs={205,206,507,533,534,681,682,683,685,686,688,689,736,740,741,855,856,898,920,976,977,1018,1019,1023,1044,1084,1085,1108,1150,1151,1152,1353,2248,2249,2250,2251,2385,2406,2407,2408,2559,2560,2727,3476,3789,3791,3815,3818,3825,3927,4017,4041,4107,4109,4110,4118,4119,4124,4139,4140,4142,4143,4144,4147,4150,4151,4248,4249,4274,4304,4341,4351,4512,4538,4539,4548,4688,4689,4696,4697,4700,4726,4728,4825,4829,5827,6167,6170,7078,7333,10992,12676,12677},Examples={"Nightbane Dark Runner","Nightbane Vile Fang","Fenros","Nightbane Shadow Weaver"},sharedCreatureSource=true},[5082]={NPCIDs={3235,3236,3237,3474,5827},Examples={"Greater Barrens Kodo","Barrens Kodo","Wooly Kodo","Lakota'mani"},sharedCreatureSource=true},[4461]={NPCIDs={685,686,855,856,1353,2559,2560,4351},Examples={"Stranglethorn Raptor","Lashtail Raptor","Young Stranglethorn Raptor","Young Lashtail Raptor"},sharedCreatureSource=true}},[4234]={[249428]={NPCIDs={205,206,507,533,534,681,682,683,684,685,686,687,688,689,690,728,729,730,736,740,741,742,743,744,745,767,768,772,854,855,856,898,920,976,977,1018,1019,1023,1044,1082,1084,1085,1087,1108,1114,1150,1151,1152,1353,1550,1551,1557,1558,1713,2248,2249,2250,2251,2385,2406,2407,2408,2559,2560,2561,2635,2657,2658,2725,2726,2727,2728,2729,2731,2732,2734,2753,2923,2924,3476,3789,3791,3815,3818,3825,3927,4017,4041,4107,4109,4110,4118,4119,4124,4139,4140,4142,4143,4144,4147,4150,4151,4248,4249,4274,4304,4323,4324,4328,4329,4331,4341,4343,4344,4345,4351,4352,4356,4357,4388,4397,4422,4512,4538,4539,4548,4662,4678,4681,4685,4688,4689,4696,4697,4699,4700,4701,4702,4726,4727,4728,4729,4825,4829,4830,4841,4861,4863,5260,5268,5272,5278,5286,5287,5292,5293,5295,5300,5304,5305,5307,5308,5419,5420,5422,5423,5425,5426,5827,6167,6170,7022,7078,7268,7333,7334,7405,8211,10992,11785,11786,12676,12677,14123,14280},Examples={"Nightbane Dark Runner","Nightbane Vile Fang","Fenros","Nightbane Shadow Weaver"},sharedCreatureSource=true},[5082]={NPCIDs={5827},Examples={"Brontus"},sharedCreatureSource=true},[4461]={NPCIDs={685,686,687,730,854,855,856,1140,1353,2559,2560,2561,4351,4352,4356,4357},Examples={"Stranglethorn Raptor","Lashtail Raptor","Jungle Stalker","Tethis"},sharedCreatureSource=true}},[4304]={[249428]={NPCIDs={684,687,690,728,729,730,731,742,743,744,745,767,768,772,854,1082,1087,1114,1550,1551,1557,1558,1559,1713,1815,1816,1817,2505,2521,2522,2561,2635,2657,2658,2659,2680,2681,2725,2726,2728,2729,2731,2732,2734,2753,2923,2924,2925,2926,4323,4324,4328,4329,4331,4343,4344,4345,4352,4356,4357,4388,4397,4662,4678,4681,4685,4699,4701,4702,4727,4729,4841,4861,4863,5226,5260,5262,5268,5272,5274,5278,5286,5287,5288,5291,5292,5293,5295,5296,5297,5299,5300,5304,5305,5306,5307,5308,5346,5419,5420,5422,5423,5425,5426,5427,5431,5984,5990,5991,5992,5993,6348,6349,6375,6377,6378,6505,6506,6507,6508,6513,6514,6516,7022,7125,7126,7268,7334,7405,7430,7443,7457,7458,7459,7460,7977,8095,8120,8211,8438,8596,8597,8598,8600,8601,8602,8675,8759,8761,8921,8922,8956,8957,8958,8959,8960,8961,9042,9162,9163,9164,9165,9166,9167,9318,9622,9690,11785,11786,13323,13596,14123},Examples={"Shadowmaw Panther","Jungle Stalker","Cold Eye Basilisk","Bhag'thera"},sharedCreatureSource=true},[4461]={NPCIDs={687,730,854,2561,4352,4356,4357},Examples={"Jungle Stalker","Tethis","Young Jungle Stalker","Highland Fleshstalker"},sharedCreatureSource=true}},[8170]={[249428]={NPCIDs={731,1559,1815,1816,1817,2505,2521,2522,2659,2680,2681,2925,2926,5226,5262,5274,5288,5291,5296,5297,5299,5306,5346,5427,5431,5984,5990,5991,5992,5993,6348,6349,6375,6377,6378,6505,6506,6507,6508,6513,6514,6516,7125,7126,7430,7443,7457,7458,7459,7460,7977,7997,8095,8120,8438,8596,8597,8598,8600,8601,8602,8675,8759,8761,8921,8922,8956,8957,8958,8959,8960,8961,9042,9162,9163,9164,9165,9166,9167,9318,9622,9690,10268,13323,13596},Examples={"King Bangalash","King Mukla","Diseased Black Bear","Diseased Grizzly"},sharedCreatureSource=true}}}
+local relatedLeatherIDs={[5082]=true,[4461]=true,[249427]=true,[249428]=true}
+for id in pairs(relatedLeatherIDs)do P.skinInfo[#P.skinInfo+1]=id end
+for parent,children in pairs(relatedLeatherSources)do
+ local rule=P.skinRules[parent]
+ for id,detail in pairs(children)do rule.children[id]=detail;rule.itemIDs[#rule.itemIDs+1]=id end
+ table.sort(rule.itemIDs,function(a,b)
+  local ar,br=P.items[a].displayOrder,P.items[b].displayOrder
+  return ar~=br and ar<br or ar==br and a<b
+ end)
+end
+local function directLeatherItems(ids)
+ local result={};for _,id in ipairs(ids)do if not relatedLeatherIDs[id]then result[#result+1]=id end end;return result
+end
+for _,group in ipairs(P.groups)do if group.name=='Leather'then
+ group.itemIDs=directLeatherItems(group.itemIDs)
+ for _,section in ipairs(group.sections)do section.itemIDs=directLeatherItems(section.itemIDs)end
+end end
 local excluded={[4605]=true,[18255]=true,[20520]=true,[17202]=true}
 local informational={};for _,id in ipairs(P.oreInfo)do informational[id]=true end;for _,id in ipairs(P.skinInfo)do informational[id]=true end
 local groupInfo,groupRank={},{}
@@ -13732,6 +13789,7 @@ function R.IsInformationalYield(parent,child)
 end
 local oldTitle=R.ByproductTitle
 R.ByproductTitle=function(m)
+ if relatedLeatherSources[m.id]then return'Related creature yields'end
  if P.skinRules[m.id]then return'Possible skinning yields'end
  if m.kind=='Mining'and not m.isFarmFamily then return'Possible vein yields'end
  return oldTitle(m)
@@ -13739,6 +13797,12 @@ end
 function R.InformationalYieldNote(parent,child)
  if not R.IsInformationalYield(parent,child)then return end
  local rule=P.skinRules[parent.id];local detail=rule and rule.children[child.id]
+ if detail and detail.sharedCreatureSource then
+  local examples=detail.Examples or{}
+  return'Loot from specific creatures with '..parent.name..' skinning references.'
+   ..(#examples>0 and('\nKnown examples: '..table.concat(examples,', ')..'.')or'')
+   .."\nClassic creature-skinning reference; Forever's exact roll is unconfirmed."
+ end
  if detail and detail.classicReference then
   local examples=detail.Examples or{}
   return'Specific creatures only; not every '..parent.name..' source.'
@@ -13949,24 +14013,25 @@ if R and F and N and V then
 -- Input SHA256: 0FBF831ACF10F112E7401507F36C816AC42DD7D324EB053A192E3F804036DC5B
 local reviewedCircuits={{["id"]="alterac-iron-regional",["zone"]="Alterac Mountains",["mapID"]=1416,["kind"]="Mining",["title"]="Iron \194\183 Alterac foothills circuit",["materials"]={"Iron Ore"},["points"]={{49,69},{44,70},{38,68},{33,64},{30,58},{29,51},{29,44},{31,38},{33,33},{35,29},{36,25},{37,21},{38,17},{41,16},{45,18},{49,22},{53,27},{57,31},{60,36},{61,41},{59,46},{56,51},{53,56},{52,62}},["uncertainSegments"]={3,4,5,6,7,8,9,10,11,14,15,16},["notes"]={"A regional draft around the recorded Iron-bearing Alterac foothills, with a distinct southern return instead of the former three-stop patch.","Keeps east of the lake shoreline and Dalaran, and goes around rather than through the central Ruins. The western and northern foothill passes need an in-game traversal check.","Independent corridor proposal from the current zone artwork and recorded Iron positions. Proposed geometry is not a measured efficiency or safety claim."},["sourceURLs"]={},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="hillsbrad-tin-horde-regional",["zone"]="Hillsbrad Foothills",["mapID"]=1424,["kind"]="Mining",["title"]="Tin \194\183 western hills and Tarren Mill circuit",["materials"]={"Tin Ore","Copper Ore","Silver Ore"},["points"]={{22,55},{24,46},{25,37},{26,32},{32,32},{37,37},{41,40},{45,36},{46,29},{46,23},{48,19},{51,17},{53,21},{56,21},{58,16},{60,14},{61,19},{60,24},{62,29},{61,34},{58,39},{55,43},{50,44},{44,46},{40,50},{36,55},{33,59},{28,60},{24,58}},["uncertainSegments"]={7,8,9,10,13,14,15},["notes"]={"Connects the western resource belt and the Tarren Mill foothills into one closed Horde circuit. The southern return stays north or west of the recorded Southshore guard region.","Removes the old crossing near Tarren Mill and the Southshore approach. The eastern river bank and Dun Garok are excluded from this draft rather than joined by an assumed ford.","The northern ridge approaches still need a native traversal check. Community guidance was consulted for the farming area and Horde context; this is an independently drawn regional proposal."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide#65-125"},["areas"]={},["hazards"]={{["name"]="Southshore guard records",["x"]=50.735,["y"]=55.585,["rx"]=4.155,["ry"]=6.585,["reason"]="Bounds of recorded Alliance Southshore Guard positions, not an aggro-radius or complete patrol envelope."}},["faction"]="Horde",["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="silverpine-tin-regional",["zone"]="Silverpine Forest",["mapID"]=1421,["kind"]="Mining",["title"]="Tin \194\183 mainland forest circuit",["materials"]={"Tin Ore","Copper Ore","Silver Ore"},["points"]={{53,14},{50,18},{48,23},{47,28},{46,34},{47,40},{48,45},{47,51},{45,56},{44,62},{43,67},{42,72},{44,77},{47,80},{51,79},{55,77},{58,74},{57,70},{55,66},{54,61},{54,56},{53,51},{52,46},{52,41},{51,36},{52,31},{51,26},{52,22},{54,18}},["uncertainSegments"]={9,10,11,12,15,16,17},["notes"]={"A north\226\128\147south mainland circuit through the recorded Tin belt, with separate outward and return legs. Fenris Isle, ocean and dungeon interiors are outside this proposal.","Keeps to the western side of Ambermill; the western Pyrewood foothills and southern cave approach are explicit traversal checks, not assumed shortcuts.","The guide marks a compact cave farm near (60,73). It remains an optional area rather than replacing the regional circuit. Its reported respawn timing is the guide author's observation."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide#65-125"},["areas"]={{["x"]=60,["y"]=73,["name"]="Optional cave farm",["kind"]="camp",["radius"]=2.2,["source"]="Visually inspected Forever Mining guide"}},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-ungoro-surface",["zone"]="Un'Goro Crater",["mapID"]=1449,["kind"]="Mining",["title"]="Crater-wall surface circuit",["materials"]={"Thorium Ore","Mithril Ore","Truesilver Ore","Gold Ore"},["points"]={{35,22},{29,26},{25,32},{22,40},{22,47},{24,55},{27,64},{31,72},{37,78},{43,82},{47,80},{49,75},{54,75},{59,79},{65,75},{71,69},{76,62},{79,54},{78,45},{74,37},{75,32},{71,24},{64,19},{61,14},{54,12},{46,12},{40,16}},["uncertainSegments"]={9,10,11,12,13,14,22,23,24},["notes"]={"Follows the crater-floor side of the walls, with a complete northern return. It does not cross Fire Plume Ridge or the central river network.","The southern cave/Slithering Scar is an optional separate excursion; the surface line deliberately stays north of the densest southern cave records. Surface access along that skirt needs a native lap.","Existing saved traces supplied general rim/cave context; this simpler surface sequence is newly proposed, not a copied or already validated trace."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide","https://www.wow-professions.com/classic/thorium-ore-farming","https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="ungoro-herbs",["zone"]="Un'Goro Crater",["mapID"]=1449,["kind"]="Herbalism",["title"]="Outer basin herb circuit",["materials"]={"Golden Sansam","Dreamfoil","Mountain Silversage","Sungrass","Blindweed"},["points"]={{48,19},{54,20},{60,22},{66,26},{70,31},{73,37},{75,43},{75,49},{73,55},{71,61},{68,67},{64,72},{58,76},{52,77},{46,76},{40,77},{34,73},{29,67},{26,60},{25,53},{25,47},{27,40},{29,34},{32,28},{37,23},{42,20}},["uncertainSegments"]={8,9,22,23},["notes"]={"Follows the outer herb-bearing basin, leaving Fire Plume Ridge and the southern hive interior outside the circuit.","Eastern marsh skirts and the northwestern stream approach need an in-game crossing check.","Drafted from current map art and 550 typed herb-site records; not a native travel-tested route."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/490.jpg","https://www.wow-professions.com/forever/herbalism-leveling-guide"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-feralas-mainland",["zone"]="Feralas",["mapID"]=1444,["kind"]="Mining",["title"]="High Wilderness and Lower Wilds",["materials"]={"Mithril Ore","Iron Ore","Truesilver Ore","Gold Ore","Thorium Ore"},["points"]={{48,49},{53,51},{58,52},{63,50},{67,48},{70,46},{74,47},{78,49},{82,48},{86,51},{85,57},{81,61},{77,61},{73,57},{69,55},{67,58},{66,64},{64,70},{60,74},{55,76},{51,72},{48,66},{47,59},{46,53}},["uncertainSegments"]={0,1,2,14,15,16,22,23},["notes"]={"A mainland regional circuit, rather than a swim/boat link to the western islands. It skirts south of Dire Maul and Camp Mojache, joining the southern basin to the Lower Wilds.","The western coastal shelf and the southeastern foothill connector need in-world access checks. The circuit does not assert a road through Dire Maul walls.","Concentrated silithid/nest and ooze-covered nodes can belong to caves. Cave clears are optional excursions, not invisible chords in the surface circuit."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide","https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="feralas-herbs",["zone"]="Feralas",["mapID"]=1444,["kind"]="Herbalism",["title"]="Central and eastern herb belt",["materials"]={"Sungrass","Khadgar's Whisker","Goldthorn","Purple Lotus","Golden Sansam","Liferoot"},["points"]={{72,43},{77,42},{82,44},{85,48},{84,53},{81,57},{77,60},{72,62},{69,64},{66,67},{62,69},{58,70},{54,69},{51,66},{49,62},{48,58},{49,54},{51,51},{54,49},{58,47},{62,44},{66,43},{69,43}},["uncertainSegments"]={8,9,16,17},["notes"]={"A mainland regional circuit for the central/eastern herb belt; the islands and Dire Maul interior are excluded.","The High Wilderness rim and western corridor require a ground-access check; this is not an island or dungeon route.","Camp Mojache is skirted rather than used as a mandatory stop. Coverage is sourced from 683 typed herb-site records."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/357.jpg","https://www.wow-professions.com/forever/herbalism-leveling-guide"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-winterspring-surface",["zone"]="Winterspring",["mapID"]=1452,["kind"]="Mining",["title"]="Northern valley and central ridges",["materials"]={"Thorium Ore","Mithril Ore","Truesilver Ore","Gold Ore"},["points"]={{62,38},{66,34},{67,27},{64,20},{59,16},{53,14},{49,17},{47,23},{46,28},{40,31},{35,34},{32,39},{35,43},{40,44},{46,43},{49,45},{52,49},{54,54},{57,59},{61,62},{65,60},{67,55},{68,48},{66,43}},["uncertainSegments"]={7,8,9,14,15,16},["notes"]={"Combines the northern and central playable valleys with an explicit eastern return. The line does not descend into Darkwhisper Gorge.","Ridge skirts west of Starfall and near Mazthoril need native terrain checks; no cliff shortcut or cave interior is claimed.","The guide identifies southern gorge/elite branches as a separate risk. Recorded southern nodes remain visible even though this surface proposal leaves them off the circuit."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide","https://www.wow-professions.com/classic/thorium-ore-farming","https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="winterspring-herbs",["zone"]="Winterspring",["mapID"]=1452,["kind"]="Herbalism",["title"]="Snowfield and hill-foot herb circuit",["materials"]={"Icecap","Mountain Silversage"},["points"]={{61,32},{58,28},{56,23},{54,18},{54,14},{58,13},{62,16},{65,21},{66,28},{68,35},{68,42},{68,49},{66,56},{64,62},{61,65},{58,63},{55,59},{53,53},{51,48},{47,45},{42,45},{38,48},{34,48},{30,45},{33,42},{38,41},{43,39},{48,37},{53,36},{57,34}},["uncertainSegments"]={1,2,25,26},["notes"]={"Searches open snowfields for Icecap and accessible hill feet for Mountain Silversage.","Stays east/south of the Starfall Village center and north of Darkwhisper Gorge. Frostsaber approaches and the western valley connector still need a native travel check.","592 typed herb-site records support the zone choice. Rare Black Lotus records are incidental, with no guaranteed availability or measured yield claim."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/618.jpg","https://www.wow-professions.com/forever/herbalism-leveling-guide","https://www.wow-professions.com/farming/icecap-farming"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-burning-steppes-surface",["zone"]="Burning Steppes",["mapID"]=1428,["kind"]="Mining",["title"]="Open-plains and foothill circuit",["materials"]={"Thorium Ore","Mithril Ore","Dark Iron Ore","Truesilver Ore","Gold Ore"},["points"]={{35,36},{40,30},{49,27},{58,29},{66,31},{71,35},{74,43},{80,48},{81,55},{76,61},{70,66},{63,64},{56,65},{50,62},{43,63},{36,67},{28,67},{23,64},{20,58},{18,51},{20,47},{25,50},{30,54},{34,50},{35,43}},["uncertainSegments"]={0,1,2,3,20,21,22,23,24},["notes"]={"A broad closed circuit through the exterior plains and ridge feet. It excludes the Blackrock Mountain lava ring and does not route into a dungeon.","Dreadmaul and the caves are optional mob-heavy excursions. Local lava cracks and the western Blackrock foothill skirt require a native pass before activation.","Dark Iron records are retained as supported node information; this proposal does not claim every Dark Iron site is reachable from this surface line."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide","https://www.wow-professions.com/classic/thorium-ore-farming","https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="burning-steppes-herbs",["zone"]="Burning Steppes",["mapID"]=1428,["kind"]="Herbalism",["title"]="Open valley herb circuit",["materials"]={"Dreamfoil","Golden Sansam","Mountain Silversage","Sungrass"},["points"]={{42,37},{48,34},{54,34},{60,35},{66,37},{72,39},{77,43},{79,48},{79,54},{77,59},{72,61},{67,60},{62,59},{57,60},{52,62},{47,63},{42,61},{37,59},{32,57},{28,54},{27,51},{30,49},{35,50},{39,47},{41,42}},["uncertainSegments"]={3,4,19,20},["notes"]={"Uses the central open valley, excluding the Blackrock Mountain/lava interior and the southeastern town center.","Northern ruins frontage and the western mountain-foot connector need a ground/hostile-patrol check.","311 typed herb-site records support the plant distribution; no respawn or per-hour efficiency is inferred."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/46.jpg","https://www.wow-professions.com/forever/herbalism-leveling-guide"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-riverglades-west",["zone"]="Riverglades",["mapID"]=2548,["kind"]="Mining",["title"]="Western foothills and southern plains",["materials"]={"Iron Ore","Mithril Ore","Tin Ore","Gold Ore","Silver Ore","Truesilver Ore"},["points"]={{28,45},{31,41},{36,42},{39,47},{40,52},{38,57},{38,64},{41,70},{44,77},{41,83},{35,81},{30,75},{26,68},{24,60},{23,53},{24,48}},["uncertainSegments"]={0,1,2,3,13,14,15},["notes"]={"Keeps one regional loop on the western bank. It makes no unverified bridge, ford or swim crossing and keeps the Sunnyglade settlement center outside the line.","The Twilight Shroud fringe and western foothill return are provisional access segments. The map and recorded ore locations support a corridor draft, not its walkability or guard safety.","There is no saved Riverglades Mining spine in GF. This is a new map-reviewed proposal; exact town factions, cave interiors and efficiency remain unmeasured."},["sourceURLs"]={"https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="riverglades-herbs",["zone"]="Riverglades",["mapID"]=2548,["kind"]="Herbalism",["title"]="Eastern bank herb circuit",["materials"]={"Kingsblood","Liferoot","Khadgar's Whisker","Goldthorn","Wild Steelbloom"},["points"]={{65,35},{70,30},{75,25},{80,24},{84,28},{86,33},{86,39},{83,44},{79,48},{76,52},{77,57},{75,62},{71,67},{66,70},{61,73},{56,76},{52,76},{50,73},{50,68},{52,63},{54,59},{56,55},{58,51},{61,47},{63,42},{63,38}},["uncertainSegments"]={0,8,9,10,22,23},["notes"]={"An eastern-bank regional draft, avoiding invented crossings of the main river.","The northern hill approach and Powderfuse/Rogmar frontage require ground-access and local faction checks. No town is assumed friendly.","Sunnyglade and the southern keep centers are not mandatory stops. Coastal Stranglekelp dives are optional rather than a required land-circuit leg.179 typed herb-site records support distribution; western-bank mining is separate."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/16591.jpg"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="mining-eastern-plaguelands-west-central",["zone"]="Eastern Plaguelands",["mapID"]=1423,["kind"]="Mining",["title"]="Western and central surface circuit",["materials"]={"Thorium Ore","Mithril Ore","Truesilver Ore","Gold Ore"},["points"]={{17,64},{15,55},{12,44},{10,33},{14,26},{19,21},{24,20},{30,24},{35,29},{39,26},{45,24},{49,20},{54,21},{58,27},{60,34},{56,40},{57,48},{61,55},{58,59},{54,61},{49,61},{45,64},{40,64},{36,65},{31,65},{25,67},{20,69}},["uncertainSegments"]={1,2,3,7,8,9,10,14,15,16,17},["notes"]={"Uses a western/central regional circuit with a complete southern return. The eastern Scarlet/Tyr's Hand/New Avalon region and the northern Zul'Mashar spur stay outside the default line.","This is a cleaner surface alternative to the existing 50-point winding trace, rather than a claim that all EPL nodes fit one accessible loop.","Plaguewood ridge openings and the Corin's Crossing skirt need in-world checks; the southern return stays north of the central lake instead of drawing through water. Ordinary mobs can still be encountered. Recorded eastern nodes remain on the coverage layer."},["sourceURLs"]={"https://www.wow-professions.com/forever/mining-leveling-guide","https://www.wow-professions.com/classic/thorium-ore-farming","https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"},{["id"]="eastern-plaguelands-herbs",["zone"]="Eastern Plaguelands",["mapID"]=1423,["kind"]="Herbalism",["title"]="Western and central herb circuit",["materials"]={"Plaguebloom","Dreamfoil","Arthas' Tears","Golden Sansam","Sungrass","Mountain Silversage"},["points"]={{45,64},{39,67},{32,68},{25,67},{19,64},{15,59},{12,53},{12,47},{14,41},{17,35},{21,30},{27,26},{33,25},{40,26},{47,29},{54,32},{59,37},{62,43},{61,49},{57,52},{55,57},{53,62},{49,65}},["uncertainSegments"]={9,10,14,15},["notes"]={"A broad western/central herb search, leaving Stratholme, Zul Mashar and the southeastern Scarlet/New Avalon approaches outside the circuit.","The Plaguewood approach and northeastern ridge connector need a native ground check; undead camps and patrols remain possible.","935 typed herb-site records support the zone. Rare Black Lotus records are incidental rather than a guarantee."},["sourceURLs"]={"https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/139.jpg","https://www.wow-professions.com/forever/herbalism-leveling-guide"},["areas"]={},["hazards"]={},["faction"]=nil,["mode"]="loop",["reviewedCircuit"]=true,["travelTested"]=false,["revision"]="20261121.1"}}
 
+local abs,min,max,sqrt,floor,huge=math.abs,math.min,math.max,math.sqrt,math.floor,math.huge
 R.ReviewedCircuits=reviewedCircuits
 R.RequireConnectedRouteChoice=true
 local byID={};for _,ref in ipairs(reviewedCircuits)do byID[ref.id]=ref end
 local function step()if R.RoutePreparationStep then R.RoutePreparationStep()end end
-local function finite(n)return type(n)=='number'and n==n and n>-math.huge and n<math.huge end
+local function finite(n)return type(n)=='number'and n==n and n>-huge and n<huge end
 local function coordinate(n)return finite(n)and n>=0 and n<=100 end
-local function same(a,b)return a and b and math.abs(a[1]-b[1])<1e-8 and math.abs(a[2]-b[2])<1e-8 end
+local function same(a,b)return a and b and abs(a[1]-b[1])<1e-8 and abs(a[2]-b[2])<1e-8 end
 local function cross(a,b,c)return (b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1])end
 local function on(a,b,c)
- return math.abs(cross(a,b,c))<=1e-8 and c[1]>=math.min(a[1],b[1])-1e-8 and c[1]<=math.max(a[1],b[1])+1e-8
-  and c[2]>=math.min(a[2],b[2])-1e-8 and c[2]<=math.max(a[2],b[2])+1e-8
+ return abs(cross(a,b,c))<=1e-8 and c[1]>=min(a[1],b[1])-1e-8 and c[1]<=max(a[1],b[1])+1e-8
+  and c[2]>=min(a[2],b[2])-1e-8 and c[2]<=max(a[2],b[2])+1e-8
 end
 local function conflict(a,b,c,d)
  return cross(a,b,c)*cross(a,b,d)<-1e-8 and cross(c,d,a)*cross(c,d,b)<-1e-8
   or on(a,b,c)or on(a,b,d)or on(c,d,a)or on(c,d,b)
 end
 function R.ValidateCircuitGeometry(points,mode)
- if type(points)~='table'or #points==0 or #points>256 then return false,'Invalid circuit size.' end
+ if type(points)~='table'or #points==0 or #points>512 then return false,'Invalid circuit size.' end
  local count=mode=='loop'and #points or #points-1
  if mode=='loop'and #points<3 then return false,'A circuit needs a return leg.'end
  for i,p in ipairs(points)do if type(p)~='table'or not coordinate(p[1])or not coordinate(p[2])then return false,'Invalid map coordinate.'end end
@@ -13987,10 +14052,10 @@ function R.CircuitGeometryAllowed(ref)
  if type(ref.points)=='table'and #ref.points<3 and mode=='loop'then mode='open'end
  return R.ValidateCircuitGeometry(ref.points,mode)
 end
-local function distance(a,b)return math.sqrt((a[1]-b[1])^2+(a[2]-b[2])^2)end
+local function distance(a,b)return sqrt((a[1]-b[1])^2+(a[2]-b[2])^2)end
 local function projection(p,a,b)
  local dx,dy=b[1]-a[1],b[2]-a[2];local den=dx*dx+dy*dy
- local t=den>0 and math.max(0,math.min(1,((p[1]-a[1])*dx+(p[2]-a[2])*dy)/den))or 0
+ local t=den>0 and max(0,min(1,((p[1]-a[1])*dx+(p[2]-a[2])*dy)/den))or 0
  return distance(p,{a[1]+t*dx,a[2]+t*dy})
 end
 local function supports(ref,m)
@@ -14014,7 +14079,7 @@ local function approach(map,points,p)
   local candidate,native
   if p and C.WorldPosition then
    local a,x,y=C.WorldPosition(map,point[1],point[2]);local b,px,py=C.WorldPosition(p.mapID,p.x*100,p.y*100)
-   if a and a==b and finite(x)and finite(y)and finite(px)and finite(py)then candidate=math.sqrt((x-px)^2+(y-py)^2);native=true end
+   if a and a==b and finite(x)and finite(y)and finite(px)and finite(py)then candidate=sqrt((x-px)^2+(y-py)^2);native=true end
   end
   if not candidate and p and p.mapID==map then candidate=distance(point,{p.x*100,p.y*100})*100 end
   local value=(candidate or 16000)+(p and p.mapID~=map and 4000 or 0)
@@ -14052,11 +14117,11 @@ function R.ReviewedCircuitChoice(zone,materials,p,level,faction)
     if not nearest then valid=false;break end
     coverage[m.id]='spine';ids[#ids+1]=m.id;sourceCount=sourceCount+count
     local node=nearest.nodeID and F.meta[nearest.nodeID]
-    required[base.kind]=math.max(required[base.kind]or 0,m.skill or 1,nearest.skill or node and node.skill or 1)
+    required[base.kind]=max(required[base.kind]or 0,m.skill or 1,nearest.skill or node and node.skill or 1)
     -- This remains the existing planner's conservative estimate, with no new
     -- drop-rate, spawn-rate, yield, or terrain-ease assertion.
     local quality,recorded=R.ReviewedSourceQuality(nearest,level)
-    totalQuality=totalQuality+quality*(1+math.min(count,12)/12);measured=measured or recorded
+    totalQuality=totalQuality+quality*(1+min(count,12)/12);measured=measured or recorded
    end
    if valid then
     local points={};local travel=0
@@ -14089,6 +14154,7 @@ function R.HybridChoice(zone,materials,p,level,faction)
 end
 local oldValidate=R.ValidateRouteChoice
 function R.ValidateRouteChoice(choice,materials,level,faction)
+ if choice and choice.reference and choice.reference.compiledCircuit and ns.CompiledRoutes then return ns.CompiledRoutes.ValidateChoice(choice,materials,level,faction)end
  local valid,why=oldValidate(choice,materials,level,faction);if not valid then return valid,why end
  local ref=choice.reference
  if ref.reviewedCircuit then
@@ -14115,8 +14181,8 @@ function R.MatchZones(index,materials,p,level,faction)
    if choice.routeKind=='generated'then
     -- Small generated clusters are local farms, not broad zone circuits.
     local minX,maxX,minY,maxY=100,0,100,0
-    for _,point in ipairs(ref.points)do minX=math.min(minX,point[1]);maxX=math.max(maxX,point[1]);minY=math.min(minY,point[2]);maxY=math.max(maxY,point[2])end
-    if math.max(maxX-minX,maxY-minY)<12 then choice.styleLabel='Local farming area';choice.localFarm=true end
+    for _,point in ipairs(ref.points)do minX=min(minX,point[1]);maxX=max(maxX,point[1]);minY=min(minY,point[2]);maxY=max(maxY,point[2])end
+    if max(maxX-minX,maxY-minY)<12 then choice.styleLabel='Local farming area';choice.localFarm=true end
    end
    filtered[#filtered+1]=choice
   end
@@ -14159,12 +14225,12 @@ end
 local function render(owner,state,points,mode,ref,width,height,level,strata)
  state.edges=state.edges or{};state.arrows=state.arrows or{}
  if not owner.CreateLine then hidden(state.edges);hidden(state.arrows);return nil end
- local count=mode=='loop'and #points or math.max(0,#points-1)
+ local count=mode=='loop'and #points or max(0,#points-1)
  local total,travel=0,{}
  for i=1,count do
   local a,b=points[i],points[i%#points+1]
   local dx,dy=(b[1]-a[1])*width/100,-(b[2]-a[2])*height/100
-  local length=math.sqrt(dx*dx+dy*dy)
+  local length=sqrt(dx*dx+dy*dy)
   if not finite(length)or length<.000001 then hidden(state.edges);hidden(state.arrows);state.count=0;return 0 end
   total=total+length;travel[i]=length
   local edge=state.edges[i]
@@ -14183,7 +14249,7 @@ local function render(owner,state,points,mode,ref,width,height,level,strata)
    for offset=0,length,14 do
     n=n+1;local piece=edge.pieces[n]
     if not piece then piece=edge:CreateLine(nil,'OVERLAY');style(piece,1,.76,.22,1,3);edge.pieces[n]=piece end
-    local t1,t2=offset/length,math.min(length,offset+8)/length
+    local t1,t2=offset/length,min(length,offset+8)/length
     ends(piece,edge,x1+(x2-x1)*t1,y1+(y2-y1)*t1,x1+(x2-x1)*t2,y1+(y2-y1)*t2)
    end
   end
@@ -14191,7 +14257,7 @@ local function render(owner,state,points,mode,ref,width,height,level,strata)
   edge.from=a;edge.to=b;edge:Show()
  end
  hidden(state.edges,count+1)
- local arrows=ref and ref.reviewedCircuit and math.min(5,math.floor(total/90))or 0
+ local arrows=ref and(ref.reviewedCircuit or ref.compiledCircuit)and min(5,floor(total/90))or 0
  for i=1,arrows do
   local target=total*(i-.45)/arrows;local sum,index=0,1
   while index<count and sum+travel[index]<target do sum=sum+travel[index];index=index+1 end
@@ -14216,7 +14282,7 @@ local function render(owner,state,points,mode,ref,width,height,level,strata)
 end
 function R.DrawReviewedCircuit(card,ref,width,height)
  card.circuitInk=card.circuitInk or{}
- if not ref.reviewedCircuit then hidden(card.circuitInk.edges or{});hidden(card.circuitInk.arrows or{});return end
+ if not(ref.reviewedCircuit or ref.compiledCircuit)then hidden(card.circuitInk.edges or{});hidden(card.circuitInk.arrows or{});return end
  for _,line in ipairs(card.lines)do line:Hide()end
  render(card.plot,card.circuitInk,ref.points,ref.mode,ref,width,height,card.plot:GetFrameLevel(),card.plot:GetFrameStrata())
 end

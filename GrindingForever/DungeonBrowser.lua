@@ -2,6 +2,13 @@ local _, ns = ...
 local E, N = ns.Forever, ns.NormalUI
 local questRewards = ns.DungeonQuestRewards
 local window
+local questStates
+local function questState(id)
+    if not questStates or not id then return E.QuestState(id) end
+    local value=questStates[id]
+    if not value then value=E.QuestState(id);questStates[id]=value end
+    return value
+end
 local assets = "Interface\\AddOns\\GrindingForever\\Media\\DungeonMap"
 local waypointIcon = "Interface\\AddOns\\GrindingForever\\Media\\RecipePin"
 local bossFallback = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8"
@@ -920,15 +927,25 @@ function ns.ToggleDungeonBrowser()
     end
 
     local openRewardQuests, rewardRequests = {}, {}
+    local redrawQueued=false
+    local function queueDraw()
+        if redrawQueued or not window:IsShown() then return end
+        if not C_Timer or not C_Timer.After then draw(true);return end
+        redrawQueued=true
+        C_Timer.After(0,function()
+            redrawQueued=false
+            if window:IsShown() then draw(true) end
+        end)
+    end
     window:SetScript("OnEvent", function(self, event, itemID, success)
         if event == "QUEST_DATA_LOAD_RESULT" then
             if not E.Public(itemID) or type(itemID) ~= "number" or not rewardRequests[itemID] then return end
             rewardRequests[itemID] = E.Public(success) and success == true and "loaded" or "unavailable"
-            if self:IsShown() and openRewardQuests[itemID] then draw(true) end
+            if self:IsShown() and openRewardQuests[itemID] then queueDraw() end
             return
         end
         if event ~= "GET_ITEM_INFO_RECEIVED" then
-            if self:IsShown() and selected and tab == "quests" then draw(true) end
+            if self:IsShown() and selected and tab == "quests" then queueDraw() end
             return
         end
         if not E.Public(itemID) or type(itemID) ~= "number" then return end
@@ -1554,7 +1571,7 @@ function ns.ToggleDungeonBrowser()
 
     local function questComplete(q)
         if not q.id then return false end
-        local state = E.QuestState(q.id)
+        local state = questState(q.id)
         if state.inLog then return false end
         local completed = E.state and E.state.completed
         return completed and completed[q.id] == true or state.rewarded == true
@@ -1828,7 +1845,7 @@ function ns.ToggleDungeonBrowser()
         end
         local function badge(q)
             if questComplete(q) then return "Complete" end
-            local state=q.id and E.QuestState(q.id)
+            local state=q.id and questState(q.id)
             if state and state.inLog==true then
                 if state.ready==true or state.ready==1 or state.complete==true or state.complete==1 then return "Ready" end
                 return "Active"
@@ -1836,12 +1853,12 @@ function ns.ToggleDungeonBrowser()
             return "Available"
         end
         local function underway(q)
-            return q.id and E.QuestState(q.id).inLog == true and not questComplete(q)
+            return q.id and questState(q.id).inLog == true and not questComplete(q)
         end
         local function objectiveText(step, supplemental)
             local walkthrough = step.reference and step.reference.objective
             if type(walkthrough) == "string" and walkthrough:find("%S") then return walkthrough end
-            local state=step.id and E.QuestState(step.id)
+            local state=step.id and questState(step.id)
             local live={}
             for _,goal in ipairs(state and state.objectives or {}) do
                 if E.Public(goal.text) and type(goal.text)=="string" and goal.text:find("%S") then
@@ -1883,7 +1900,7 @@ function ns.ToggleDungeonBrowser()
             local targets, fact, context = ns.DungeonQuestWingObjectives(selected, step.id)
             if not context or not fact or type(fact.wings) ~= "table" or #fact.wings < 2 then return end
             local names, seen = {}, {}
-            local state = E.QuestState(step.id)
+            local state = questState(step.id)
             for _, target in ipairs(targets) do
                 local name = questData.names and questData.names[target]
                 local itemID = target:match("^item:(%d+)$")
@@ -2530,7 +2547,9 @@ function ns.ToggleDungeonBrowser()
         drawing = true
         repeat
             redrawPending = false
+            questStates={}
             local ok, detail = pcall(drawContents, keepScroll)
+            questStates=nil
             if not ok then
                 drawing, redrawPending = false, false
                 error(detail, 0)
@@ -2542,7 +2561,7 @@ function ns.ToggleDungeonBrowser()
     local targetWatcher = CreateFrame("Frame")
     targetWatcher:RegisterEvent("PLAYER_TARGET_CHANGED")
     targetWatcher:SetScript("OnEvent", function()
-        if window:IsShown() and selectedBoss and tab == "bosses" then draw(true) end
+        if window:IsShown() and selectedBoss and tab == "bosses" then queueDraw() end
     end)
     window:SetScript("OnShow", draw)
     draw()

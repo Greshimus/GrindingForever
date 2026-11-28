@@ -1,10 +1,202 @@
 {
-  "Build": 54,
+  "Build": 55,
   "ExternalCompanionRequired": false,
   "Files": {
+    "CompiledNavigation.lua": {
+      "Bytes": 12525,
+      "SHA256": "F701A6C42279BFB8736E130451E0C32B81609B64D321E1347BB8A1311CEFB9FE"
+    },
+    "CompiledRoutes.lua": {
+      "Bytes": 22662,
+      "SHA256": "9BDD282ABD556F265736735D61F338A9B84BFED7DB96452D6CA7FA4E21EEA489"
+    },
+    "Data/RouteIndex.lua": {
+      "Bytes": 322012,
+      "SHA256": "D3A0C68015975CA4B6DB47AF2FE7FA69CE61DA96E17C89D879E4E099B9435D2C"
+    },
+    "Data/Routes/Zone1411.lua": {
+      "Bytes": 41651,
+      "SHA256": "782E97A0B78C66B17D098A3AFF6FEF858CF71EDC710B660B3C41DB9A9F96F43D"
+    },
+    "Data/Routes/Zone1412.lua": {
+      "Bytes": 99424,
+      "SHA256": "C56B424F2FFEF98DA661FCEF2650E6525B89220B369F8E771840A8794BD6FE13"
+    },
+    "Data/Routes/Zone1413.lua": {
+      "Bytes": 1133503,
+      "SHA256": "C879DA2497FD1246078AD179D19BF64154E471E0A885485F34507155A4654120"
+    },
+    "Data/Routes/Zone1416.lua": {
+      "Bytes": 638768,
+      "SHA256": "32D4D76041103BE0341E8011AFB46DD0E53459EF351E68F1C8D4F631347CF2B9"
+    },
+    "Data/Routes/Zone1417.lua": {
+      "Bytes": 1247076,
+      "SHA256": "BC5DF79BA044A3D9A7232102CD5E228EF498D26B4B54B85CE19EF6E20018C953"
+    },
+    "Data/Routes/Zone1418.lua": {
+      "Bytes": 576743,
+      "SHA256": "8F357D2CA92F0EE9ABAAFE43D33871BAE08DECCB93BCAA689E46ACB713C0791A"
+    },
+    "Data/Routes/Zone1419.lua": {
+      "Bytes": 631822,
+      "SHA256": "0DBC4C6C176210562F913943C452A7B0C842A34045E9BA709D09C84C4A5CF24A"
+    },
+    "Data/Routes/Zone1420.lua": {
+      "Bytes": 90453,
+      "SHA256": "83F4EBE58EE7DE5A3E897BCF6A012385502EDE42F097C7D217083796E9076CB7"
+    },
+    "Data/Routes/Zone1421.lua": {
+      "Bytes": 1415576,
+      "SHA256": "A152973B28D071664A67166653865840EF50CDB8CAEA40C3AF2B8171A80A70BE"
+    },
+    "Data/Routes/Zone1422.lua": {
+      "Bytes": 397181,
+      "SHA256": "97026C6C129C8461A8801DBAB5B7C2C2A4DB6EA616043362248F3AB6A1AAB69A"
+    },
+    "Data/Routes/Zone1423.lua": {
+      "Bytes": 406613,
+      "SHA256": "25E5C13091A40F029F3C07B352235492C5E304C41B5D5667BBF2F58D3EC8B9E7"
+    },
+    "Data/Routes/Zone1424.lua": {
+      "Bytes": 1135102,
+      "SHA256": "68C3DF3EA773EF5B10F9BAFB5046BB5B5562941C4F4318144732BB37E8F62F2E"
+    },
+    "Data/Routes/Zone1425.lua": {
+      "Bytes": 830948,
+      "SHA256": "94FDFACD2A2ED1D1FA69C5E4DD5E7C65BE96EEB80D76C2EE7946D19804547D53"
+    },
+    "Data/Routes/Zone1426.lua": {
+      "Bytes": 33092,
+      "SHA256": "49250E3E259B8FE36B2FDAAC29517FB645DF5BF2F3190B5DD7E9F7DF0309969E"
+    },
+    "Data/Routes/Zone1427.lua": {
+      "Bytes": 41316,
+      "SHA256": "3BD14FE85B088509EE9FB1B33B7EA42658327CA35AA4E4318588C26CD6CCFB36"
+    },
+    "Data/Routes/Zone1428.lua": {
+      "Bytes": 394393,
+      "SHA256": "746B883C8A1153C1DA910F5CB58D001EDEE236532C20A02B3FBCA5A77F62ED2B"
+    },
+    "Data/Routes/Zone1429.lua": {
+      "Bytes": 10215,
+      "SHA256": "7251D71F93198B465B606734145342FB4F75C6202D413DB5BA963B9FA09F322E"
+    },
+    "Data/Routes/Zone1430.lua": {
+      "Bytes": 226,
+      "SHA256": "1A0FB6982D37A40FB10B4160B45C8F908F4EA9ED0FDC4C1028D6CB983AEEEBEB"
+    },
+    "Data/Routes/Zone1431.lua": {
+      "Bytes": 326296,
+      "SHA256": "5C5366DC47F7A3B3C360996BCD9B141AC10924B94A51753E787C5C4045657D0B"
+    },
+    "Data/Routes/Zone1432.lua": {
+      "Bytes": 178513,
+      "SHA256": "B280F335136C86D9FFCCC03268631259F0953C55AB76D73FE3EC627F9FA1A8DB"
+    },
+    "Data/Routes/Zone1433.lua": {
+      "Bytes": 438670,
+      "SHA256": "D3C970269334D7754D05B378AA702015957F001DC7767D3BDBF88C9673A3E25D"
+    },
+    "Data/Routes/Zone1434.lua": {
+      "Bytes": 2030590,
+      "SHA256": "59EAD73D353B87A6ACAE992E49A7B703E93EA69FE78E29914B3E53631A582AFC"
+    },
+    "Data/Routes/Zone1435.lua": {
+      "Bytes": 611870,
+      "SHA256": "D22C104FC440D9EBA0296674BBE917C67DE7E6E73E8CB163BBE7B0A7CA7F26F4"
+    },
+    "Data/Routes/Zone1436.lua": {
+      "Bytes": 562462,
+      "SHA256": "025F22991A8AD3E916B9660511D86101789F3CE0E60FF5C8D07858114DA62F9F"
+    },
+    "Data/Routes/Zone1437.lua": {
+      "Bytes": 733056,
+      "SHA256": "384634B675A97CD4F72E10DE5132CDC90B1AD9D7AD9963934AF20EB3F1093BE6"
+    },
+    "Data/Routes/Zone1438.lua": {
+      "Bytes": 30813,
+      "SHA256": "2DC9EF9826B7F143D4DDA52BB180D442ED8561976627802AD9BF57AC1FAE9726"
+    },
+    "Data/Routes/Zone1439.lua": {
+      "Bytes": 143850,
+      "SHA256": "AF7BADCB9D10AA8B3535A420F9BCE8C17C744F7FF477450652466B29500CE196"
+    },
+    "Data/Routes/Zone1440.lua": {
+      "Bytes": 524382,
+      "SHA256": "2290F82E8B09C034F3E0ABD4648F3283564B55974031BF1021A5E2692A99A95F"
+    },
+    "Data/Routes/Zone1441.lua": {
+      "Bytes": 60344,
+      "SHA256": "1BCDD4D96FC2DDDB3210B12480E9AB0E449E89AA01EFBDEAEF7648CAC6E1F5F2"
+    },
+    "Data/Routes/Zone1442.lua": {
+      "Bytes": 183954,
+      "SHA256": "69FFBC91D5803BF80A711C0BA39FCF37FCC112A9496187431527B4E18C266315"
+    },
+    "Data/Routes/Zone1443.lua": {
+      "Bytes": 207296,
+      "SHA256": "841DDF02354D585F3F132A0BAFAE4A03A95E3D6FFD0EDB1F4D6646E07507E557"
+    },
+    "Data/Routes/Zone1444.lua": {
+      "Bytes": 233208,
+      "SHA256": "5783FEBD889B20C46E75D2BAC803920D1DF89106057D741C0208F3D56495DFDD"
+    },
+    "Data/Routes/Zone1445.lua": {
+      "Bytes": 131758,
+      "SHA256": "BE486C245D9DDFBECF064F8DF236E26604A76F653F6D6EB4EEA1EBA50947AF9B"
+    },
+    "Data/Routes/Zone1446.lua": {
+      "Bytes": 515497,
+      "SHA256": "0600BA1CCA2F5FAC278365EB5FAD4668EAA9FFCC5DA759315F1BEE4CF546D29F"
+    },
+    "Data/Routes/Zone1447.lua": {
+      "Bytes": 818525,
+      "SHA256": "F0E90FAF200692FE1EB1BD8C0E3362AAED2377CB6E14B0E1142936BB4BE3093D"
+    },
+    "Data/Routes/Zone1448.lua": {
+      "Bytes": 540601,
+      "SHA256": "7C721F5F83CE5CAC19A52D8F233F3C777EB2D91DD5336DA0CE713202F29C62E7"
+    },
+    "Data/Routes/Zone1449.lua": {
+      "Bytes": 315966,
+      "SHA256": "E5AC20C8FE69ECE28361EE8A4F18F3915D39A44D6C9F05483B816EB928E57D54"
+    },
+    "Data/Routes/Zone1450.lua": {
+      "Bytes": 226,
+      "SHA256": "BE39F4D0D13A045CD803F6B1A1C48C20098B15E2E10EDA23DD73E254D3166EA8"
+    },
+    "Data/Routes/Zone1451.lua": {
+      "Bytes": 360298,
+      "SHA256": "D51535C522F580020202B3AD45061DBDCC2E320973714446CBDCB2129798420F"
+    },
+    "Data/Routes/Zone1452.lua": {
+      "Bytes": 42309,
+      "SHA256": "FB0F0532E0085BDD7DAEDD8B0EA84C6C05A0C5C81C8C26F89377077AD5E1572E"
+    },
+    "Data/Routes/Zone2482.lua": {
+      "Bytes": 5168,
+      "SHA256": "933F2F5D23481A2865E16ECA6A1A7894BB7FF9CE35E09602F208BAA40D2F78F5"
+    },
+    "Data/Routes/Zone2521.lua": {
+      "Bytes": 117548,
+      "SHA256": "3140F6D25FEA3BCC9B9BFDAE351A1EF0CE1E6D060960F1C08D742588A0EE9588"
+    },
+    "Data/Routes/Zone2548.lua": {
+      "Bytes": 91471,
+      "SHA256": "D905F7269E5EFACC0AC7D5158CB585C7D82E79B7B446617CD5AF4C6D0328A885"
+    },
+    "Data/Routes/Zone2652.lua": {
+      "Bytes": 15910,
+      "SHA256": "AC132E83CD715DEF5BF08A85631817CEC75B2C28ADF40A0200D90EC6D7FA18D6"
+    },
+    "Data/RouteSkills.lua": {
+      "Bytes": 210173,
+      "SHA256": "FB689477571E91304555893B56E16BF8C84B098A0EDAB21D2B9EE8D66CB849D6"
+    },
     "DungeonBrowser.lua": {
-      "Bytes": 135788,
-      "SHA256": "BE74B155CC3A73B40E9CD88D607ED0AFE9538B10DE3410C56C5A99F97026C8C7"
+      "Bytes": 136434,
+      "SHA256": "C66E56E7F01A08E0BCFBB49298D07ACC514DBA7A78AE4B5247880C2D82166EC2"
     },
     "DungeonData.lua": {
       "Bytes": 16887,
@@ -47,8 +239,8 @@
       "SHA256": "CCB7375B8A7417384C765A2F0CFDE292EE555B0125015093FD3EEA4D99B2BCA2"
     },
     "FieldPreview.lua": {
-      "Bytes": 107144,
-      "SHA256": "FB783F93124660CE040399A2B1E867F4779FB1432E42F141C1D17F3590629885"
+      "Bytes": 108978,
+      "SHA256": "8051D323C8D4C8EE824F1B6DB81433547819BE7BC24582FDCA59B50CD3610366"
     },
     "FishingPool-NOTICE.txt": {
       "Bytes": 22370,
@@ -63,28 +255,28 @@
       "SHA256": "959F668C6D49B39F040FF4DDFBB49E47D175E7849CE8554D555328D44E751FD5"
     },
     "ForeverCatalog.lua": {
-      "Bytes": 12720438,
-      "SHA256": "A9B678EFA062072C0A767A370874334F10DBF2E96E9C9DF36382B700D75C50B6"
+      "Bytes": 12784980,
+      "SHA256": "23955EAFC814D80F9A4B85FABB00C0ED79AB790F7D84EEA6B9A2352757065364"
     },
     "ForeverQuest-NOTICE.txt": {
-      "Bytes": 42234,
-      "SHA256": "7B9361ECB05A9BB814E00D22DC3DDEDBA40E39D189AB870627AD605FBAE15721"
+      "Bytes": 42161,
+      "SHA256": "2E1D8C6F97D1F698F5CC27199F27F00B2FB04EAA2F5E1769A318CA6BB169EDF7"
     },
     "GatheringMemory.lua": {
       "Bytes": 7560,
       "SHA256": "C7ACDC422C506C2D74972971BAE398D0E2A9F407F9A611ECC2C2BFCB6221AEF6"
     },
     "GrindingForever.toc": {
-      "Bytes": 849,
-      "SHA256": "99A73420D06C1E2BE3BA029266BFC71FCC659DDBF1D4914B9F714E1C2658110A"
+      "Bytes": 2032,
+      "SHA256": "81EA18115597F1D978C2BC259BD5528C2255C7317234DCFD11BF99301EF60708"
     },
     "GroupedSteps.lua": {
-      "Bytes": 37520,
-      "SHA256": "3655586F85AFCB78B569367003221EA364D04575CC483F7E32BC970BBB6088E0"
+      "Bytes": 38638,
+      "SHA256": "5A5C2D9B5CFB9388E4C5710BEF9298282FD2B5977D9777B74CF5B34AE6EBA9E8"
     },
     "Main.lua": {
-      "Bytes": 1215924,
-      "SHA256": "B54900DAF48001D4F716D112B3416F8C12E3DEADB710655AF9A8A689676075A9"
+      "Bytes": 1226440,
+      "SHA256": "AADD20F87917184C7AFE5F36426BA70CF1A2F9466D9B0C76A3281F26CDE4369C"
     },
     "Media/BannerEnamelButton.tga": {
       "Bytes": 8388626,
@@ -622,6 +814,10 @@
       "Bytes": 3145772,
       "SHA256": "2164D04B3199C7C4A2137E2DA9795077D9EF4E9E3E9533C74CC640383F0874BC"
     },
+    "Media/DungeonMapcb7b0553-92ce-471d-a208-76fc7d080e66.tga": {
+      "Bytes": 12582956,
+      "SHA256": "283018C3E3169D6DAE2FE3CB776297C5E8930131EEF46D6B123F3DF3D150828E"
+    },
     "Media/DungeonMapClassicRagefireCalibrated.tga": {
       "Bytes": 6291500,
       "SHA256": "8E659B51A1A9C3886B6BDB38CBC003C24E1AFA77C330A289D7954D83AD90ABFF"
@@ -662,6 +858,10 @@
       "Bytes": 3145772,
       "SHA256": "4E7900F54F0EF9BF09BD7BDA4130AE3D874CD72B5BFC3374FC4FD75B593D40B9"
     },
+    "Media/DungeonMapForeverTemplePitOfSacrificeLandscape.tga": {
+      "Bytes": 4194348,
+      "SHA256": "7FAEC102774AEB517A51E206DE27A6DFAA3EB6E3AEE77553B0DAEB089293438E"
+    },
     "Media/DungeonMapForeverUpperBlackrockSpire1002297.tga": {
       "Bytes": 3145772,
       "SHA256": "96705C37AD18D7AB1522F59BE0EE39CF28D59B2DAD84252504CC3DA9A7F22A50"
@@ -669,6 +869,10 @@
     "Media/DungeonMapRagefireChasmEntrance.tga": {
       "Bytes": 3145772,
       "SHA256": "BF64612BFB466CA27BD6C94800D0F8E31498CC7C7D05634F724155216173E5F8"
+    },
+    "Media/DungeonMapRagefireLandscape.tga": {
+      "Bytes": 8388652,
+      "SHA256": "A7E4B90DE4511270824A0F2CCE74EC997F2228CD81FECF9E191291B99B36AEE3"
     },
     "Media/DungeonMapSantiagoAlcaz.tga": {
       "Bytes": 3145772,
@@ -705,10 +909,6 @@
     "Media/DungeonMapSantiagoTemplePitOfRefuse.tga": {
       "Bytes": 12582956,
       "SHA256": "18BE19821CD7F2D0B60427D23BBE965A26E6FD793BF01473328B8D48FE4836AB"
-    },
-    "Media/DungeonMapcb7b0553-92ce-471d-a208-76fc7d080e66.tga": {
-      "Bytes": 12582956,
-      "SHA256": "283018C3E3169D6DAE2FE3CB776297C5E8930131EEF46D6B123F3DF3D150828E"
     },
     "Media/DungeonQuestCompleteStamp.tga": {
       "Bytes": 131116,
@@ -749,6 +949,22 @@
     "Media/GrindingForeverSidebar.tga": {
       "Bytes": 1048620,
       "SHA256": "7EF09C91DE0B0EEE0D31C19355D618A1CBF457A5CBB10240ED6EFFC785C1B1A5"
+    },
+    "Media/JournalNailInlayOff.tga": {
+      "Bytes": 65580,
+      "SHA256": "22864C99158B30ECC38B3ED7B62F81BE4ABE243A79E8344D78F33EE11B75EE8E"
+    },
+    "Media/JournalNailInlayOn.tga": {
+      "Bytes": 65580,
+      "SHA256": "4894F71FC29FA00FC407DB207F5BBF9D68621EE7BC4BABA12F4905379AF8E188"
+    },
+    "Media/JournalNailOnlyOff.tga": {
+      "Bytes": 65580,
+      "SHA256": "AE88F911B94869EEFF09C58245548B39777A85318881DCAA5107C123BC550FC6"
+    },
+    "Media/JournalNailOnlyOn.tga": {
+      "Bytes": 65580,
+      "SHA256": "3B0B4CCD8B5D25EA28D4F9B3AB1DD0A8ABF46DC99587382CA96819581BC6C944"
     },
     "Media/JournalPushpin.tga": {
       "Bytes": 9071,
@@ -1091,51 +1307,106 @@
       "SHA256": "CB60C6902902715BB63FBD2A85DF0BE1DF2CC6521DE5A89C0D27EEB7F9ED618D"
     },
     "RecipeSourceFacts.lua": {
-      "Bytes": 1471247,
-      "SHA256": "CF57D479710F24B5BF4B5D64418B1C39224DD09FBD92E52575D618C971A9A9F8"
+      "Bytes": 1470917,
+      "SHA256": "6CBFD26E6B14BF279D2E36B7D975B95F940B34C124DE38711ABD187861E8D238"
     },
     "StepObjectiveEvidence.lua": {
       "Bytes": 49926,
       "SHA256": "0B35E891489192034669726E15397182416B835EF9DA879E02B937DD337C7A03"
-    },
-    "Media/JournalNailOnlyOff.tga": {
-      "Bytes": 65580,
-      "SHA256": "AE88F911B94869EEFF09C58245548B39777A85318881DCAA5107C123BC550FC6"
-    },
-    "Media/JournalNailOnlyOn.tga": {
-      "Bytes": 65580,
-      "SHA256": "3B0B4CCD8B5D25EA28D4F9B3AB1DD0A8ABF46DC99587382CA96819581BC6C944"
-    },
-    "Media/DungeonMapRagefireLandscape.tga": {
-      "Bytes": 8388652,
-      "SHA256": "A7E4B90DE4511270824A0F2CCE74EC997F2228CD81FECF9E191291B99B36AEE3"
-    },
-    "Media/DungeonMapForeverTemplePitOfSacrificeLandscape.tga": {
-      "Bytes": 4194348,
-      "SHA256": "7FAEC102774AEB517A51E206DE27A6DFAA3EB6E3AEE77553B0DAEB089293438E"
     }
   },
-  "Publication": {
-    "Edition": "Public",
-    "Version": "Forever-54",
-    "Date": "2026-11-20",
-    "ActivityCaptureIncluded": false,
-    "PerformanceDiagnosticsIncluded": false,
-    "ManualActivityImporterIncluded": false,
-    "PrivateActivityTransportMetadataIncluded": false,
-    "GameplayAndArtworkPreserved": true,
-    "SourceAttributionPreserved": true,
-    "FarmingOrganization": "Gathering first",
-    "FarmableRecipeMaterials": 270,
-    "FarmingSourcePreparation": "Batched with versioned caches",
-    "GuideRefreshCaching": true,
-    "ApprovedCatalogueCleanup": true,
-    "TemporaryHolySaltsAvailabilityHold": true,
-    "BrowseFirstWithoutCategory": true,
-    "ApprovedCleanCircuitCount": 15,
-    "NativeTravelValidation": false,
-    "GuideVendorHitchFix": true,
-    "ScopedResourceReconciliation": true,
-    "QuestAndGatheringSourceHotpaths": true
+  "LocalHotfix": {
+    "Name": "Approved native GF trim and nail states",
+    "Date": "2026-11-18",
+    "Files": [
+      "DungeonBrowser.lua",
+      "Media/JournalNailOnlyOff.tga",
+      "Media/JournalNailOnlyOn.tga"
+    ],
+    "Scope": "Pin controls only; other staged code and artwork not installed."
+  },
+  "LocalFunctionalUpdate": {
+    "Name": "Approved Journal, trainer guidance and map consistency changes",
+    "Date": "2026-11-18",
+    "Files": [
+      "DungeonBrowser.lua",
+      "DungeonReference.lua",
+      "DungeonWorldMap.lua",
+      "ProfessionOnboarding.lua"
+    ],
+    "Scope": "Functional changes only; current installed RFC and Temple art retained. Existing native-trim nail hotfix preserved."
+  },
+  "LocalReaderHeightFix": {
+    "Name": "Usable quest/boss reader space, wing-menu dismissal, and cleaner boss rows",
+    "Date": "2026-11-18",
+    "Files": [
+      "DungeonBrowser.lua"
+    ],
+    "MenuFix": "Dismiss the owned wing selector on click-away and navigation",
+    "BossRows": "Remove Encounter-number subtitles without changing boss order",
+    "MapArtworkChanged": false,
+    "TOCChanged": false
+  },
+  "LocalWorldMapHeaderFix": {
+    "Name": "Remove redundant wooden name header and use full M-map viewport",
+    "Date": "2026-11-18",
+    "Files": [
+      "DungeonWorldMap.lua"
+    ],
+    "Preserved": "World Map/Dungeon controls, floor navigation, art aspect and marker behavior",
+    "MapArtworkChanged": false,
+    "TOCChanged": false
+  },
+  "LocalArtRevision": {
+    "Name": "Approved RFC cream/grayscale/pencil map and Temple open-stair map",
+    "Date": "2026-11-18",
+    "Files": [
+      "Main.lua",
+      "DungeonReference.lua",
+      "Media/DungeonMapCredits.txt",
+      "Media/DungeonMapRagefireLandscape.tga",
+      "Media/DungeonMapForeverTemplePitOfSacrificeLandscape.tga"
+    ],
+    "OriginalAuthoredAssetsRetained": true,
+    "TOCChanged": false,
+    "MarkerNotes": "Existing source facts retained; display registration uses derived records."
+  },
+  "CompiledRouteIntegration": {
+    "RegisteredZones": 44,
+    "UniqueGeometries": 3762,
+    "MaxNewMaterials": 4,
+    "Profiles": [
+      "auto",
+      "walk",
+      "mount",
+      "aquatic"
+    ],
+    "SelectedPreviewOnly": true,
+    "NativeClientTested": false,
+    "FullClientRestartRequired": true
+  },
+  "LocalCatalogueOrganization": {
+    "Date": "2026-11-26",
+    "PeerCategories": [
+      "Ore Veins",
+      "Herbs",
+      "Leather",
+      "Cloth",
+      "Fish",
+      "Raw Ingredients",
+      "Curatives",
+      "Elemental Drops",
+      "Specialty Reagents"
+    ],
+    "MoreMaterialsRemoved": true,
+    "LeatherNestedHeaderRemoved": true,
+    "InformationalSpecialtyLeatherIDs": [
+      5082,
+      4461,
+      249427,
+      249428
+    ],
+    "SourceFactsChanged": false,
+    "TOCChanged": false
   }
 }

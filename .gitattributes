@@ -19,3 +19,6 @@ tools/fishing-pools/gatherradar/** -text
 tools/fishing-pools/UPSTREAM-* -text
 tools/fishing-pools/gpl-3.0.md -text
 tools/fishing-pools/*LICENSE* -text
+
+# Keep authenticated generated route and metadata bytes unchanged.
+GrindingForever/Data/** -text

@@ -1,6 +1,10 @@
+**Catalogue update:** Farming Routes now shows nine main categories. Pristine Hide, Thin Kodo Leather, and Raptor Hide appear as informational yields within ordinary leather flyouts.
+
+**Forever 55:** Farming Routes supports exact selections of one to four materials, up to four zone recommendations, and Auto, Walking, Mounted, and Aquatic profiles. The selected recommendation shows its complete circuit. Route notes distinguish swims, dismounts, provisional pool approaches, seasonal sources, and recorded gathering requirements. Existing Recipe Sources and Dungeon Journal features remain available.
+
 # Grinding Forever for WoW: Forever
 
-Grinding Forever combines quest guidance, a Dungeon Journal, Recipe Sources and Farming Routes for WoW: Forever 1.60, Interface 16001. This is the **Forever-54 public build**, updated November 21, 2026.
+Grinding Forever combines quest guidance, a Dungeon Journal, Recipe Sources and Farming Routes for WoW: Forever 1.60, Interface 16001. This is the **Forever-55 public build**, updated November 28, 2026.
 
 [Download the current source build](https://github.com/Greshimus/GrindingForever/archive/refs/heads/main.zip). Extract its `GrindingForever` folder into the client's `Interface/AddOns` directory, preserving that folder name. Fully restart WoW after upgrading from an older release so the client loads the current file list. Open the addon with `/gfg`, `/grindingforever` or `/gfp`.
 
