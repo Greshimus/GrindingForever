@@ -291,16 +291,21 @@ end
 local function showPlan(state)
     local known, plan, selected, available = choices(state)
     local picks = #plan > 0 and table.concat(plan, ', ') or 'None yet'
-    B.panel.summary:SetText('Learned: '..(#known > 0 and table.concat(known, ', ') or 'None')..'\n'
-        ..'Planned: '..picks..'  ('..#plan..'/'..available..' available slots)')
+    local summary='Learned: '..(#known > 0 and table.concat(known, ', ') or 'None')..'\n'
+        ..'Planned: '..picks..'  ('..#plan..'/'..available..' available slots)'
+    local changed=B.panel.summary:GetText()~=summary
+    B.panel.summary:SetText(summary)
     for _, name in ipairs(primary) do
         local button = B.primaryButtons[name]
         local hasLearned = learned(state, name)
         local enabled = not hasLearned and (selected[name] or #plan < available)
-        button.label:SetText(name..(hasLearned and '  · Learned' or selected[name] and '  · Chosen' or ''))
+        local caption=name..(hasLearned and '  · Learned' or selected[name] and '  · Chosen' or '')
+        changed=changed or button.label:GetText()~=caption
+        button.label:SetText(caption)
         button:SetEnabled(enabled)
         button:SetAlpha(enabled and 1 or hasLearned and .8 or .55)
     end
+    if changed and B.panel.layout then B.panel.layout() end
 end
 
 local function toggleChoice(name)
@@ -322,6 +327,16 @@ local function toggleChoice(name)
     N.Refresh(true)
 end
 
+local function place(widget, parent, x, y, width, height)
+    widget:ClearAllPoints()
+    widget:SetPoint('TOPLEFT',parent,'TOPLEFT',x,-y)
+    widget:SetSize(width,height)
+end
+
+local function dialogBorder(panel)
+    if N.WindowBorder then N.WindowBorder(panel) else N.BronzeRectangle(panel) end
+end
+
 local function makePanel()
     local panel = CreateFrame('Frame', nil, UIParent)
     panel:SetSize(478, 310)
@@ -330,20 +345,22 @@ local function makePanel()
     panel:EnableMouse(true)
     panel:SetFrameStrata('DIALOG')
     panel:SetToplevel(true)
-    N.BronzeRectangle(panel)
+    dialogBorder(panel)
     local background = panel:CreateTexture(nil, 'BACKGROUND')
     background:SetAllPoints()
-    background:SetColorTexture(.11, .066, .035, .98)
+    ns.UIStyle.Fill(background,'surface',.11,.066,.035,.98)
 
     local function caption(size, value, y)
         local label = N.MakeText(panel, size, value, false)
         label:SetPoint('TOPLEFT', 16, -y)
         label:SetPoint('TOPRIGHT', -16, -y)
-        label:SetTextColor(1, .89, .68)
+        ns.UIStyle.Text(label,'text',1,.89,.68)
         label:SetJustifyH('LEFT')
         return label
     end
-    caption(20, 'Primary professions', 13)
+    local title=caption(20,'Primary professions',13)
+    local _,size,flags=title:GetFont();ns.UIStyle.SetFont(title,ns.UIStyle.titleFont,size,flags,true)
+    ns.UIStyle.Text(title,'title',1,.89,.68)
     panel.summary = caption(14, '', 45)
     B.primaryButtons = {}
     for index, profession in ipairs(primary) do
@@ -351,17 +368,102 @@ local function makePanel()
         local button = N.WoodButton(panel, name, 142, function() toggleChoice(name) end)
         button:SetSize(142, 34)
         button:SetPoint('TOPLEFT', 16 + ((index - 1) % 3) * 152, -92 - math.floor((index - 1) / 3) * 38)
-        button.label:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf', 13, '')
+        ns.UIStyle.SetFont(button.label,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',13,'')
+        button.label:SetWordWrap(true)
         B.primaryButtons[name] = button
     end
     local pairs = caption(13, 'Common pairs: Herbalism + Alchemy, Mining + Blacksmithing or Engineering, Skinning + Leatherworking, Tailoring + Enchanting.', 211)
     pairs:SetWordWrap(true)
+    local pairViewport=CreateFrame('ScrollFrame',nil,panel)
+    pairViewport:SetClipsChildren(true);pairViewport:EnableMouseWheel(true)
+    local pairContent=CreateFrame('Frame',nil,pairViewport)
+    pairViewport:SetScrollChild(pairContent);pairs:SetParent(pairContent)
+    local pairLimit=0
+    local pairScroll
+    local function syncPairs()
+        local offset=pairViewport:GetVerticalScroll() or 0
+        for index,button in ipairs(pairScroll) do
+            button:SetShown(pairLimit>.01)
+            button:SetAlpha((index==1 and offset<=0 or index==2 and offset>=pairLimit) and .4 or 1)
+        end
+    end
+    local function scrollPairs(delta)
+        pairViewport:SetVerticalScroll(math.max(0,math.min(pairLimit,(pairViewport:GetVerticalScroll() or 0)+delta)))
+        syncPairs()
+    end
+    pairScroll=ns.WindowWorkflow.MakeScrollPair(panel,
+        function()scrollPairs(-N.PixelSize(panel,24))end,function()scrollPairs(N.PixelSize(panel,24))end)
+    pairViewport:SetScript('OnMouseWheel',function(_,delta)scrollPairs(-delta*N.PixelSize(panel,24))end)
     local close = N.WoodButton(panel, 'Close', 94, function() panel:Hide() end)
     close:SetSize(94, 30)
     close:SetPoint('BOTTOM', 66, 14)
     local trainers = N.WoodButton(panel, 'Find trainers', 120, function() B.FindTrainers() end)
     trainers:SetSize(120, 30)
     trainers:SetPoint('BOTTOM', -55, 14)
+    panel.commonPairs,panel.close,panel.trainersButton=pairs,close,trainers
+    panel.commonPairsViewport,panel.commonPairsScroll=pairViewport,pairScroll
+    local function layout()
+        if panel.layingOut then return end
+        panel.layingOut=true
+        local unit=N.PixelSize(panel,1)
+        local width=panel:GetWidth()
+        local usable=width-32*unit
+        title:ClearAllPoints();title:SetPoint('TOPLEFT',panel,'TOPLEFT',16*unit,-13*unit)
+        title:SetWidth(usable);title:SetHeight(0)
+        panel.summary:ClearAllPoints();panel.summary:SetPoint('TOPLEFT',panel,'TOPLEFT',16*unit,-45*unit)
+        panel.summary:SetWidth(usable);panel.summary:SetHeight(0)
+        local top=math.max(92*unit,45*unit+panel.summary:GetStringHeight()+10*unit)
+        local columns=width/unit<477.5 and 2 or 3
+        local gap=10*unit
+        local buttonWidth=(usable-gap*(columns-1))/columns
+        local heights={}
+        for index,name in ipairs(primary) do
+            local button=B.primaryButtons[name]
+            local row=math.floor((index-1)/columns)+1
+            button:SetWidth(buttonWidth)
+            button.label:ClearAllPoints()
+            button.label:SetPoint('TOPLEFT',button,'TOPLEFT',6*unit,-4*unit)
+            button.label:SetPoint('TOPRIGHT',button,'TOPRIGHT',-6*unit,-4*unit)
+            button.label:SetWidth(buttonWidth-12*unit);button.label:SetHeight(0)
+            heights[row]=math.max(heights[row] or 34*unit,button.label:GetStringHeight()+8*unit)
+        end
+        local y=top
+        for index,name in ipairs(primary) do
+            local row=math.floor((index-1)/columns)+1
+            local column=(index-1)%columns
+            local button=B.primaryButtons[name]
+            place(button,panel,16*unit+column*(buttonWidth+gap),y,buttonWidth,heights[row])
+            button.label:SetHeight(heights[row]-8*unit)
+            if column==columns-1 or index==#primary then y=y+heights[row]+4*unit end
+        end
+        local pairsTop=math.max(211*unit,y+5*unit)
+        pairs:ClearAllPoints();pairs:SetPoint('TOPLEFT',pairContent,'TOPLEFT',0,0)
+        pairs:SetWidth(usable);pairs:SetHeight(0)
+        local available=columns==3 and math.max(36*unit,310*unit-pairsTop-56*unit) or 64*unit
+        local pairHeight=pairs:GetStringHeight()
+        local visibleHeight=math.min(pairHeight,available)
+        local pairWidth=usable
+        if pairHeight>visibleHeight+.01 then
+            pairWidth=usable-20*unit;pairs:SetWidth(pairWidth)
+            pairHeight=pairs:GetStringHeight()
+        end
+        place(pairViewport,panel,16*unit,pairsTop,pairWidth,visibleHeight)
+        pairContent:SetSize(pairWidth,pairHeight);pairs:SetHeight(pairHeight)
+        pairLimit=math.max(0,pairHeight-visibleHeight)
+        pairViewport:SetVerticalScroll(math.min(pairLimit,pairViewport:GetVerticalScroll() or 0))
+        for index,button in ipairs(pairScroll) do
+            place(button,panel,width-32*unit,pairsTop+(index==1 and 0 or visibleHeight-16*unit),16*unit,16*unit)
+        end
+        syncPairs()
+        local height=math.max(310*unit,pairsTop+visibleHeight+56*unit)
+        if math.abs(panel:GetHeight()-height)>.01 then panel:SetHeight(height) end
+        close:ClearAllPoints();close:SetPoint('BOTTOM',panel,'BOTTOM',66*unit,14*unit);close:SetSize(94*unit,30*unit)
+        trainers:ClearAllPoints();trainers:SetPoint('BOTTOM',panel,'BOTTOM',-55*unit,14*unit);trainers:SetSize(120*unit,30*unit)
+        panel.professionColumns=columns
+        panel.layingOut=nil
+    end
+    panel.layout=layout
+    N.EnableWidthResize(panel,478,310,layout)
     return panel
 end
 
@@ -408,28 +510,80 @@ function B.FindTrainers()
         panel:SetClampedToScreen(true)
         panel:SetFrameStrata('DIALOG')
         panel:EnableMouse(true)
-        N.BronzeRectangle(panel)
+        dialogBorder(panel)
         local backdrop = panel:CreateTexture(nil, 'BACKGROUND')
         backdrop:SetAllPoints()
-        backdrop:SetColorTexture(.11, .066, .035, .98)
+        ns.UIStyle.Fill(backdrop,'surface',.11,.066,.035,.98)
         local title = N.MakeText(panel,20,'Profession trainers',false)
         title:SetPoint('TOPLEFT',16,-14)
-        title:SetTextColor(1,.89,.68)
+        ns.UIStyle.Text(title,'title',1,.89,.68)
+        local _,size,flags=title:GetFont();ns.UIStyle.SetFont(title,ns.UIStyle.titleFont,size,flags,true)
+        local viewport=CreateFrame('ScrollFrame',nil,panel)
+        viewport:SetClipsChildren(true)
+        local content=CreateFrame('Frame',nil,viewport)
+        viewport:SetScrollChild(content)
+        local limit=0
+        local syncScroll=N.PanelScroll(panel,viewport,
+            function()return viewport:GetVerticalScroll() or 0 end,
+            function(value)viewport:SetVerticalScroll(value)end,
+            function()return limit end,N.PixelSize(panel,28))
+        panel.viewport,panel.content=viewport,content
         panel.rows={}
         for index=1,5 do
-            local label = N.MakeText(panel,14,'',false)
-            label:SetPoint('TOPLEFT',16,-48-(index-1)*41)
-            label:SetWidth(340)
+            local label = N.MakeText(content,14,'',false)
             label:SetJustifyH('LEFT')
-            label:SetTextColor(1,.89,.68)
-            local button = N.WoodButton(panel,'Pin',75,function(self) pin(self.trainer) end)
+            label:SetWordWrap(true)
+            ns.UIStyle.Text(label,'text',1,.89,.68)
+            local row={label=label}
+            local button = N.WoodButton(content,'Pin',75,function() pin(row.button.trainer) end)
             button:SetSize(75,28)
-            button:SetPoint('TOPRIGHT',-16,-47-(index-1)*41)
-            panel.rows[index]={label=label,button=button}
+            row.button=button
+            panel.rows[index]=row
         end
         local back=N.WoodButton(panel,'Back',94,B.Open)
         back:SetSize(94,30)
         back:SetPoint('BOTTOM',0,14)
+        panel.back=back
+        local function layout()
+            if panel.layingOut then return end
+            panel.layingOut=true
+            local unit=N.PixelSize(panel,1)
+            local width=panel:GetWidth()
+            title:ClearAllPoints();title:SetPoint('TOPLEFT',panel,'TOPLEFT',16*unit,-14*unit)
+            title:SetWidth(width-32*unit);title:SetHeight(0)
+            local height=310*unit
+            local visibleHeight=height-105*unit
+            local listWidth=width-32*unit
+            local function rowsHeight()
+                local y=0
+                for _,row in ipairs(panel.rows) do
+                    local visible=row.label:GetText()~=''
+                    local showPin=visible and row.button.trainer~=nil
+                    row.label:SetShown(visible);row.button:SetShown(showPin)
+                    if visible then
+                        local labelWidth=listWidth-(showPin and 87*unit or 0)
+                        row.label:SetWidth(labelWidth);row.label:SetHeight(0)
+                        local labelHeight=row.label:GetStringHeight()
+                        place(row.label,content,0,y+unit,labelWidth,labelHeight)
+                        place(row.button,content,listWidth-75*unit,y,75*unit,28*unit)
+                        y=y+math.max(41*unit,labelHeight+8*unit)
+                    end
+                end
+                return y
+            end
+            local total=rowsHeight()
+            if total>visibleHeight then listWidth=listWidth-24*unit;total=rowsHeight() end
+            place(viewport,panel,16*unit,48*unit,listWidth,visibleHeight)
+            content:SetSize(listWidth,total)
+            limit=math.max(0,total-visibleHeight)
+            viewport:SetVerticalScroll(math.min(limit,viewport:GetVerticalScroll() or 0))
+            syncScroll()
+            if math.abs(panel:GetHeight()-height)>.01 then panel:SetHeight(height) end
+            back:ClearAllPoints();back:SetPoint('BOTTOM',panel,'BOTTOM',0,14*unit);back:SetSize(94*unit,30*unit)
+            panel.layingOut=nil
+        end
+        panel.layout=layout
+        N.EnableWidthResize(panel,478,310,layout)
         B.trainers=panel
     end
     local state = E.Snapshot()
@@ -443,6 +597,7 @@ function B.FindTrainers()
         row.button.trainer=site
         row.button:SetShown(site~=nil)
     end
+    B.trainers.layout()
     B.panel:Hide()
     B.trainers:Show()
 end
@@ -483,12 +638,6 @@ local function planOpportunity(offer, includePair)
     dismiss(offer)
 end
 
-local function place(widget, parent, x, y, width, height)
-    widget:ClearAllPoints()
-    widget:SetPoint('TOPLEFT',parent,'TOPLEFT',x,-y)
-    widget:SetSize(width,height)
-end
-
 local function newTrainerRow(list)
     local row=CreateFrame('Button',nil,list)
     row:SetScript('OnClick',function(self)
@@ -498,12 +647,12 @@ local function newTrainerRow(list)
     end)
     local highlight=row:CreateTexture(nil,'HIGHLIGHT')
     highlight:SetAllPoints()
-    highlight:SetColorTexture(.49,.29,.14,.20)
+    ns.UIStyle.Fill(highlight,'activeWash',.49,.29,.14,.20)
     row.label=N.MakeText(row,14,'',false)
     row.trainer=N.MakeText(row,11,'',false)
     row.price=N.MakeText(row,13,'',false)
     for _, label in ipairs({row.label,row.trainer,row.price}) do
-        label:SetTextColor(.19,.105,.045)
+        ns.UIStyle.Text(label,'ink',.19,.105,.045)
         label:SetWordWrap(false)
     end
     row.label:SetJustifyH('LEFT')
@@ -535,9 +684,9 @@ local function newCard(panel)
     N.BronzeRectangle(detail,1)
     local cream=detail:CreateTexture(nil,'BACKGROUND')
     cream:SetAllPoints()
-    cream:SetColorTexture(.98,.90,.73,.88)
+    ns.UIStyle.Fill(cream,'raised',.98,.90,.73,.88)
     card.body=N.MakeText(detail,14,'',false)
-    card.body:SetTextColor(.19,.105,.045)
+    ns.UIStyle.Text(card.body,'ink',.19,.105,.045)
     card.body:SetJustifyH('LEFT')
     card.body:SetWordWrap(true)
     card.action=N.WoodButton(detail,'',100,function()

@@ -1,5 +1,5 @@
 local _, ns = ...
-local E, N = ns.Forever, ns.NormalUI
+local E, N, S = ns.Forever, ns.NormalUI, ns.UIStyle
 local questRewards = ns.DungeonQuestRewards
 local window
 local questStates
@@ -623,25 +623,25 @@ function ns.ToggleDungeonBrowser()
         label:SetFont(font, compact + (regular - compact) * textScale, flags)
     end
     local function warmLight(label, pixel)
-        label:SetTextColor(.99, .91, .73)
+        S.Text(label, "text", .99, .91, .73)
         label:SetShadowColor(.06, .035, .02, .95)
-        label:SetShadowOffset(0, -pixel)
+        label:SetShadowOffset(0, S.IsForever() and 0 or -pixel)
     end
-    local function darkInk(label, secondary)
-        if secondary then label:SetTextColor(.27, .16, .085)
-        else label:SetTextColor(.15, .085, .045) end
+    local function darkInk(label, secondary, reading)
+        if secondary then S.Text(label, reading and "readingInk" or "mutedInk", .27, .16, .085)
+        else S.Text(label, reading and "readingInk" or "ink", .15, .085, .045) end
         label:SetShadowOffset(0, 0)
     end
     local function wood(parent, layer, sublevel)
         local texture = parent:CreateTexture(nil, layer, nil, sublevel or 0)
-        texture:SetTexture(media .. "BaseWood")
+        S.Material(texture, "raised", media .. "BaseWood")
         texture:SetTexCoord(.10, .56, .11, .37)
-        texture:SetVertexColor(.64, .58, .50)
+        S.Tint(texture, "raised", .64, .58, .50)
         return texture
     end
     local function paper(parent, layer, sublevel, fullSheet)
         local texture=parent:CreateTexture(nil,layer or "BACKGROUND",nil,sublevel or 0)
-        texture:SetTexture(media.."BaseParchment")
+        S.Material(texture, "row", media.."BaseParchment")
         if fullSheet then texture:SetTexCoord(0,1254/2048,0,1254/2048)
         else texture:SetTexCoord(.13,.49,.13,.49) end
         return texture
@@ -653,7 +653,7 @@ function ns.ToggleDungeonBrowser()
 
     local mapPane = CreateFrame("Frame", nil, window)
     local mapBacking=paper(mapPane)
-    mapBacking:SetAllPoints();mapBacking:SetVertexColor(.96,.89,.77,.32)
+    mapBacking:SetAllPoints();S.Tint(mapBacking,"body",.96,.89,.77,.32)
     mapBacking:Hide()
     local map = CreateFrame("Frame", nil, mapPane)
     map:SetPoint("TOP",mapPane,"TOP",0,-4)
@@ -663,7 +663,7 @@ function ns.ToggleDungeonBrowser()
     local list = CreateFrame("ScrollFrame", nil, window)
     local listPaper=paper(window,"BACKGROUND",5)
     listPaper:SetAllPoints(list)
-    listPaper:SetVertexColor(.96,.89,.77,.35)
+    S.Tint(listPaper,"body",.96,.89,.77,.35)
     listPaper:Hide()
     local content = CreateFrame("Frame", nil, list)
     content:SetSize(window:GetWidth() - 52, 1)
@@ -688,11 +688,12 @@ function ns.ToggleDungeonBrowser()
     local expandedSteps, layoutState = {}, {}
     local detailAnchor
     local draw
-    N.PanelChrome(window, {"Dungeon","Journal"}, 340, 460, function() draw(true) end)
+    local minimumWidth=N.minimumWindowWidth or 323
+    N.PanelChrome(window, {"Dungeon","Journal"}, minimumWidth, 460, function() draw(true) end)
     local unit = N.PixelSize(window, 1)
     local maxWidth = math.min(1590, UIParent:GetWidth()*.94/unit)
     local maxHeight = math.min(1000, UIParent:GetHeight()*.92/unit)
-    window:SetResizeBounds(math.min(340,maxWidth)*unit, math.min(460,maxHeight)*unit, maxWidth*unit, maxHeight*unit)
+    window:SetResizeBounds(math.min(minimumWidth,maxWidth)*unit, math.min(460,maxHeight)*unit, maxWidth*unit, maxHeight*unit)
     window:SetSize(math.min(900,maxWidth)*unit, math.min(700,maxHeight)*unit)
     local headerExtra = N.HeaderSize(window) - N.PixelSize(window, 40)
     ns.DungeonJournal = {frame=window, list=list, detailList=detailList, map=map, rows=rows, cards=cards,
@@ -716,12 +717,9 @@ function ns.ToggleDungeonBrowser()
     floorButton:SetPoint("TOPRIGHT", -18, -45 - headerExtra)
     floorButton:HookScript("OnEnter", function(self)
         if not self.floorLabel then return end
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
-        GameTooltip:AddLine(self.floorLabel)
-        GameTooltip:AddLine("Click for the next floor.", 1, 1, 1)
-        GameTooltip:Show()
+        N.ShowInfoTooltip(self,self.floorLabel.."\nClick for the next floor.","ANCHOR_BOTTOMLEFT")
     end)
-    floorButton:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    floorButton:HookScript("OnLeave",N.HideInfoTooltip)
 
     local function paintPin(control, loc, kind)
         control.location, control.pinKind = loc, kind
@@ -747,15 +745,11 @@ function ns.ToggleDungeonBrowser()
         control:HookScript("OnEnter",function(self)
             paintPin(self,self.location,self.pinKind)
             local loc=self.location;if not loc then return end
-            GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
-            GameTooltip:AddLine((self.pinned and "Unpin " or "Pin ")..(loc.name or loc.zone or "Quest"))
-            if loc.zone then GameTooltip:AddLine(loc.zone,1,.88,.66)end
-            GameTooltip:Show()
+            local label=(self.pinned and "Unpin " or "Pin ")..(loc.name or loc.zone or "Quest")
+            N.ShowInfoTooltip(self,label..(loc.zone and "\n"..loc.zone or ""),"ANCHOR_RIGHT")
         end)
-        control:HookScript("OnLeave",function()GameTooltip:Hide()end)
-        control:HookScript("OnHide",function(self)
-            if GameTooltip.GetOwner and GameTooltip:GetOwner()==self then GameTooltip:Hide()end
-        end)
+        control:HookScript("OnLeave",N.HideInfoTooltip)
+        control:HookScript("OnHide",N.HideInfoTooltip)
         control.Paint=paintPin
         return control
     end
@@ -798,14 +792,10 @@ function ns.ToggleDungeonBrowser()
         local prep=ns.DungeonPrep
         local state=prep and prep.Status and prep.Status(selected)
         if not state or state.matches==false or not state.message then return end
-        GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
-        if GameTooltip.ClearLines then GameTooltip:ClearLines() end
-        GameTooltip:AddLine(state.message,1,.88,.66,true)
-        GameTooltip:Show()
+        N.ShowInfoTooltip(self,state.message,"ANCHOR_RIGHT")
     end)
-    prepButton:HookScript("OnLeave",function(self)
-        if GameTooltip.GetOwner and GameTooltip:GetOwner()==self then GameTooltip:Hide() end
-    end)
+    prepButton:HookScript("OnLeave",N.HideInfoTooltip)
+    window:HookScript("OnHide",function()N.HideInfoTooltip(window)end)
     ns.DungeonJournal.entrance,ns.DungeonJournal.wingButton,ns.DungeonJournal.mapButton=entrance,wingButton,mapButton
     ns.DungeonJournal.prepButton,ns.DungeonJournal.prepStatus=prepButton,prepStatus
 
@@ -832,7 +822,7 @@ function ns.ToggleDungeonBrowser()
         end)
         control:SetSize(width, 29)
         N.UnderlineControl(control, true)
-        control.selectionLine:SetColorTexture(.92, .73, .44, .95)
+        S.Fill(control.selectionLine, "active", .92, .73, .44, .95)
         control.selectionLine:SetHeight(N.PixelSize(control, 3))
         return control
     end
@@ -966,7 +956,7 @@ function ns.ToggleDungeonBrowser()
     local function detailFill(frame, sublevel)
         local fill = frame:CreateTexture(nil, "BACKGROUND", nil, sublevel or 0)
         fill:SetAllPoints()
-        fill:SetColorTexture(.98, .90, .73, .72)
+        S.Fill(fill, "row", .98, .90, .73, .72)
         return fill
     end
 
@@ -992,14 +982,14 @@ function ns.ToggleDungeonBrowser()
             separator:SetHeight(1)
             N.BronzeRail(separator,"TOP");separator:SetAlpha(.26)
             local fill=paper(row,"BACKGROUND",-2)
-            fill:SetAllPoints();fill:SetVertexColor(.96,.87,.70,.18)
+            fill:SetAllPoints();S.Tint(fill,"row",.96,.87,.70,.18)
             row.separator, row.paperFill = separator, fill
             row.detailFill = detailFill(row, -2)
             row.woodFill = wood(row, "BACKGROUND")
             row.woodFill:SetAllPoints()
             row.hover = row:CreateTexture(nil, "HIGHLIGHT")
             row.hover:SetAllPoints()
-            row.hover:SetColorTexture(.95, .78, .51, .20)
+            S.Fill(row.hover, "hover", .95, .78, .51, .20)
             row:SetHighlightTexture(row.hover)
             row.icon = row:CreateTexture(nil, "ARTWORK")
             row.icon:SetSize(23, 23)
@@ -1013,7 +1003,7 @@ function ns.ToggleDungeonBrowser()
             row.command:SetWordWrap(false)
             row.command:SetPoint("RIGHT", -8, 0)
             row.disclosure=N.ControlArrow(row,"right","RIGHT")
-            row.disclosure:SetVertexColor(.49,.31,.12)
+            S.Tint(row.disclosure,"edgeHi",.49,.31,.12)
             row.stamp = row:CreateTexture(nil, "OVERLAY", nil, 5)
             row.stamp:SetTexture(media .. "QuestBootTrail")
             row.stamp:SetTexCoord(0, 88 / 128, 0, 68 / 128)
@@ -1023,7 +1013,7 @@ function ns.ToggleDungeonBrowser()
             row.stampGold:SetTexCoord(0, 88 / 128, 0, 68 / 128)
             row.stampGold:SetAllPoints(row.stamp)
             row.stampGold:SetBlendMode("ADD")
-            row.stampGold:SetVertexColor(1, .86, .32, .95)
+            S.Tint(row.stampGold, "muted", 1, .86, .32, .95)
             row.underway=row:CreateTexture(nil,"OVERLAY",nil,5)
             row.underway:SetSize(26,26)
             row.underway:SetPoint("RIGHT",-28,0)
@@ -1080,12 +1070,13 @@ function ns.ToggleDungeonBrowser()
             warmLight(row.label, pixel)
             warmLight(row.command, pixel)
             warmLight(row.detail, pixel)
-            row.disclosure:SetVertexColor(.98, .83, .52)
+            S.Tint(row.disclosure, "active", .98, .83, .52)
         else
-            darkInk(row.label, false)
-            darkInk(row.command, true)
-            darkInk(row.detail, true)
-            row.disclosure:SetVertexColor(.42, .24, .11)
+            local reading=tab=="quests" and inDetailBlock
+            darkInk(row.label, false, reading)
+            darkInk(row.command, true, reading)
+            darkInk(row.detail, true, reading)
+            S.Tint(row.disclosure, "edgeHi", .42, .24, .11)
         end
         row.icon:SetShown(itemID ~= nil)
         row.itemButton:SetShown(itemID ~= nil)
@@ -1175,11 +1166,16 @@ function ns.ToggleDungeonBrowser()
             block = CreateFrame("Frame", nil, content)
             block:SetFrameLevel(content:GetFrameLevel())
             block:EnableMouse(false)
-            detailFill(block)
+            block.fill=detailFill(block)
             N.BronzeRectangle(block, 2)
             detailBlocks[index] = block
         end
         block:SetParent(content)
+        if S.IsForever() and tab=="quests" then
+            S.Material(block.fill,"reading",media.."BaseParchment")
+            block.fill:SetTexCoord(.13,.49,.13,.49)
+            block.fill:SetVertexColor(1,1,1,1)
+        else S.Fill(block.fill,tab=="quests" and "reading" or "raised",.98,.90,.73,.72)end
         local pixel = N.PixelSize(block, 1)
         block:ClearAllPoints()
         block:SetPoint("TOPLEFT",content,"TOPLEFT",0,-top)
@@ -1205,35 +1201,34 @@ function ns.ToggleDungeonBrowser()
             pin.icon = pin:CreateTexture(nil, "ARTWORK")
             pin.icon:SetAllPoints()
             pin:SetScript("OnEnter", function(self)
-                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(self.landmark.name)
+                local lines={self.landmark.name}
                 if self.landmark.possible then
-                    GameTooltip:AddLine("Possible spawn location",.95,.86,.68,true)
+                    lines[#lines+1]="Possible spawn location"
                     if self.landmark.evidence=="inherited-reference" or self.landmark.nativeVerified==false then
-                        GameTooltip:AddLine("Inherited Classic reference; Forever position unverified.",1,1,1,true)
+                        lines[#lines+1]="Inherited Classic reference; Forever position unverified."
                     else
-                        GameTooltip:AddLine("Recorded possible site; current presence is unconfirmed.",1,1,1,true)
+                        lines[#lines+1]="Recorded possible site; current presence is unconfirmed."
                     end
-                    if self.landmark.source then GameTooltip:AddLine(self.landmark.source,.7,.7,.7,true) end
+                    if self.landmark.source then lines[#lines+1]=self.landmark.source end
                 end
                 local classification = rareClassification(self.landmark.boss)
                 if classification and not (self.landmark.detail or ""):lower():find("rare",1,true) then
-                    GameTooltip:AddLine(rarityLabel(classification),1,1,1,true)
+                    lines[#lines+1]=rarityLabel(classification)
                 end
-                if self.landmark.detail then GameTooltip:AddLine(self.landmark.detail, 1, 1, 1, true) end
-                GameTooltip:Show()
+                if self.landmark.detail then lines[#lines+1]=self.landmark.detail end
+                N.ShowInfoTooltip(self,table.concat(lines,"\n"),"ANCHOR_RIGHT")
             end)
-            pin:SetScript("OnLeave", function() GameTooltip:Hide() end)
+            pin:SetScript("OnLeave",N.HideInfoTooltip)
             pin:SetScript("OnClick", function(self)
                 if self.landmark.kind == "boss" then
                     selectedBoss, tab = self.landmark.name, "bosses"
-                    GameTooltip:Hide()
+                    N.HideInfoTooltip(self)
                     draw()
                 elseif self.landmark.kind == "floor" then
                     local target = self.landmark.targetFloor
                     if target and target >= 1 and target <= floorButton.floorCount then
                         floor, selectedBoss = target, nil
-                        GameTooltip:Hide()
+                        N.HideInfoTooltip(self)
                         draw()
                     end
                 elseif self.landmark.kind == "entrance" then
@@ -1244,7 +1239,7 @@ function ns.ToggleDungeonBrowser()
                     end
                 elseif self.landmark.kind == "quest" then
                     selectedQuest, questLandmark, tab = nil, self.landmark, "quests"
-                    GameTooltip:Hide()
+                    N.HideInfoTooltip(self)
                     draw()
                 end
             end)
@@ -1564,7 +1559,7 @@ function ns.ToggleDungeonBrowser()
                 end
             end, nil, note, expanded and "Collapse"or"Expand", boss)
             row.encounterName=not category and name or nil;row.optionalEncounter=optional(name)
-            row.woodFill:SetVertexColor(expanded and .85 or .64, expanded and .74 or .58, expanded and .52 or .50)
+            S.Tint(row.woodFill,expanded and "hover" or "raised",expanded and .85 or .64, expanded and .74 or .58, expanded and .52 or .50)
         end end
         if #names == 0 then addRow("No encounters recorded for this instance") end
     end
@@ -2122,10 +2117,10 @@ function ns.ToggleDungeonBrowser()
             card.image:SetPoint("TOPLEFT", 4, -4)
             card.base=paper(card)
             card.base:SetAllPoints()
-            card.base:SetVertexColor(.89,.75,.53)
+            S.Tint(card.base,"row",.89,.75,.53)
             N.BronzeRectangle(card)
             local hover=paper(card,"OVERLAY",-2)
-            hover:SetAllPoints();hover:SetVertexColor(1,.87,.63,.25)
+            hover:SetAllPoints();S.Tint(hover,"hover",1,.87,.63,.25)
             card:SetHighlightTexture(hover)
             local band = wood(card, "OVERLAY", -1)
             card.band = band
@@ -2170,9 +2165,9 @@ function ns.ToggleDungeonBrowser()
         sizeText(card.level, card, 12, 13, 12)
         warmLight(card.name, pixel)
         warmLight(card.family,pixel)
-        card.family:SetTextColor(.87,.72,.47)
+        S.Text(card.family,"muted",.87,.72,.47)
         warmLight(card.level, pixel)
-        card.level:SetTextColor(.97, .80, .53)
+        S.Text(card.level,"text",.97, .80, .53)
         local quests = dungeonQuests(entry.instance)
         local complete = #quests > 0
         for _, quest in ipairs(quests) do
@@ -2331,6 +2326,7 @@ function ns.ToggleDungeonBrowser()
     end
 
     local function drawContents(keepScroll)
+        N.HideInfoTooltip(window)
         closeWingMenu()
         openRewardQuests = {}
         local previousScroll = keepScroll == true and list:GetVerticalScroll() or 0

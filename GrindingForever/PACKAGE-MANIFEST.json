@@ -14,6 +14,10 @@
       "Bytes": 373764,
       "SHA256": "81AA2ABC1313832EF39BFF4B96B8D662280C78A6CA4229DC281F96BC4540F712"
     },
+    "Data/RouteSkills.lua": {
+      "Bytes": 210173,
+      "SHA256": "FB689477571E91304555893B56E16BF8C84B098A0EDAB21D2B9EE8D66CB849D6"
+    },
     "Data/Routes/Zone1411.lua": {
       "Bytes": 42438,
       "SHA256": "1998BA4E6F3641A38A0947C5E664E1E2B8CE0510DA5122E6C02AF4A5AF1B298C"
@@ -190,13 +194,9 @@
       "Bytes": 15910,
       "SHA256": "AC132E83CD715DEF5BF08A85631817CEC75B2C28ADF40A0200D90EC6D7FA18D6"
     },
-    "Data/RouteSkills.lua": {
-      "Bytes": 210173,
-      "SHA256": "FB689477571E91304555893B56E16BF8C84B098A0EDAB21D2B9EE8D66CB849D6"
-    },
     "DungeonBrowser.lua": {
-      "Bytes": 136434,
-      "SHA256": "C66E56E7F01A08E0BCFBB49298D07ACC514DBA7A78AE4B5247880C2D82166EC2"
+      "Bytes": 136505,
+      "SHA256": "D8DA8FDDBAB609498B5F51780880671DE05991A1795D97D9C02878B7493BF5AB"
     },
     "DungeonData.lua": {
       "Bytes": 16887,
@@ -239,8 +239,8 @@
       "SHA256": "CCB7375B8A7417384C765A2F0CFDE292EE555B0125015093FD3EEA4D99B2BCA2"
     },
     "FieldPreview.lua": {
-      "Bytes": 108978,
-      "SHA256": "8051D323C8D4C8EE824F1B6DB81433547819BE7BC24582FDCA59B50CD3610366"
+      "Bytes": 109456,
+      "SHA256": "C0293EF9AF9BAE5F4DF41A763B4B728D2A6A515FCF712371172980C007580F0A"
     },
     "FishingPool-NOTICE.txt": {
       "Bytes": 22370,
@@ -275,8 +275,8 @@
       "SHA256": "5A5C2D9B5CFB9388E4C5710BEF9298282FD2B5977D9777B74CF5B34AE6EBA9E8"
     },
     "Main.lua": {
-      "Bytes": 1229471,
-      "SHA256": "F46D09677EE94B1CF0AA5915697095B24A962B1AAED860314B9931AD3D15476D"
+      "Bytes": 1254240,
+      "SHA256": "4DB25B1F981BA61043A44E3950F52E15BAE5F811EF82983D22C0A2BA07A26AB2"
     },
     "Media/BannerEnamelButton.tga": {
       "Bytes": 8388626,
@@ -429,10 +429,6 @@
     "Media/ClearCheckboxFrame.tga": {
       "Bytes": 16428,
       "SHA256": "9EC1894C9EE95D1074BF39227C92DB3D9A9EC7C8E470A1E609149EE0C472AF8C"
-    },
-    "Media/ClearForeverCrest.tga": {
-      "Bytes": 1048620,
-      "SHA256": "8E512CC26451B63CDA734B9AA31D10F23C605A039BDC83E344414B622BCAE31C"
     },
     "Media/ControlButtonHover.tga": {
       "Bytes": 262188,
@@ -814,10 +810,6 @@
       "Bytes": 3145772,
       "SHA256": "2164D04B3199C7C4A2137E2DA9795077D9EF4E9E3E9533C74CC640383F0874BC"
     },
-    "Media/DungeonMapcb7b0553-92ce-471d-a208-76fc7d080e66.tga": {
-      "Bytes": 12582956,
-      "SHA256": "283018C3E3169D6DAE2FE3CB776297C5E8930131EEF46D6B123F3DF3D150828E"
-    },
     "Media/DungeonMapClassicRagefireCalibrated.tga": {
       "Bytes": 6291500,
       "SHA256": "8E659B51A1A9C3886B6BDB38CBC003C24E1AFA77C330A289D7954D83AD90ABFF"
@@ -909,6 +901,10 @@
     "Media/DungeonMapSantiagoTemplePitOfRefuse.tga": {
       "Bytes": 12582956,
       "SHA256": "18BE19821CD7F2D0B60427D23BBE965A26E6FD793BF01473328B8D48FE4836AB"
+    },
+    "Media/DungeonMapcb7b0553-92ce-471d-a208-76fc7d080e66.tga": {
+      "Bytes": 12582956,
+      "SHA256": "283018C3E3169D6DAE2FE3CB776297C5E8930131EEF46D6B123F3DF3D150828E"
     },
     "Media/DungeonQuestCompleteStamp.tga": {
       "Bytes": 131116,
@@ -1041,10 +1037,6 @@
     "Media/RidgedFacetedHex.tga": {
       "Bytes": 262162,
       "SHA256": "736B88CD7AAB02BCAFB73FE5AD3FC4E54F95AA0853FE0D01DC4EB3D587DB89BA"
-    },
-    "Media/RidgedForeverCrest.tga": {
-      "Bytes": 262188,
-      "SHA256": "64A9B7AAF12252562C6D48D8F57B28B163124A313518696CE92466C2CBC5A871"
     },
     "Media/RidgedGoldArrow.tga": {
       "Bytes": 16428,
@@ -1279,8 +1271,8 @@
       "SHA256": "2892FC1D9AA26E11DF609D5ECA843CE760D3523BBC6A7C8635B497B70F00C8C2"
     },
     "ProfessionOnboarding.lua": {
-      "Bytes": 29262,
-      "SHA256": "E08608B4979657ECF86266476E0D1261E804282A2E3E307931EBF5089A5BF85E"
+      "Bytes": 37264,
+      "SHA256": "61A678880D1131247A1D3CD625D9F0697CF8C48A8372F433EB6293D7CB8B6BD7"
     },
     "ProfessionOnboardingTrainers.lua": {
       "Bytes": 52379,
@@ -1443,5 +1435,27 @@
     "OpposingCapitalPickupsFiltered": true,
     "DungeonPathFactionReferencesHonored": true,
     "AcceptedAndManualQuestsPreserved": true
+  },
+  "LocalUIRestyle": {
+    "Date": "2026-11-28",
+    "Stage": "native-frame-and-shared-narrow-width",
+    "DefaultLook": "natural",
+    "FontThroughout": "AvantGarde LT Medium",
+    "ForeverNativeBodyFont": false,
+    "ForeverWindowFrame": "ButtonFrameTemplateNoPortrait",
+    "NativeCloseButton": true,
+    "SharedMinimumWidth": 323,
+    "ContentSpecificHeightsPreserved": true,
+    "NarrowContentsReflow": true,
+    "HeaderEmblem": "ControlForeverEmblem",
+    "MeaningfulMapAndItemColorsPreserved": true,
+    "RemovedUnusedAssets": [
+      "Media/ClearForeverCrest.tga",
+      "Media/RidgedForeverCrest.tga"
+    ],
+    "TOCChanged": false,
+    "NativeClientTested": false,
+    "PublicTrackingAndImporterIncluded": false,
+    "PrivateToolsExcluded": true
   }
 }

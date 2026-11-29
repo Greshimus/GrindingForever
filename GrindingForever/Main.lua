@@ -1794,6 +1794,235 @@ end
 
 end)(ADDON,GF)
 -- GF_MODULE_END Travel
+-- GF_UI_STYLE_BEGIN
+;(function(_,ns)
+local S={revision=1,normalized=true,foreverEnabled=true,minimumWindowWidth=323}
+ns.UIStyle=S
+local unpack,pairs,type=unpack,pairs,type
+local asset='Interface\\AddOns\\GrindingForever\\Media\\'
+S.titleFont=asset..'Naowh.ttf' -- AvantGarde LT Medium.
+S.headerEmblem=asset..'ControlForeverEmblem'
+S.palette={
+ natural={ink={.18,.105,.045},text={245/255,223/255,174/255},title={1,.82,0},
+  muted={.66,.56,.41},mutedInk={.32,.20,.10},warning={.49,.12,.04},
+  menu={.04,.035,.02},edge={.36,.21,.09},edgeHi={.46,.28,.12},
+  active={1,.82,0},activeWash={1,.82,0},info={.72,.57,.33},
+  interactionInk={.18,.105,.045},trackedInk={.18,.105,.045},
+  brownLow={.19,.105,.05},brownMid={.38,.23,.10},brownHigh={.445,.275,.11},
+  woodIdle={.84,.80,.76},woodHover={1,.98,.94},woodPressed={.69,.66,.63}},
+ forever={body={29/255,24/255,19/255},surface={29/255,24/255,19/255},
+  raised={40/255,31/255,25/255},row={35/255,28/255,21/255},
+  hover={46/255,36/255,27/255},pressed={29/255,24/255,19/255},
+  edge={90/255,69/255,40/255},edgeHi={140/255,109/255,50/255},
+  text={216/255,205/255,184/255},ink={216/255,205/255,184/255},
+  muted={160/255,147/255,120/255},mutedInk={160/255,147/255,120/255},
+  title={1,.82,0},active={1,.82,0},activeWash={1,.82,0},
+  menu={29/255,24/255,19/255},info={216/255,205/255,184/255},
+  readingInk={0,0,0},interactionInk={1,.82,0},trackedInk={1,.82,0},
+  woodIdle={35/255,28/255,21/255},woodHover={46/255,36/255,27/255},
+  woodPressed={29/255,24/255,19/255},
+  brownLow={35/255,28/255,21/255},brownMid={40/255,31/255,25/255},
+  brownHigh={46/255,36/255,27/255},warning={.83,.39,.20}},
+}
+S.materials={
+ [asset..'BaseParchment']={role='body'},[asset..'BaseWood']={role='raised'},
+ [asset..'PanelLeather']={role='body'},
+ [asset..'BronzeRusticCompassWood1']={role='body'},
+ [asset..'BronzeRusticCompassWood2']={role='body'},
+ [asset..'BronzeRusticCompassWood3']={role='body'},
+ [asset..'BronzeRusticCompassWood4']={role='body'},
+ [asset..'BronzeRusticCompassWood5']={role='body'},
+ [asset..'RidgedSingleShoulder']={role='hidden'},[asset..'RidgedTripleShoulder']={role='hidden'},
+ [asset..'ControlButtonNormal']={role='row',warm=true,state='idle'},
+ [asset..'ControlButtonHover']={role='hover',warm=true,state='hover'},
+ [asset..'ControlButtonPressed']={role='pressed',warm=true,state='pressed'},
+ [asset..'BannerEnamelButton']={role='row',warm=true,state='idle'},
+ [asset..'BronzeScrollNormal']={role='row',warm=true,state='idle'},
+ [asset..'BronzeScrollHover']={role='hover',warm=true,state='hover'},
+ [asset..'BronzeScrollPressed']={role='pressed',warm=true,state='pressed'},
+}
+S.warmTints={idle={.88,.72,.45},hover={1,.88,.61},pressed={.68,.52,.30}}
+local owners=setmetatable({},{__mode='k'})
+local function remember(owner,key,...)
+ if S.initialized then return end
+ local spec=owners[owner]
+ if not spec then spec={};owners[owner]=spec end
+ local values=spec[key]
+ if not values then values={};spec[key]=values end
+ for i=1,select('#',...)do values[i]=select(i,...)end
+ values.n=select('#',...)
+end
+function S.ReadLook(db)
+ local value=type(db)=='table'and type(db.ui)=='table'and db.ui.look
+ return value=='forever'and'forever'or'natural'
+end
+S.look=S.ReadLook(_G.GrindingForeverLiveCharacterDB)
+function S.IsForever()return S.foreverEnabled and S.look=='forever'end
+function S.Initialize(db)
+ local before=S.look;S.look=S.ReadLook(db);S.initialized=true
+ if before~=S.look then
+  for owner,spec in pairs(owners)do
+   if spec.asset then S.Asset(owner,unpack(spec.asset,1,spec.asset.n))end
+   if spec.fill then S.Fill(owner,unpack(spec.fill,1,spec.fill.n))end
+   if spec.tint then S.Tint(owner,unpack(spec.tint,1,spec.tint.n))end
+   if spec.font then S.SetFont(owner,unpack(spec.font,1,spec.font.n))end
+   if spec.text then S.Text(owner,unpack(spec.text,1,spec.text.n))end
+   if spec.apply then spec.apply[1](owner)end
+  end
+ end
+end
+function S.Bind(owner,apply)remember(owner,'apply',apply)end
+function S.Color(role,r,g,b,a)
+ local palette=S.IsForever()and S.palette.forever or S.normalized and S.palette.natural
+ local value=palette and palette[role]
+ if value then
+  if a==nil then return value[1],value[2],value[3]end
+  return value[1],value[2],value[3],a
+ end
+ if a==nil then return r,g,b end
+ return r,g,b,a
+end
+function S.Text(label,role,r,g,b,a)
+ remember(label,'text',role,r,g,b,a)
+ label:SetTextColor(S.Color(role,r,g,b,a))
+end
+function S.Fill(texture,role,r,g,b,a)
+ remember(texture,'fill',role,r,g,b,a)
+ local cr,cg,cb,ca=S.Color(role,r,g,b,a)
+ texture:SetColorTexture(cr,cg,cb,ca or 1)
+end
+function S.Tint(texture,role,r,g,b,a)
+ remember(texture,'tint',role,r,g,b,a)
+ if S.IsForever()and texture.gfStyleNative then texture:SetVertexColor(1,1,1,a or 1)
+ elseif S.IsForever()and texture.gfStyleFlat then
+  S.Fill(texture,role,r,g,b,1);texture:SetVertexColor(1,1,1,a or 1)
+ else texture:SetVertexColor(S.Color(role,r,g,b,a))end
+end
+function S.Font()return S.titleFont end
+function S.SetFont(label,original,size,flags,title)
+ remember(label,'font',original,size,flags,title)
+ if flags==nil then label:SetFont(S.Font(original,title),size)
+ else label:SetFont(S.Font(original,title),size,flags)end
+end
+function S.Material(texture,role,path)
+ if S.IsForever()and role=='hidden'then
+  texture:SetTexture(nil);texture.gfStyleFlat=nil
+ elseif S.IsForever()and role=='body'then
+  texture:SetTexture(374155);texture:SetVertexColor(1,1,1,1);texture.gfStyleFlat=nil;texture.gfStyleNative=true
+ elseif S.IsForever()and role~='reading'then
+  local value=S.palette.forever[role]or S.palette.forever.body
+  texture:SetColorTexture(value[1],value[2],value[3],1)
+  texture:SetVertexColor(1,1,1,1);texture.gfStyleFlat=role
+ else texture:SetTexture(path);texture.gfStyleFlat=nil;texture.gfStyleNative=nil end
+end
+local nativeParts={
+ TOPLEFT={'UI-Frame-Metal-CornerTopLeft',8069116,{193/1024,383/1024,1/512,191/512},95,95,-8,16},
+ TOPRIGHT={'UI-Frame-Metal-CornerTopRight',8069116,{193/1024,383/1024,193/512,383/512},95,95,4,16},
+ BOTTOMLEFT={'UI-Frame-Metal-CornerBottomLeft',8069116,{1/1024,191/1024,1/512,201/512},95,100,-8,-3},
+ BOTTOMRIGHT={'UI-Frame-Metal-CornerBottomRight',8069116,{1/1024,191/1024,203/512,403/512},95,100,4,-3},
+ TOP={'_UI-Frame-Metal-EdgeTop',8069118,{0,1,203/512,393/512},128,95},
+ BOTTOM={'_UI-Frame-Metal-EdgeBottom',8069118,{0,1,1/512,201/512},128,100},
+ LEFT={'!UI-Frame-Metal-EdgeLeft',8069114,{1/512,191/512,0,1},95,128},
+ RIGHT={'!UI-Frame-Metal-EdgeRight',8069114,{193/512,383/512,0,1},95,128},
+}
+local insetParts={TOPLEFT='UI-Frame-InnerTopLeft',TOPRIGHT='UI-Frame-InnerTopRight',
+ BOTTOMLEFT='UI-Frame-InnerBotLeftCorner',BOTTOMRIGHT='UI-Frame-InnerBotRight',
+ TOP='_UI-Frame-InnerTopTile',BOTTOM='_UI-Frame-InnerBotTile',
+ LEFT='!UI-Frame-InnerLeftTile',RIGHT='!UI-Frame-InnerRightTile'}
+local nativeLinks={
+ TOP={'TOPLEFT','TOPLEFT','TOPRIGHT','TOPRIGHT','TOPRIGHT','TOPLEFT'},
+ BOTTOM={'BOTTOMLEFT','BOTTOMLEFT','BOTTOMRIGHT','BOTTOMRIGHT','BOTTOMRIGHT','BOTTOMLEFT'},
+ LEFT={'TOPLEFT','TOPLEFT','BOTTOMLEFT','BOTTOMLEFT','BOTTOMLEFT','TOPLEFT'},
+ RIGHT={'TOPRIGHT','TOPRIGHT','BOTTOMRIGHT','BOTTOMRIGHT','BOTTOMRIGHT','TOPRIGHT'}}
+function S.NativeAtlas(texture,name,file,uv)
+ local ok=texture.SetAtlas and pcall(texture.SetAtlas,texture,name,true)
+ if not ok and file then texture:SetTexture(file);texture:SetTexCoord(unpack(uv))end
+ return ok
+end
+function S.WindowFrame(owner,compact)
+ local trim=owner.gfNativeWindow
+ if not trim then
+  trim={pieces={},compact=compact};owner.gfNativeWindow=trim
+  for side in pairs(nativeParts)do trim.pieces[side]=owner:CreateTexture(nil,'OVERLAY',nil,6)end
+ end
+ local N=ns.NormalUI;local unit=N and N.PixelSize and N.PixelSize(owner,1)or 1
+ for side,piece in pairs(trim.pieces)do
+  local spec=nativeParts[side]
+  local available=S.NativeAtlas(piece,compact and insetParts[side]or spec[1],spec[2],spec[3])
+  local width=available and piece:GetWidth()or(compact and 16 or spec[4])
+  local height=available and piece:GetHeight()or(compact and 16 or spec[5])
+  if not width or width<=0 then width=compact and 16 or spec[4]end
+  if not height or height<=0 then height=compact and 16 or spec[5]end
+  piece.gfNativeWidth,piece.gfNativeHeight=width,height
+  piece:ClearAllPoints();piece:SetVertexColor(1,1,1,1);piece:SetAlpha(1);piece:Show()
+  if not nativeLinks[side]then
+   piece:SetSize(width*unit,height*unit)
+   piece:SetPoint(side,owner,side,(compact and 0 or spec[6])*unit,(compact and 0 or spec[7])*unit)
+  end
+ end
+ for side,link in pairs(nativeLinks)do
+  local piece=trim.pieces[side]
+  piece:SetPoint(link[1],trim.pieces[link[2]],link[3])
+  piece:SetPoint(link[4],trim.pieces[link[5]],link[6])
+  if side=='TOP'or side=='BOTTOM'then piece:SetHeight(piece.gfNativeHeight*unit)
+  else piece:SetWidth(piece.gfNativeWidth*unit)end
+ end
+ return trim
+end
+function S.HideWindowFrame(owner)
+ local trim=owner.gfNativeWindow
+ if trim then for _,piece in pairs(trim.pieces)do piece:Hide()end end
+end
+function S.LayoutClose(button,owner)
+ local N=ns.NormalUI;local unit=N and N.PixelSize and N.PixelSize(button,1)or 1
+ button:ClearAllPoints();button:SetPoint('TOPRIGHT',owner,'TOPRIGHT',unit,0);button:SetSize(24*unit,24*unit)
+ local texture=button.phaseBClose and button.phaseBClose.texture
+ if texture then texture:SetSize(24*unit,24*unit)end
+end
+function S.Asset(texture,path,role)
+ if type(path)~='string'or not ns.Forever.Public(path)then texture:SetTexture(path);return end
+ local material=S.materials[path]
+ if not material then texture:SetTexture(path);return end
+ remember(texture,'asset',path,role)
+ S.Material(texture,role or material and material.role or 'body',path)
+ if not S.IsForever()and S.normalized and material and material.warm then
+  if texture.SetDesaturated then texture:SetDesaturated(true)end
+  local tint=S.warmTints[material.state];texture:SetVertexColor(tint[1],tint[2],tint[3],1)
+ end
+end
+function S.TooltipLine(tip,value,role,r,g,b,wrap)
+ local cr,cg,cb=S.Color(role,r,g,b)
+ if wrap==nil then tip:AddLine(value,cr,cg,cb)
+ else tip:AddLine(value,cr,cg,cb,wrap)end
+end
+function S.EdgeFrame(owner)
+ local frame=owner.gfLookEdge
+ if not frame then
+  frame=CreateFrame('Frame',nil,owner);frame:SetAllPoints(owner);frame:EnableMouse(false)
+  frame:SetFrameLevel(owner:GetFrameLevel()+1);frame.edges={};owner.gfLookEdge=frame
+  for _,side in ipairs({'TOP','BOTTOM','LEFT','RIGHT'})do
+   local edge=frame:CreateTexture(nil,'OVERLAY');frame.edges[side]=edge
+   if side=='TOP'or side=='BOTTOM'then
+    edge:SetPoint(side..'LEFT',frame,side..'LEFT');edge:SetPoint(side..'RIGHT',frame,side..'RIGHT')
+   else
+    edge:SetPoint('TOP'..side,frame,'TOP'..side);edge:SetPoint('BOTTOM'..side,frame,'BOTTOM'..side)
+   end
+  end
+ end
+ local N=ns.NormalUI;local pixel=N and N.PixelSize and N.PixelSize(owner,1)or 1
+ for side,edge in pairs(frame.edges)do
+  if side=='TOP'or side=='BOTTOM'then edge:SetHeight(pixel)else edge:SetWidth(pixel)end
+  S.Fill(edge,'edge',.35,.27,.16,1)
+ end
+ frame:Show();return frame
+end
+function S.HeaderLabel(value,size)
+ local icon='|T'..S.headerEmblem..':'..math.floor(size)..':'..math.floor(size)..':0:0|t'
+ local changed,count=value:gsub(' ', ' '..icon..' ',1)
+ return count>0 and changed or icon..' '..value
+end
+end)(ADDON,GF)
+-- GF_UI_STYLE_END
 -- GF_MODULE_BEGIN Presentation
 ;(function(...)
 -- Hot-compatible local candidate; standalone module scopes preserved.
@@ -1824,6 +2053,9 @@ end)(hotAddon,hotNS);
 local _,ns=...
 local B=assert(ns.VisualPhaseB);local T=assert(B.Theme);local C={};B.Components=C
 function C.HeaderAnimal(texture,index)
+    texture.gfHeaderAnimal=index
+    ns.UIStyle.Bind(texture,function(t)C.HeaderAnimal(t,t.gfHeaderAnimal)end)
+    if ns.UIStyle.IsForever()then texture:SetTexture(nil);return end
     -- Use Forever's HUD atlas, including the original one-pixel gutter.
     texture:SetTexture(7948326)
     if index==1 then
@@ -1846,7 +2078,15 @@ function C.Decorate(frame,size)
             T.frame.y[row]/T.frame.height,T.frame.y[row+1]/T.frame.height)
         border.pieces[name]=tex
     end
-    frame.phaseBBorder=border;return border
+    frame.phaseBBorder=border
+    local function appearance(owner)
+        local dark=ns.UIStyle.IsForever()
+        for _,piece in pairs(owner.phaseBBorder.pieces)do piece:SetAlpha(dark and 0 or 1)end
+        if dark and not owner.gfNativeContained then ns.UIStyle.EdgeFrame(owner)
+        elseif owner.gfLookEdge then owner.gfLookEdge:Hide()end
+    end
+    ns.UIStyle.Bind(frame,appearance);appearance(frame)
+    return border
 end
 function C.LayoutBorder(frame,size)
     local border=C.Decorate(frame,size);local inset=T.metrics.inset
@@ -1920,9 +2160,22 @@ function C.Close(parent,callback)
     if button.SetFrameLevel and parent.GetFrameLevel then button:SetFrameLevel(parent:GetFrameLevel()+8) end
     local tex=button:CreateTexture(nil,"ARTWORK");tex:SetSize(m.closeArt,m.closeArt)
     tex:SetPoint("CENTER",button,"CENTER",0,0);tex:SetTexture(T.textures.close)
-    local wash=button:CreateTexture(nil,"OVERLAY");wash:SetAllPoints(tex);wash:SetColorTexture(164/255,122/255,75/255,.09);wash:Hide()
+    local wash=button:CreateTexture(nil,"OVERLAY");wash:SetAllPoints(tex);ns.UIStyle.Fill(wash,"hover",164/255,122/255,75/255,.09);wash:Hide()
     local state={hover=false,pressed=false,enabled=true};button.phaseBClose={texture=tex,state=state,hoverWash=wash}
     local function refresh()
+        if ns.UIStyle.IsForever()then
+            local atlas=not state.enabled and 'RedButton-Exit-Disabled'or state.pressed and 'RedButton-exit-pressed'or'RedButton-Exit'
+            local y=state.pressed and 69/128 or 1/128
+            ns.UIStyle.NativeAtlas(tex,atlas,8107307,{35/256,67/256,y,y+32/128})
+            local unit=ns.NormalUI and ns.NormalUI.PixelSize and ns.NormalUI.PixelSize(button,1)or 1
+            tex:SetSize(24*unit,24*unit)
+            tex:SetAlpha(state.enabled and 1 or .45);tex:SetVertexColor(1,1,1,1)
+            ns.UIStyle.NativeAtlas(wash,'RedButton-Highlight',8107307,{103/256,135/256,1/128,33/128})
+            wash:ClearAllPoints();wash:SetAllPoints(tex)
+            if wash.SetBlendMode then wash:SetBlendMode('ADD')end
+            wash:SetAlpha(.7);wash:SetShown(state.enabled and state.hover and not state.pressed)
+            return
+        end
         local key=state.enabled and state.pressed and "pressed" or "normal"
         wash:SetShown(state.enabled and state.hover and not state.pressed)
         tex:SetTexCoord(unpack(T.close[key]));tex:SetAlpha(state.enabled and 1 or .45)
@@ -1936,7 +2189,7 @@ function C.Close(parent,callback)
         if state.enabled and (not key or key=="LeftButton") then state.pressed=false;state.hover=false;refresh();callback() end
     end)
     function button:SetVisualEnabled(value) state.enabled=not not value;state.pressed=false;self:EnableMouse(state.enabled);refresh() end
-    refresh();return button
+    ns.UIStyle.Bind(button,refresh);refresh();return button
 end
 
 end)(hotAddon,hotNS);
@@ -2029,7 +2282,8 @@ local DECOR="Interface\\AddOns\\GrindingForever\\Media\\Junction"
  local WINGLESS="Interface\\AddOns\\GrindingForever\\Media\\Crest"
  local EXPLORER="Interface\\AddOns\\GrindingForever\\Media\\"
  local compactStepsReadingWidth=380
- local bronzeSize={window=10,panel=4,divider=2,corner=16,header=56,title=23,animalWidth=86,animalHeight=50,hit=24,steps={323,530,440,660,540,810},seamGap=8}
+ local bronzeSize={window=10,panel=4,divider=2,corner=16,header=56,title=23,animalWidth=86,animalHeight=50,hit=24,steps={ns.UIStyle.minimumWindowWidth,530,440,660,540,810},seamGap=8}
+ local function headerHeightValue()return ns.UIStyle.IsForever()and 34 or bronzeSize.header end
  local railRow={TOP=0,BOTTOM=1,LEFT=2,RIGHT=3}
  local trimVariants=setmetatable({},{__mode="k"})
  local previousVariant={}
@@ -2072,6 +2326,11 @@ local DECOR="Interface\\AddOns\\GrindingForever\\Media\\Junction"
   crown:SetPoint("TOPRIGHT",wood,"TOPRIGHT",-crownInset,0)
   local crownHeight=math.min(6,windowRail())*unit
   crown:SetHeight(crownHeight)
+  if ns.UIStyle.IsForever()then
+   wood:ClearAllPoints();wood:SetPoint('TOPLEFT',anchor,'TOPLEFT',edge,0)
+   wood:SetPoint('BOTTOMRIGHT',anchor,'TOPRIGHT',-edge,-headerHeight)
+   return -10*unit
+  end
   return -(top+crownHeight+headerHeight-math.floor(windowRail()/2)*unit)/2
  end
  local headerTitles={
@@ -2087,11 +2346,34 @@ local DECOR="Interface\\AddOns\\GrindingForever\\Media\\Junction"
   art:SetSize(width,width*128/span)
   art:ClearAllPoints()
   art:SetPoint("CENTER",anchor,"TOP",0,centerY)
+  local dark=ns.UIStyle.IsForever()
+  art:SetAlpha(dark and 0 or 1)
+  local label=art.gfLookTitle
+  if dark then
+   if not label then
+    label=art:GetParent():CreateFontString(nil,'OVERLAY');label:SetAllPoints(art)
+    label:SetWordWrap(false);label:SetJustifyH('CENTER');label:SetJustifyV('MIDDLE');art.gfLookTitle=label
+   end
+   ns.UIStyle.SetFont(label,ns.UIStyle.titleFont,18*unit,'',true)
+   art:SetSize(math.max(unit,usable-64*unit),26*unit)
+   ns.UIStyle.Text(label,'title',1,.82,0)
+   label:SetText(ns.UIStyle.HeaderLabel(key,18*unit));label:Show()
+  elseif label then label:Hide()end
  end
  local function windowDiamond(depth)
   return math.min(20,math.max(14,2*math.floor(depth*.8+.5)))
  end
  local function rail(texture,kind)
+  texture.gfStyleRailKind=kind
+  ns.UIStyle.Bind(texture,function(t)rail(t,t.gfStyleRailKind)end)
+  if ns.UIStyle.IsForever()then
+   if texture.gfNativeScroll then return end
+   if texture.gfNativeHidden then texture:Hide();return end
+   ns.UIStyle.Fill(texture,'edge',.35,.27,.16,1)
+   local pixel=snapArt(texture:GetParent(),1)
+   if kind=='TOP'or kind=='BOTTOM'then texture:SetHeight(pixel)else texture:SetWidth(pixel)end
+   texture:SetTexCoord(0,1,0,1);texture:Show();return
+  end
   local variant=railRow[kind]+4*trimVariant(texture,kind)
   local first,last=(variant*32+.5)/512,(variant*32+31.5)/512
   texture:SetTexture(NEW.."CutRails")
@@ -2105,6 +2387,9 @@ local DECOR="Interface\\AddOns\\GrindingForever\\Media\\Junction"
   texture:Show()
  end
  local function cutDiamond(texture)
+  ns.UIStyle.Bind(texture,cutDiamond)
+  if ns.UIStyle.IsForever()and texture.gfNativeScroll then return end
+  if ns.UIStyle.IsForever()then ns.UIStyle.Fill(texture,'edgeHi',.55,.43,.20,1);texture:SetTexCoord(0,1,0,1);return end
   local variant=trimVariant(texture,"diamond")
   texture:SetTexture(NEW.."CutDiamond")
   texture:SetTexCoord((variant*128+.5)/512,((variant+1)*128-.5)/512,.5/128,127.5/128)
@@ -2191,12 +2476,12 @@ local function safeNumber(v,a,b) return ns.Retail.Client.Number(v,a,b) end
 local function color(t,r,g,b,a) t:SetColorTexture(r,g,b,a or 1) end
 local function text(parent,size,value,dark)
  local f=parent:CreateFontString(nil,"OVERLAY","GameFontNormal")
- local font="Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf";f:SetFont(font,(size)+1,"");f:SetText(value or "");if f.SetShadowOffset then f:SetShadowOffset(0,0)end
- if dark then f:SetTextColor(.18,.105,.045) else f:SetTextColor(.94,.81,.54) end
+ local font="Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf";ns.UIStyle.SetFont(f,font,(size)+1,"");f:SetText(value or "");if f.SetShadowOffset then f:SetShadowOffset(0,0)end
+ if dark then ns.UIStyle.Text(f,"ink",.18,.105,.045) else ns.UIStyle.Text(f,"text",.94,.81,.54) end
  f:SetJustifyH("LEFT");f:SetWordWrap(true);return f
 end
 local function tex(parent,path,layer)
- local t=parent:CreateTexture(nil,layer or "BACKGROUND");t:SetTexture(path);return t
+ local t=parent:CreateTexture(nil,layer or "BACKGROUND");ns.UIStyle.Asset(t,path);return t
 end
 local function inset(parent,path,corner)
  local p=CreateFrame("Frame",nil,parent);p:EnableMouse(false)
@@ -2213,8 +2498,13 @@ local function btn(parent,label,width,callback)
   else t:SetPoint("TOPLEFT",b,"TOPLEFT",7,0);t:SetPoint("BOTTOMRIGHT",b,"BOTTOMRIGHT",-7,0)end
   b.enamelPieces[i]=t
  end
- function b:ApplyState(state)for _,piece in ipairs(self.enamelPieces)do piece:SetTexture(KIT.."Button"..state)end end
+ function b:ApplyState(state)for _,piece in ipairs(self.enamelPieces)do ns.UIStyle.Asset(piece,KIT.."Button"..state)end end
  function b:SetEnamelTint()self:ApplyState(self.selected and "Hover" or "Normal")end
+ local function appearance(owner)
+  if ns.UIStyle.IsForever()and not owner.plainMenuOption and not owner.plainStepRow then ns.UIStyle.EdgeFrame(owner)
+  elseif owner.gfLookEdge then owner.gfLookEdge:Hide()end
+ end
+ ns.UIStyle.Bind(b,appearance);appearance(b)
  local f=text(b,17,label);f:SetAllPoints(b);f:SetWordWrap(false);f:SetJustifyH("CENTER");f:SetJustifyV("MIDDLE");b.label=f
  b.hoverWash=tex(b,nil,"OVERLAY");b.hoverWash:Hide()
  b:SetScript("OnClick",function(_,key)if not key or key=="LeftButton"then callback()end end)
@@ -2234,29 +2524,32 @@ local function arrowButton(b,right)
  b.label:SetText("");b.glyph=tex(b,KIT..(right and "TriangleRight"or"TriangleLeft"),"OVERLAY");b.glyph:SetSize(22,22);b.glyph:SetPoint("CENTER",b,"CENTER",0,0);b:SetWidth(40);return b
 end
 local function plainMenuOption(b)
- b:SetBackdrop(nil);b.plainMenuOption=true;b:SetWidth(b:GetParent():GetWidth()-8)
+ b:SetBackdrop(nil);b.plainMenuOption=true;
+ if b.gfLookEdge then b.gfLookEdge:Hide()end
+b:SetWidth(b:GetParent():GetWidth()-8)
  for _,piece in ipairs(b.enamelPieces) do piece:Hide() end
  b.label:ClearAllPoints();b.label:SetPoint("LEFT",b,"LEFT",10,0);b.label:SetPoint("RIGHT",b,"RIGHT",-8,0);b.label:SetJustifyH("LEFT")
  local highlight=tex(b,nil,"BACKGROUND")
- highlight:SetAllPoints(b);color(highlight,.02,.34,.29,.35);highlight:Hide();b.menuHighlight=highlight
- b:SetScript("OnEnter",function() color(highlight,.02,.34,.29,.35);highlight:Show() end)
+ highlight:SetAllPoints(b);ns.UIStyle.Fill(highlight,"activeWash",.02,.34,.29,.35);highlight:Hide();b.menuHighlight=highlight
+ b:SetScript("OnEnter",function() ns.UIStyle.Fill(highlight,"activeWash",.02,.34,.29,.35);highlight:Show() end)
  b:SetScript("OnLeave",function() highlight:Hide() end)
  b:SetScript("OnHide",function() highlight:Hide() end)
- b:SetScript("OnMouseDown",function() color(highlight,.02,.34,.29,.45) end)
- b:SetScript("OnMouseUp",function() color(highlight,.02,.34,.29,.35) end)
+ b:SetScript("OnMouseDown",function() ns.UIStyle.Fill(highlight,"activeWash",.02,.34,.29,.45) end)
+ b:SetScript("OnMouseUp",function() ns.UIStyle.Fill(highlight,"activeWash",.02,.34,.29,.35) end)
  return b
 end
 local function plainStepRow(row)
  row:SetBackdrop(nil);row.plainStepRow=true
+ if row.gfLookEdge then row.gfLookEdge:Hide()end
  for _,piece in ipairs(row.enamelPieces) do piece:Hide() end
  row.separator=tex(row,nil,"BACKGROUND");row.separator:SetPoint("BOTTOMLEFT",row,"BOTTOMLEFT",0,0);row.separator:SetPoint("BOTTOMRIGHT",row,"BOTTOMRIGHT",0,0);row.separator:SetHeight(1);rail(row.separator,"TOP");row.separator:SetAlpha(.32)
  row.stepWash=tex(row,nil,"BACKGROUND");row.stepWash:SetAllPoints(row)
- row.stepMarker=tex(row,nil,"ARTWORK");row.stepMarker:SetSize(2,20);row.stepMarker:SetPoint("LEFT",row,"LEFT",2,0);color(row.stepMarker,.02,.45,.38,1)
+ row.stepMarker=tex(row,nil,"ARTWORK");row.stepMarker:SetSize(2,20);row.stepMarker:SetPoint("LEFT",row,"LEFT",2,0);ns.UIStyle.Fill(row.stepMarker,"active",.02,.45,.38,1)
  function row:UpdateStepVisual()
   local active=self.selected==true;local hovered=self.stepHovered==true
-  if active or hovered then color(self.stepWash,.02,.38,.32,active and .18 or .09);self.stepWash:Show() else self.stepWash:Hide() end
+  if active or hovered then ns.UIStyle.Fill(self.stepWash,"activeWash",.02,.38,.32,active and .18 or .09);self.stepWash:Show() else self.stepWash:Hide() end
   self.stepMarker:SetShown(active)
-  if N.sideMaterial=="parchment" then self.label:SetTextColor(.18,.105,.045) else self.label:SetTextColor(active and 1 or .94,active and .88 or .81,active and .62 or .54) end
+  if N.sideMaterial=="parchment" then ns.UIStyle.Text(self.label,"ink",.18,.105,.045) else ns.UIStyle.Text(self.label,active and "active" or "text",active and 1 or .94,active and .88 or .81,active and .62 or .54) end
  end
  -- Existing refresh/scroll paths still call this hook; it no longer paints enamel.
  function row:SetEnamelTint()self:UpdateStepVisual()end
@@ -2270,8 +2563,8 @@ local function checkbox(b,checked)
  local box=CreateFrame("Frame",nil,b);box:SetSize(20,20);box:SetPoint("LEFT",b,"LEFT",9,0);box:EnableMouse(false)
  local inside=tex(box,nil,"BACKGROUND");inside:SetAllPoints(box);color(inside,.055,.034,.024,.75)
  local frame=N.BronzeRectangle(box,2)
- local shadow=tex(box,"Interface\\Buttons\\UI-CheckBox-Check","ARTWORK");shadow:SetSize(16,16);shadow:SetPoint("CENTER",box,"CENTER",1,-1);shadow:SetVertexColor(.22,.11,.02,1)
- local mark=tex(box,"Interface\\Buttons\\UI-CheckBox-Check","OVERLAY");mark:SetSize(14,14);mark:SetPoint("CENTER",box,"CENTER",0,0);mark:SetVertexColor(.98,.78,.39,1)
+ local shadow=tex(box,"Interface\\Buttons\\UI-CheckBox-Check","ARTWORK");shadow:SetSize(16,16);shadow:SetPoint("CENTER",box,"CENTER",1,-1);ns.UIStyle.Tint(shadow,"body",.22,.11,.02,1)
+ local mark=tex(box,"Interface\\Buttons\\UI-CheckBox-Check","OVERLAY");mark:SetSize(14,14);mark:SetPoint("CENTER",box,"CENTER",0,0);ns.UIStyle.Tint(mark,"active",.98,.78,.39,1)
  b.label:ClearAllPoints();b.label:SetPoint("LEFT",b,"LEFT",37,0);b.label:SetPoint("RIGHT",b,"RIGHT",-8,0);b.label:SetJustifyH("LEFT")
  function b:SetCheckedVisual(value) if value then mark:Show();shadow:Show() else mark:Hide();shadow:Hide() end end
  b.checkbox={box=box,mark=mark,shadow=shadow,frame=frame};b:SetCheckedVisual(checked);b:SetWidth(b:GetParent():GetWidth()-8)
@@ -2281,8 +2574,8 @@ local function checkbox(b,checked)
 end
 local function menuSkin(frame)
  local fill=tex(frame,nil,"BACKGROUND");fill:SetAllPoints(frame)
- color(fill,.10,.063,.037,1)
- N.BronzeRectangle(frame,2)
+ ns.UIStyle.Fill(fill,"menu",.10,.063,.037,1)
+ frame.gfWindowBorder=N.BronzeRectangle(frame,2)
 end
 -- Public world X points north, world Y points west.
 function N.Offset(x,y) local step=session:Current();return x+(step and step.dx or 0),y+(step and step.dy or 0) end
@@ -2434,6 +2727,10 @@ end
 local function layout()
  if not root or layingOut then return end
  layingOut=true
+ if N.mode~="compact"and N.dimensions and N.dimensions[1]/snapArt(host,1)<563.625 then
+  N.modeDimensions.normal={host:GetWidth(),host:GetHeight()};N.mode="compact"
+  if ns.db then ns.db.normalWindowMode="compact"end
+ end
  local baseAspect=N.mode=="compact"and 496/640 or 1205.04/1000
  -- Clamp elongation at the readable minimum width, before fitting to the screen.
  local readable=N.mode=="compact" and snapArt(host,bronzeSize.steps[1])
@@ -2447,7 +2744,7 @@ local function layout()
  -- Normal mode keeps its three-column layout; prevent unreadable whole-scene shrink.
  local uiScale=safeNumber(UIParent.GetEffectiveScale and UIParent:GetEffectiveScale(),.1,5) or 1
  if N.mode~="compact"then maxW=math.min(maxW,845.4375/uiScale)end
- local minW=math.min((N.mode=="compact"and 210 or 563.625)/uiScale,maxW)
+ local minW=math.min(snapArt(host,ns.UIStyle.minimumWindowWidth),maxW)
  if N.mode=="compact" then
   local unit=snapArt(host,1)
   local steps=bronzeSize.steps
@@ -2459,7 +2756,7 @@ local function layout()
  if N.mode=="compact" then
   local p=bronzeSize.steps
   local maxWidth=math.min(p[5],math.floor(UIParent:GetWidth()*.9/unit))
-  local maxHeight=math.min(p[6],math.floor(UIParent:GetHeight()*.9/unit)-(bronzeSize.animalHeight-bronzeSize.header))
+  local maxHeight=math.min(p[6],math.floor(UIParent:GetHeight()*.9/unit)-(bronzeSize.animalHeight-headerHeightValue()))
   local minWidth,minHeight=math.min(p[1],maxWidth),math.min(p[2],maxHeight)
   visibleWidth=math.max(minWidth,math.min(maxWidth,N.dimensions and N.dimensions[1]/unit or p[3]))*unit
   visibleHeight=math.max(minHeight,math.min(maxHeight,N.dimensions and N.dimensions[2]/unit or p[4]))*unit
@@ -2492,7 +2789,7 @@ local function layout()
  root:ClearAllPoints();root:SetPoint("TOPLEFT",host,"TOPLEFT",0,0)
  local gap=0;local left=388;local right=484;local center=w-(left-4)-(right-4)-16
  if N.mode=="compact"then left=4;right=4;center=w-16 end
- local top=snapArt(root,bronzeSize.header+8);local bh=h-top-10
+ local top=snapArt(root,headerHeightValue()+8);local bh=h-top-10
  local p=root.panels
  p[1]:ClearAllPoints();p[1]:SetPoint("TOPLEFT",root,"TOPLEFT",8,-top);p[1]:SetSize(left-4,bh)
  p[2]:ClearAllPoints();p[2]:SetPoint("TOPLEFT",p[1],"TOPRIGHT",gap,0);p[2]:SetSize(center,bh)
@@ -2537,8 +2834,8 @@ local function layout()
  for row=1,2 do for column=1,4 do
   if not (row==1 and column==4) then
    local connector=root.connectors[index];connector:SetSize(junction,junction);connector:ClearAllPoints()
-   connector:SetPoint("CENTER",root,"TOPLEFT",junctionX[column],row==1 and -snapArt(root,bronzeSize.header) or -h+9)
-   connector.junctionRow=row;connector.junctionColumn=column;index=index+1
+   connector:SetPoint("CENTER",root,"TOPLEFT",junctionX[column],row==1 and -snapArt(root,headerHeightValue()) or -h+9)
+   connector.junctionRow=row;connector.junctionColumn=column;if ns.UIStyle.IsForever()then connector:SetAlpha(0)end;index=index+1
   end
  end end
  -- Identical component geometry at each matching junction; no outboard arms.
@@ -2552,8 +2849,8 @@ local function layout()
   for _,direction in ipairs(directions) do
    local t=root.shoulders[shoulder];shoulder=shoulder+1
    local length=isCorner and 21.5 or 12.5;local depth=isCorner and 4.5 or 3.25
-   t:SetTexture(WORKING..(isCorner and "TripleShoulder" or "SingleShoulder"))
-   local x,y=junctionX[column],row==1 and -snapArt(root,bronzeSize.header) or -h+9
+   ns.UIStyle.Asset(t,WORKING..(isCorner and "TripleShoulder" or "SingleShoulder"))
+   local x,y=junctionX[column],row==1 and -snapArt(root,headerHeightValue()) or -h+9
    t:ClearAllPoints()
    if direction=="RIGHT" then t:SetSize(length,depth);t:SetPoint("LEFT",root,"TOPLEFT",x,y);t:SetTexCoord(0,1,0,1)
    elseif direction=="LEFT" then t:SetSize(length,depth);t:SetPoint("RIGHT",root,"TOPLEFT",x,y);t:SetTexCoord(1,0,0,1)
@@ -2563,22 +2860,24 @@ local function layout()
   end
  end end
  -- Use one continuous rim on each edge; remove duplicate inner rail outlines.
- for _,panel in ipairs(p) do for _,piece in pairs(panel.phaseBBorder.pieces) do piece:Hide() end end
+ for _,panel in ipairs(p) do panel.gfNativeContained=true;if panel.gfLookEdge then panel.gfLookEdge:Hide()end;for _,piece in pairs(panel.phaseBBorder.pieces) do piece:Hide() end end
+ root.phaseBShell.gfNativeContained=true;if root.phaseBShell.gfLookEdge then root.phaseBShell.gfLookEdge:Hide()end
  local outer=root.phaseBShell.phaseBBorder.pieces
  local function strip(name,x,y,width,height)
   local t=outer[name];t:ClearAllPoints();t:SetPoint("TOPLEFT",root,"TOPLEFT",x,y);t:SetSize(width,height);rail(t,name)
  end
  local depth=snapArt(root,windowRail())
- strip("TOP",9,-snapArt(root,bronzeSize.header)+depth/2,w-18,depth)
+ strip("TOP",9,-snapArt(root,headerHeightValue())+depth/2,w-18,depth)
  strip("BOTTOM",9,-h+9+depth/2,w-18,depth)
- strip("LEFT",9-depth/2,-snapArt(root,bronzeSize.header),depth,h-snapArt(root,bronzeSize.header)-9)
- strip("RIGHT",w-9-depth/2,-snapArt(root,bronzeSize.header),depth,h-snapArt(root,bronzeSize.header)-9)
+ strip("LEFT",9-depth/2,-snapArt(root,headerHeightValue()),depth,h-snapArt(root,headerHeightValue())-9)
+ strip("RIGHT",w-9-depth/2,-snapArt(root,headerHeightValue()),depth,h-snapArt(root,headerHeightValue())-9)
  for _,divider in ipairs(root.dividers) do rail(divider.rail,"LEFT") end
- local headerHeight=snapArt(host,bronzeSize.header)
+ local headerHeight=snapArt(host,headerHeightValue())
  local headerUnit=snapArt(host,1)
  local woodWidth=host:GetWidth()-20*headerUnit
  local capWidth,capHeight=bronzeSize.animalWidth*headerUnit,bronzeSize.animalHeight*headerUnit
  if host.SetClampRectInsets then host:SetClampRectInsets(0,0,math.min(0,headerHeight-capHeight),0) end
+ root.headerTopRail.gfNativeHidden=true
  local centerY=headerPlate(root.wood,root.headerTopRail,host,host,10*headerUnit,capWidth,capHeight,headerHeight)
  for i,cap in ipairs(root.endcaps) do
   local point=i==1 and "BOTTOMLEFT" or "BOTTOMRIGHT"
@@ -2596,11 +2895,16 @@ local function layout()
  end
  applyHeaderTitle(root.headerTitleArt,host,host,"Grinding Forever",woodWidth,titleClearance,centerY)
  root.headerDrag:ClearAllPoints();root.headerDrag:SetAllPoints(root.wood)
+ if ns.UIStyle.IsForever()then
+  ns.UIStyle.WindowFrame(host);root.wood:Hide();root.headerTopRail:Hide()
+  root.headerDrag:ClearAllPoints();root.headerDrag:SetPoint('TOPLEFT',host,'TOPLEFT');root.headerDrag:SetPoint('TOPRIGHT',host,'TOPRIGHT');root.headerDrag:SetHeight(headerHeight)
+  if root.headerDrag.gfLookEdge then root.headerDrag.gfLookEdge:Hide()end
+ else ns.UIStyle.HideWindowFrame(host);root.wood:Show()end
  N.headerHeight=headerHeight
- root.backdrop:ClearAllPoints();root.backdrop:SetPoint("TOPLEFT",root,"TOPLEFT",9,-snapArt(root,bronzeSize.header))
+ root.backdrop:ClearAllPoints();root.backdrop:SetPoint("TOPLEFT",root,"TOPLEFT",9,-snapArt(root,headerHeightValue()))
  root.backdrop:SetPoint("BOTTOMRIGHT",root,"BOTTOMRIGHT",-9,9)
  -- Keep the supplied fine grain near native pixel scale across one shared material field.
- local seam=snapArt(root,bronzeSize.header)
+ local seam=snapArt(root,headerHeightValue())
  local bw,bh=w-18,h-seam-9;local tileW,tileH=534,534;local tileIndex=0
  local u0,u1=48/2048,1206/2048;local v0,v1=48/2048,1206/2048
  root.leatherTiles=root.leatherTiles or {}
@@ -2614,10 +2918,11 @@ local function layout()
   local ue=us+(column%2==0 and 1 or -1)*(u1-u0)*width/tileW
   local ve=vs+(row%2==0 and 1 or -1)*(v1-v0)*height/tileH
   piece:ClearAllPoints();piece:SetPoint("TOPLEFT",root,"TOPLEFT",9+column*tileW,-seam-row*tileH);piece:SetSize(width,height)
-  piece:SetTexCoord(us,ue,vs,ve);piece:SetVertexColor(.88,.76,.85,1);piece:SetShown(not separatePaper)
+  piece:SetTexCoord(us,ue,vs,ve);ns.UIStyle.Tint(piece,"body",.88,.76,.85,1);piece:SetShown(not separatePaper)
  end end
  for i=tileIndex+1,#root.leatherTiles do root.leatherTiles[i]:Hide() end
  N.close:ClearAllPoints();N.close:SetPoint("CENTER",root,"TOPLEFT",w-9,-seam)
+ if ns.UIStyle.IsForever()then ns.UIStyle.LayoutClose(N.close,host)end
  root.controls:ClearAllPoints();root.controls:SetPoint("BOTTOMLEFT",p[2],"BOTTOMLEFT",30,32)
  root.controls:SetPoint("BOTTOMRIGHT",p[2],"BOTTOMRIGHT",-30,32);root.controls:SetHeight(40)
  root.modeButton.label:SetText(N.mode=="compact"and "Normal"or "Compact")
@@ -2647,7 +2952,7 @@ local function layout()
   for i,c in ipairs(root.connectors)do c:SetShown(i==1 or i==3 or i==4)end
      for _,t in ipairs(root.shoulders)do t:Hide()end
  else for _,c in ipairs(root.connectors)do c:Show()end;for _,t in ipairs(root.shoulders)do t:Show()end end
- if root.heading.SetMaxLines then root.heading:SetMaxLines(N.mode=="compact"and 2 or 0)end;local headingFont=select(1,root.heading:GetFont());root.heading:SetFont(headingFont,(math.max(18,math.min(26,bodyWidth/24)))+1,"")
+ if root.heading.SetMaxLines then root.heading:SetMaxLines(N.mode=="compact"and 2 or 0)end;local headingFont=select(1,root.heading:GetFont());ns.UIStyle.SetFont(root.heading,headingFont,(math.max(18,math.min(26,bodyWidth/24)))+1,"")
  reflowBody()
  for _,b in ipairs(root.leftButtons or {}) do fit(b,24,left-44) end
  if root.leftButtons[1]then root.leftButtons[1]:SetWidth(math.min(240,left-56))end
@@ -2734,11 +3039,27 @@ N.sourceNames=sourceNames;N.sourceFilters={};for _,name in ipairs(sourceNames) d
 local professionNames={"Alchemy","Blacksmithing","Cooking","Enchanting","Engineering","First Aid","Fishing","Herbalism","Leatherworking","Mining","Skinning","Tailoring"}
 N.professionNames=professionNames;N.professionFilters={};for _,name in ipairs(professionNames) do N.professionFilters[name]=true end
 N.recipeRecords={}
-function N.ShowInfoTooltip(owner,message)
+function N.ShowInfoTooltip(owner,message,anchor)
  if not root or not root.infoTooltip then return end
- local tip=root.infoTooltip;tip:ClearAllPoints();tip:SetPoint("BOTTOM",owner,"TOP",0,8);tip.text:SetText(message);tip:SetHeight(tip.text:GetStringHeight()+20);tip:Show()
+ local tip=root.infoTooltip;tip.gfOwner=owner;tip:ClearAllPoints()
+ if anchor=='ANCHOR_RIGHT'then tip:SetPoint('TOPLEFT',owner,'TOPRIGHT',8,0)
+ elseif anchor=='ANCHOR_BOTTOMLEFT'then tip:SetPoint('TOPRIGHT',owner,'BOTTOMLEFT',-8,-8)
+ else tip:SetPoint('BOTTOM',owner,'TOP',0,8)end
+ tip.text:SetText(message);tip:SetHeight(tip.text:GetStringHeight()+20);tip:Show()
 end
-function N.HideInfoTooltip()if root and root.infoTooltip then root.infoTooltip:Hide()end end
+function N.HideInfoTooltip(owner)
+ local tip=root and root.infoTooltip;if not tip then return end
+ if owner then
+  local current=tip.gfOwner;local found=false
+  for _=1,24 do
+   if not current then break end
+   if current==owner then found=true;break end
+   current=current.GetParent and current:GetParent()
+  end
+  if not found then return end
+ end
+ tip.gfOwner=nil;tip:Hide()
+end
 function N.SourceFactionAllowed(loc,record,kind,faction)
  -- Enemy creatures may still drop recipes; faction gates apply to friendly interactions.
  if kind~="Vendor" and kind~="Trainer" and kind~="Quest" then return true end
@@ -2977,7 +3298,7 @@ function N.RefreshRecipes()
    b:SetScript("OnClick",function() if b.record then N.SelectRecipe(b.record.id or b.record.name) end end)
   end
   b.record=record;b:SetWidth(width);b:ClearAllPoints();b:SetPoint("TOPLEFT",root.recipeContent,"TOPLEFT",0,-y)
-  b.label:ClearAllPoints();b.label:SetPoint("TOPLEFT",b,"TOPLEFT",36,-7);b.label:SetWidth(width-40);b.label:SetHeight(22);b.label:SetFont("Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf",17,"");b.label:SetText(record.name);if N.sideMaterial=="parchment" then b.label:SetTextColor(.18,.105,.045) end
+  b.label:ClearAllPoints();b.label:SetPoint("TOPLEFT",b,"TOPLEFT",36,-7);b.label:SetWidth(width-40);b.label:SetHeight(22);ns.UIStyle.SetFont(b.label,"Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf",17,"");b.label:SetText(record.name);if N.sideMaterial=="parchment" then ns.UIStyle.Text(b.label,"ink",.18,.105,.045) end
   b.icon:SetTexture(recipeIcon(record))
   b.menuHighlight:ClearAllPoints();b.menuHighlight:SetPoint("TOPLEFT",b,"TOPLEFT",0,0);b.menuHighlight:SetPoint("TOPRIGHT",b,"TOPRIGHT",0,0);b.menuHighlight:SetHeight(32)
   local height=36
@@ -3154,7 +3475,7 @@ local function ensure()
   end);plainStepRow(row)
   row:SetHeight(39)
   row.label:ClearAllPoints();row.label:SetPoint("LEFT",row,"LEFT",10,0);row.label:SetJustifyH("LEFT")
-  local font=select(1,row.label:GetFont());row.label:SetFont("Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf",18,"");row.label:SetWordWrap(true);row.category=text(row,15,"",N.sideMaterial=="parchment");row.category:SetWordWrap(false);row.category:SetHeight(26);row.category:SetJustifyV("MIDDLE");rows[i]=row
+  local font=select(1,row.label:GetFont());ns.UIStyle.SetFont(row.label,"Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf",18,"");row.label:SetWordWrap(true);row.category=text(row,15,"",N.sideMaterial=="parchment");row.category:SetWordWrap(false);row.category:SetHeight(26);row.category:SetJustifyV("MIDDLE");rows[i]=row
  end
  left:EnableMouseWheel(true);left:SetScript("OnMouseWheel",function(_,delta)
   -- Browse without changing the active step or its destination.
@@ -3186,7 +3507,7 @@ local function ensure()
   bodyScroll:SetVerticalScroll(math.max(0,math.min(bodyScroll:GetVerticalScroll()-delta*28,math.max(0,bodyContent:GetHeight()-bodyScroll:GetHeight()))))
  end)
  N.bodyScroll=bodyScroll
- status=text(middle,14,"");N.destinationStatus=status;status:SetTextColor(.23,.14,.055);status:SetPoint("BOTTOMLEFT",middle,"BOTTOMLEFT",40,82)
+ status=text(middle,14,"");N.destinationStatus=status;ns.UIStyle.Text(status,"mutedInk",.23,.14,.055);status:SetPoint("BOTTOMLEFT",middle,"BOTTOMLEFT",40,82)
  root.compactNext=text(middle,19,"",true);root.compactNext:Hide()
  root.compactDetails=N.PlainButton(middle,"Details",74,function()N.compactExpanded=not N.compactExpanded;N.Refresh(true)end);root.compactDetails:SetHeight(28);root.compactDetails:Hide()
  root.compactNextHit=CreateFrame("Button",nil,middle);root.compactNextHit:SetAllPoints(root.compactNext);root.compactNextHit:EnableMouse(true)
@@ -3226,15 +3547,15 @@ local function ensure()
  settings:Hide();N.settingsFrame=settings;N.sizeSlider=sizeSlider
  local search=CreateFrame("EditBox",nil,right,"BackdropTemplate");root.recipeSearch=search
  search:SetPoint("BOTTOMLEFT",right,"BOTTOMLEFT",28,32);search:SetPoint("BOTTOMRIGHT",right,"BOTTOMRIGHT",-28,32);search:SetHeight(32)
- search:SetAutoFocus(false);search:SetMaxLetters(120);search:SetTextInsets(10,10,0,0);search:SetFont(select(1,title:GetFont()),(15)+1,"");search:SetTextColor(.94,.81,.54)
+ search:SetAutoFocus(false);search:SetMaxLetters(120);search:SetTextInsets(10,10,0,0);ns.UIStyle.SetFont(search,select(1,title:GetFont()),(15)+1,"");ns.UIStyle.Text(search,"text",.94,.81,.54)
  search:SetBackdrop({bgFile="Interface\\Buttons\\WHITE8X8",edgeFile="Interface\\Buttons\\WHITE8X8",edgeSize=1});search:SetBackdrop(nil);local searchFrame=tex(search,KIT.."SearchFrame","BACKGROUND");searchFrame:SetAllPoints(search)
- root.searchPlaceholder=text(search,14,"Search recipes or crafted items...");root.searchPlaceholder:SetPoint("LEFT",search,"LEFT",10,0);root.searchPlaceholder:SetTextColor(.65,.56,.41)
+ root.searchPlaceholder=text(search,14,"Search recipes or crafted items...");root.searchPlaceholder:SetPoint("LEFT",search,"LEFT",10,0);ns.UIStyle.Text(root.searchPlaceholder,"muted",.65,.56,.41)
  local popup=CreateFrame("Frame",nil,right,"BackdropTemplate");root.searchPopup=popup;N.searchMenu=popup;popup:SetPoint("BOTTOMLEFT",search,"TOPLEFT",0,4);popup:SetPoint("BOTTOMRIGHT",search,"TOPRIGHT",0,4);popup:SetHeight(296);popup:SetFrameStrata("TOOLTIP");popup:SetFrameLevel(host:GetFrameLevel()+40);menuSkin(popup)
  root.searchRows={}
  for i=1,7 do
   local b=CreateFrame("Button",nil,popup,"BackdropTemplate");b.enamelPieces={};b.label=text(b,14,"");plainMenuOption(b);b:SetHeight(38);b:SetPoint("TOPLEFT",popup,"TOPLEFT",4,-4-(i-1)*38)
   b.label:ClearAllPoints();b.label:SetPoint("TOPLEFT",b,"TOPLEFT",10,-4);b.label:SetPoint("TOPRIGHT",b,"TOPRIGHT",-8,-4);b.label:SetHeight(17);b.label:SetWordWrap(false)
-  b.meta=text(b,11,"");b.meta:SetPoint("BOTTOMLEFT",b,"BOTTOMLEFT",10,4);b.meta:SetTextColor(.72,.64,.48)
+  b.meta=text(b,11,"");b.meta:SetPoint("BOTTOMLEFT",b,"BOTTOMLEFT",10,4);ns.UIStyle.Text(b.meta,"muted",.72,.64,.48)
   b:SetScript("OnClick",function(self)
    local record=self.result and self.result.records and self.result.records[1]
    if ns.HandleItemChatClick(ns.Forever.RecipeItemID(record)) then return end
@@ -3308,10 +3629,10 @@ local function ensure()
  N.recipeScroll=root.recipeScroll;N.RefreshRecipes();N.RefreshRecipeMap()
  recipes:SetPoint("TOPLEFT",map,"BOTTOMLEFT",4,-24);recipes:SetPoint("RIGHT",right,"RIGHT",-20,0)
  local rnote=text(right,12,"",true);rnote:Hide()
- root.infoTooltip=CreateFrame("Frame",nil,root,"BackdropTemplate");root.infoTooltip:SetSize(280,40);root.infoTooltip:SetFrameStrata("TOOLTIP");root.infoTooltip:SetFrameLevel(host:GetFrameLevel()+80);root.infoTooltip:SetClampedToScreen(true);menuSkin(root.infoTooltip)
+ root.infoTooltip=CreateFrame("Frame",nil,UIParent,"BackdropTemplate");root.infoTooltip:SetSize(280,40);root.infoTooltip:SetFrameStrata("TOOLTIP");root.infoTooltip:SetFrameLevel(host:GetFrameLevel()+80);root.infoTooltip:SetClampedToScreen(true);menuSkin(root.infoTooltip)
  root.infoTooltip.text=text(root.infoTooltip,14,"");root.infoTooltip.text:SetPoint("TOPLEFT",root.infoTooltip,"TOPLEFT",10,-10);root.infoTooltip.text:SetPoint("TOPRIGHT",root.infoTooltip,"TOPRIGHT",-10,-10);root.infoTooltip:Hide()
  N.dropdownMenus={{root.searchPopup,root.recipeSearch},{playMenu,play},{viewMenu,root.viewButton},{zoneMenu,zone},{sourceMenu,root.sourceButton},{professionMenu,root.professionButton}}
- ensureArrow();N.frame=host;N.scene=root;layout()
+ ensureArrow();N.frame=host;N.scene=root;ns.UIStyle.Bind(host,function()layout()end);layout()
  N.resizeHandles={}
  local function finishResize()
   host:StopMovingOrSizing();N.resizing=false
@@ -3348,7 +3669,7 @@ local function ensure()
    local height=start[2]+dy
    local baseAspect=N.mode=="compact"and 496/640 or 1205.04/1000
    local minimum=N.mode=="compact" and (N.minimumWidth or snapArt(host,bronzeSize.steps[1]))
-    or 563.625/(UIParent:GetEffectiveScale()or 1)
+    or snapArt(host,ns.UIStyle.minimumWindowWidth)
    width=math.max(minimum,width)
    local minimumRatio=N.mode=="compact" and N.fieldGuideMinimumHeight and N.fieldGuideMinimumHeight/640 or .7
    N.heightRatio=math.max(minimumRatio,math.min(N.mode=="compact"and 2.4 or 2.8,height/(width/baseAspect)))
@@ -3573,8 +3894,15 @@ function N.PlainButton(parent, caption, width, onClick, light)
  button.label:SetAllPoints()
  button.label:SetJustifyH("CENTER");button.label:SetJustifyV("MIDDLE")
  button.label:SetWordWrap(false)
+ local function appearance(owner)
+  if ns.UIStyle.IsForever()and not owner.woodFace then
+   if not owner.gfPlainFill then owner.gfPlainFill=owner:CreateTexture(nil,'BACKGROUND');owner.gfPlainFill:SetAllPoints(owner)end
+   ns.UIStyle.Fill(owner.gfPlainFill,'row',.14,.11,.08,1);ns.UIStyle.EdgeFrame(owner);owner.gfPlainFill:Show()
+  end
+ end
+ ns.UIStyle.Bind(button,appearance);appearance(button)
  local hover=button:CreateTexture(nil,"HIGHLIGHT")
- hover:SetAllPoints();hover:SetColorTexture(.08,.35,.30,.14)
+ hover:SetAllPoints();ns.UIStyle.Fill(hover,"activeWash",.08,.35,.30,.14)
  if onClick then
   button:SetScript("OnClick",function(_,key)if not key or key=="LeftButton" then onClick() end end)
  end
@@ -3592,9 +3920,9 @@ function N.UnderlineControl(button, selectedOnly)
  end
  line:SetHeight(N.PixelSize(button,selectedOnly and 2 or 1))
  if selectedOnly then
-  line:SetColorTexture(.12,.38,.31,.75)
+  ns.UIStyle.Fill(line,"active",.12,.38,.31,.75)
   local wash=button:CreateTexture(nil,"BACKGROUND",nil,1)
-  wash:SetAllPoints(button.woodFace or button);wash:SetColorTexture(.12,.38,.31,.10)
+  wash:SetAllPoints(button.woodFace or button);ns.UIStyle.Fill(wash,"activeWash",.12,.38,.31,.10)
   button.selectionLine=line
   function button:SetSelected(active)
    line:SetShown(active);wash:SetShown(active)
@@ -3608,7 +3936,7 @@ function N.ControlArrow(parent,direction,side)
  local glyph=tex(parent,"Interface\\AddOns\\GrindingForever\\Media\\ControlTriangleRight","OVERLAY")
  glyph:SetSize(11,11)
  glyph:SetPoint(side or "RIGHT",parent,side or "RIGHT",side=="LEFT" and 10 or -10,0)
- glyph:SetVertexColor(.96,.83,.54)
+ ns.UIStyle.Tint(glyph,"text",.96,.83,.54)
  glyph:SetRotation(direction=="left" and math.pi or direction=="down" and -math.pi/2 or 0)
  return glyph
 end
@@ -3660,7 +3988,7 @@ function N.BronzeRectangle(parent,pixels)
  for _,side in ipairs({"TOP","BOTTOM","LEFT","RIGHT"}) do
   local edge=trim:CreateTexture(nil,"OVERLAY")
   local horizontal=side=="TOP" or side=="BOTTOM"
-  local depth=snapArt(parent,pixels or bronzeSize.panel)
+  local depth=snapArt(parent,ns.UIStyle.IsForever()and 1 or pixels or bronzeSize.panel)
   if horizontal then
    edge:SetPoint(side.."LEFT");edge:SetPoint(side.."RIGHT");edge:SetHeight(depth)
   else
@@ -3674,6 +4002,8 @@ function N.BronzeRectangle(parent,pixels)
 end
 function N.WoodButton(parent, caption, width, onClick)
  local button=N.PlainButton(parent,caption,width,onClick)
+ if button.gfPlainFill then button.gfPlainFill:Hide()end
+ if button.gfLookEdge then button.gfLookEdge:Hide()end
  local unit=snapArt(button,1)
  local face=CreateFrame("Frame",nil,button)
  face:SetFrameLevel(button:GetFrameLevel());face:EnableMouse(false)
@@ -3681,38 +4011,40 @@ function N.WoodButton(parent, caption, width, onClick)
  face:SetPoint("BOTTOMRIGHT",button,"BOTTOMRIGHT",-2*unit,3*unit)
  local wood=tex(face,AS.."Wood","BACKGROUND")
  wood:SetAllPoints(face);wood:SetTexCoord(.10,.56,.11,.37)
- wood:SetVertexColor(.84,.80,.76)
+ ns.UIStyle.Tint(wood,"woodIdle",.84,.80,.76)
  N.BronzeRectangle(face,2)
  button.woodFace=wood
- button.label:SetTextColor(245/255,223/255,174/255)
+ ns.UIStyle.Text(button.label,"text",245/255,223/255,174/255)
  button.label:SetShadowColor(.07,.04,.025,1)
  button.label:SetShadowOffset(unit,-unit)
- button:SetScript("OnEnter",function()wood:SetVertexColor(1,.98,.94)end)
- button:SetScript("OnLeave",function()wood:SetVertexColor(.84,.80,.76)end)
+ button:SetScript("OnEnter",function()ns.UIStyle.Tint(wood,"woodHover",1,.98,.94)end)
+ button:SetScript("OnLeave",function()ns.UIStyle.Tint(wood,"woodIdle",.84,.80,.76)end)
  button:SetScript("OnMouseDown",function(_,key)
-  if key=="LeftButton" then wood:SetVertexColor(.69,.66,.63) end
+  if key=="LeftButton" then ns.UIStyle.Tint(wood,"woodPressed",.69,.66,.63) end
  end)
  button:SetScript("OnMouseUp",function(self)
-  if self:IsMouseOver() then wood:SetVertexColor(1,.98,.94) else wood:SetVertexColor(.84,.80,.76) end
+  if self:IsMouseOver() then ns.UIStyle.Tint(wood,"woodHover",1,.98,.94) else ns.UIStyle.Tint(wood,"woodIdle",.84,.80,.76) end
  end)
- button:SetScript("OnHide",function()wood:SetVertexColor(.84,.80,.76)end)
+ button:SetScript("OnHide",function()ns.UIStyle.Tint(wood,"woodIdle",.84,.80,.76)end)
  return button
 end
 
 N.PixelSize=snapArt
-function N.HeaderSize(frame) return snapArt(frame,bronzeSize.header) end
+N.minimumWindowWidth=ns.UIStyle.minimumWindowWidth
+function N.HeaderSize(frame) return snapArt(frame,headerHeightValue()) end
 local profiles={
- ["Recipe"]={400,560,480,720,544,816},
- ["Farming"]={400,560,480,720,560,840},
- [""]={708,472,1160,774,1160,900},
- detail={780,386,1140,550,1590,748},
- compass={384,62,700,70,1000,124},
+ ["Recipe"]={N.minimumWindowWidth,560,480,720,544,816},
+ ["Farming"]={N.minimumWindowWidth,560,480,720,560,840},
+ ["Route"]={N.minimumWindowWidth,560,480,720,560,840},
+ [""]={N.minimumWindowWidth,472,1160,774,1160,900},
+ detail={N.minimumWindowWidth,386,1140,550,1590,748},
+ compass={N.minimumWindowWidth,62,700,70,1000,124},
 }
 function N.ApplySizeProfile(frame,key)
  local p=profiles[key] or profiles[""]
  local unit=snapArt(frame,1)
  local maxW=math.min(p[5],math.floor(UIParent:GetWidth()*.9/unit))
- local decoration=key=="compass" and 0 or bronzeSize.animalHeight-bronzeSize.header
+ local decoration=(key=="compass"or ns.UIStyle.IsForever())and 0 or bronzeSize.animalHeight-headerHeightValue()
  local maxH=math.min(p[6],math.floor(UIParent:GetHeight()*.9/unit)-decoration)
  local minW,minH=math.min(p[1],maxW),math.min(p[2],maxH)
  if frame.SetResizeBounds then frame:SetResizeBounds(minW*unit,minH*unit,maxW*unit,maxH*unit)
@@ -3721,6 +4053,48 @@ function N.ApplySizeProfile(frame,key)
   if frame.SetMaxResize then frame:SetMaxResize(maxW*unit,maxH*unit) end
  end
  return unit,p,minW,minH,maxW,maxH
+end
+function N.WindowBorder(frame)
+ if not frame.gfWindowBorder then frame.gfWindowBorder=N.BronzeRectangle(frame)end
+ local function appearance(owner)
+  owner.gfWindowBorder:SetShown(not ns.UIStyle.IsForever())
+  if ns.UIStyle.IsForever()then
+   if owner.gfLookEdge then owner.gfLookEdge:Hide()end
+   ns.UIStyle.WindowFrame(owner,true)
+  else ns.UIStyle.HideWindowFrame(owner)end
+ end
+ ns.UIStyle.Bind(frame,appearance);appearance(frame)
+ if not frame.gfWindowBorderHook then
+  frame.gfWindowBorderHook=true;frame:HookScript('OnSizeChanged',appearance);frame:HookScript('OnShow',appearance)
+ end
+end
+function N.EnableWidthResize(frame,defaultWidth,minHeight,layout)
+ if frame.gfWidthResize then return end
+ local state={};frame.gfWidthResize=state
+ local function reflow()
+  if state.busy then return end
+  state.busy=true
+  local unit=snapArt(frame,1)
+  local maxW=math.min(math.max(defaultWidth,560)*unit,UIParent:GetWidth()*.9)
+  local minW=math.min(N.minimumWindowWidth*unit,maxW)
+  if not state.initialized then frame:SetSize(defaultWidth*unit,minHeight*unit);state.initialized=true end
+  frame:SetWidth(math.max(minW,math.min(maxW,frame:GetWidth())))
+  layout(frame)
+  local height=math.max(minHeight*unit,frame:GetHeight())
+  if frame.SetResizeBounds then frame:SetResizeBounds(minW,height,maxW,height)end
+  frame.gfMinimumWidth=minW;state.busy=false
+ end
+ frame:SetResizable(true);frame:SetMovable(true);frame:EnableMouse(true);frame:RegisterForDrag('LeftButton')
+ frame:SetScript('OnDragStart',function()frame:StartMoving()end)
+ frame:SetScript('OnDragStop',function()frame:StopMovingOrSizing();N.SnapPanel(frame)end)
+ frame:HookScript('OnSizeChanged',reflow);frame:HookScript('OnShow',reflow)
+ local grip=CreateFrame('Button',nil,frame);state.grip=grip
+ grip:SetSize(snapArt(frame,22),snapArt(frame,22));grip:SetPoint('BOTTOMRIGHT');grip:SetFrameLevel(frame:GetFrameLevel()+20)
+ local mark=grip:CreateTexture(nil,'OVERLAY');mark:SetAllPoints();mark:SetTexture('Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up')
+ grip:SetScript('OnMouseDown',function(_,button)if button=='LeftButton'then frame:StartSizing('RIGHT')end end)
+ grip:SetScript('OnMouseUp',function()frame:StopMovingOrSizing();N.SnapPanel(frame);reflow()end)
+ grip:SetScript('OnHide',function()frame:StopMovingOrSizing()end)
+ reflow()
 end
 function N.SnapPanel(frame)
  local unit=snapArt(frame,1)
@@ -3765,13 +4139,14 @@ local function tileMaterial(frame, anchor, sample, width, height, u0, u1, resize
  (resizeFrame or frame):HookScript("OnSizeChanged",layoutTiles)
  frame:HookScript("OnShow",layoutTiles)
  layoutTiles()
+ return tiles
 end
 function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
  if minimumWidth then panelDefaults[frame]={width=frame:GetWidth(),height=frame:GetHeight(),resize=resize,compass=not title} end
  local compass=not title
  if compass then
   local fill=frame:CreateTexture(nil,"BACKGROUND",nil,-1)
-  fill:SetPoint("TOPLEFT",5,-5);fill:SetPoint("BOTTOMRIGHT",-5,5);fill:SetColorTexture(.18,.095,.05,0)
+  fill:SetPoint("TOPLEFT",5,-5);fill:SetPoint("BOTTOMRIGHT",-5,5);ns.UIStyle.Fill(fill,"surface",.18,.095,.05,0)
  end
  local base=tex(frame,EXPLORER..(compass and "BaseWood" or "BaseParchment"),"BACKGROUND")
  if compass then base:SetPoint("TOPLEFT",5,-5);base:SetPoint("BOTTOMRIGHT",-5,5) else base:SetPoint("TOPLEFT",0,-39);base:SetPoint("BOTTOMRIGHT",0,0)end
@@ -3780,7 +4155,7 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
  local layer=CreateFrame("Frame",nil,frame)
  layer:SetAllPoints();layer:SetFrameLevel(frame:GetFrameLevel()+2);layer:EnableMouse(false)
  local edges,hexagons={},{}
- local topInset=snapArt(frame,compass and 8 or bronzeSize.header)
+ local topInset=snapArt(frame,compass and 8 or headerHeightValue())
  for _,corner in ipairs({"TOPLEFT","TOPRIGHT","BOTTOMLEFT","BOTTOMRIGHT"})do
   local t=tex(layer,nil,"OVERLAY");cutDiamond(t)
   t:SetPoint("CENTER",frame,corner,(corner:find("LEFT") and 1 or -1)*snapArt(frame,10),corner:find("TOP") and -topInset or snapArt(frame,10))
@@ -3788,6 +4163,7 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
  end
  for _,side in ipairs({"TOP","BOTTOM","LEFT","RIGHT"})do
   local t=tex(layer,nil,"ARTWORK")
+  t.gfNativeHidden=not compass
   edges[side]=t
   if side=="TOP" then
    t:SetPoint("LEFT",hexagons[1],"CENTER");t:SetPoint("RIGHT",hexagons[2],"CENTER")
@@ -3804,7 +4180,8 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
   local segments={}
   for i=1,1 do
    segments[i]=tex(frame,NEW.."RusticCompassWood"..i,"BACKGROUND")
-   segments[i]:SetAlpha(.2)
+   local function opacity(piece)piece:SetAlpha(ns.UIStyle.IsForever()and 1 or .2)end
+   ns.UIStyle.Bind(segments[i],opacity);opacity(segments[i])
   end
   local function cropWood()
    local unit=snapArt(frame,1)
@@ -3830,7 +4207,7 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
   local railSize=compass and bronzeSize.window or windowRail()
   local hex=snapArt(frame,windowDiamond(railSize))
   local depth=snapArt(frame,railSize)
-  for _,t in ipairs(hexagons)do t:SetSize(hex,hex)end
+  for _,t in ipairs(hexagons)do t:SetSize(hex,hex);if ns.UIStyle.IsForever()then t:SetAlpha(0)end end
   for side,t in pairs(edges)do
    if side=="TOP" or side=="BOTTOM" then t:SetHeight(depth)else t:SetWidth(depth)end
    rail(t,side)
@@ -3878,11 +4255,17 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
  local titleText
  if not titleArt then
   titleText=text(header,snapArt(frame,bronzeSize.title),titleKey)
-  titleText:SetJustifyH("CENTER");titleText:SetTextColor(232/255,218/255,176/255);titleText:SetWordWrap(false)
+  titleText:SetJustifyH("CENTER");ns.UIStyle.Text(titleText,"title",232/255,218/255,176/255);titleText:SetWordWrap(false)
+  local face,size,flags=titleText:GetFont();ns.UIStyle.SetFont(titleText,face,size,flags,true)
+  titleText.gfHeaderValue=titleKey;titleText.gfHeaderFontSize=size
+  local function caption(label)
+   label:SetText(ns.UIStyle.IsForever()and ns.UIStyle.HeaderLabel(label.gfHeaderValue,label.gfHeaderFontSize)or label.gfHeaderValue)
+  end
+  ns.UIStyle.Bind(titleText,caption);caption(titleText)
  end
  local function layoutHeader()
   local unit=snapArt(frame,1)
-  local height=bronzeSize.header*unit
+  local height=headerHeightValue()*unit
   header:ClearAllPoints()
   header:SetPoint("TOPLEFT",frame,"TOPLEFT",7*unit,0)
   header:SetPoint("TOPRIGHT",frame,"TOPRIGHT",-7*unit,0)
@@ -3890,20 +4273,22 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
   local width=frame:GetWidth()-14*unit
   local capWidth,capHeight=bronzeSize.animalWidth*unit,bronzeSize.animalHeight*unit
   for _,cap in ipairs(caps) do cap:SetSize(capWidth,capHeight) end
+  crown.gfNativeHidden=true
   local centerY=headerPlate(wood,crown,frame,header,0,capWidth,capHeight,height)
   rail(crown,"TOP")
   if titleArt then
    applyHeaderTitle(titleArt,frame,header,titleKey,width,capWidth,centerY)
   else
    titleText:ClearAllPoints();titleText:SetPoint("CENTER",header,"TOP",0,centerY)
-   titleText:SetSize(math.max(unit,width-2*capWidth),height)
+   titleText:SetSize(math.max(unit,width-(ns.UIStyle.IsForever()and 64*unit or 2*capWidth)),height)
+   ns.UIStyle.SetFont(titleText,ns.UIStyle.titleFont,(ns.UIStyle.IsForever()and 18 or bronzeSize.title)*unit,"",true)
   end
   if frame.SetClampRectInsets then frame:SetClampRectInsets(0,0,math.min(0,height-capHeight),0) end
  end
  frame:HookScript("OnSizeChanged",layoutHeader);frame:HookScript("OnShow",layoutHeader)
  layoutHeader()
  wood:SetAlpha(0)
- tileMaterial(header,wood,AS.."Wood",380,bronzeSize.header,0,1254/2048,frame)
+ local headerTiles=tileMaterial(header,wood,AS.."Wood",380,headerHeightValue(),0,1254/2048,frame)
  header:EnableMouse(true);header:RegisterForDrag("LeftButton")
  frame:SetMovable(true);frame:SetResizable(true);frame:SetClampedToScreen(true)
  header:SetScript("OnDragStart",function()frame:StartMoving()end)
@@ -3926,10 +4311,22 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
  close:ClearAllPoints();close:SetPoint("CENTER",hexagons[2],"CENTER");close:SetSize(snapArt(frame,bronzeSize.hit),snapArt(frame,bronzeSize.hit))
  hexagons[2]:Hide()
  local function sizeClose()
+  if ns.UIStyle.IsForever()then ns.UIStyle.LayoutClose(close,frame);return end
   local size=hexagons[2]:GetWidth()
   close.phaseBClose.texture:SetSize(size,size)
  end
  frame:HookScript("OnSizeChanged",sizeClose);frame:HookScript("OnShow",sizeClose);sizeClose()
+ local function appearance()
+  local dark=ns.UIStyle.IsForever()
+  for _,piece in ipairs(headerTiles)do piece:SetShown(not dark)end
+  if dark then
+   for _,piece in pairs(edges)do piece:Hide()end
+   for _,piece in ipairs(hexagons)do piece:Hide()end
+   crown:Hide();ns.UIStyle.WindowFrame(frame)
+  else ns.UIStyle.HideWindowFrame(frame)end
+ end
+ ns.UIStyle.Bind(frame,function()layoutHeader();trim();sizeClose();appearance()end)
+ frame:HookScript("OnSizeChanged",appearance);frame:HookScript("OnShow",appearance);appearance()
  return titleText or titleArt, header
 end
 N.WorkflowBody=function()return body,bodyScroll,stepLabel,bodyContent,status end
@@ -3951,17 +4348,17 @@ local function switch(parent,labels,callback)
  local track=CreateFrame('Button',nil,f);track:SetSize(64,28);track:SetPoint('CENTER');track:SetFrameLevel(f:GetFrameLevel()+2)
  local function circle(parent,diameter,layer,path,color)
   local t=parent:CreateTexture(nil,layer);t:SetSize(diameter,diameter)
-  if path then t:SetTexture(path);t:SetTexCoord(.45,.55,0,1)else t:SetColorTexture(unpack(color))end
+  if path then t:SetTexture(path);t:SetTexCoord(.45,.55,0,1)else ns.UIStyle.Fill(t,"row",unpack(color))end
   local mask=parent.CreateMaskTexture and parent:CreateMaskTexture(nil,'ARTWORK');if mask and t.AddMaskTexture then mask:SetTexture('Interface\\CharacterFrame\\TempPortraitAlphaMask');mask:SetAllPoints(t);t:AddMaskTexture(mask)end
   return t
  end
- local outer=track:CreateTexture(nil,'BACKGROUND');outer:SetPoint('LEFT',14,0);outer:SetSize(36,28);outer:SetColorTexture(.57,.36,.13,1)
+ local outer=track:CreateTexture(nil,'BACKGROUND');outer:SetPoint('LEFT',14,0);outer:SetSize(36,28);ns.UIStyle.Fill(outer,"brownHigh",.57,.36,.13,1)
  for _,side in ipairs({'LEFT','RIGHT'})do local cap=circle(track,28,'BACKGROUND',nil,{.57,.36,.13,1});cap:SetPoint(side,track,side,0,0)end
- local inner=track:CreateTexture(nil,'BORDER');inner:SetPoint('LEFT',14,0);inner:SetSize(36,24);N.BronzeRail(inner,"TOP");inner:SetVertexColor(.48,.48,.48,1)
+ local inner=track:CreateTexture(nil,'BORDER');inner:SetPoint('LEFT',14,0);inner:SetSize(36,24);N.BronzeRail(inner,"TOP");ns.UIStyle.Tint(inner,"raised",.48,.48,.48,1)
  for _,side in ipairs({'LEFT','RIGHT'})do local cap=circle(track,24,'BORDER',nil,{.15,.09,.055,1});cap:SetPoint(side,track,side,side=='LEFT'and 2 or-2,0)end
  f.thumb=track:CreateTexture(nil,'OVERLAY');f.thumb:SetSize(24,24);N.BronzeDiamond(f.thumb)
- for i,label in ipairs(labels)do local b=CreateFrame('Button',nil,f);b:SetHeight(32);b:SetPoint(i==1 and'LEFT'or'RIGHT',f,i==1 and'LEFT'or'RIGHT',0,0);b.label=text(b,17,label,true);b.label:SetWordWrap(false);b.label:SetJustifyH('CENTER');b.label:SetPoint('CENTER');b:SetScript('OnClick',function()callback(label);f:Select(label)end);b:SetScript('OnEnter',function()b.label:SetTextColor(.02,.22,.20,1)end);b:SetScript('OnLeave',function()f:Select(f.value)end);f.buttons[i]=b end
- function f:Select(value)self.value=value;self.thumb:ClearAllPoints();self.thumb:SetPoint('CENTER',track,'LEFT',value==labels[1]and 14 or 50,0);for i,b in ipairs(self.buttons)do b.label:SetTextColor(labels[i]==value and .09 or .25,labels[i]==value and .055 or .15,labels[i]==value and .025 or .075,1)end end
+ for i,label in ipairs(labels)do local b=CreateFrame('Button',nil,f);b:SetHeight(32);b:SetPoint(i==1 and'LEFT'or'RIGHT',f,i==1 and'LEFT'or'RIGHT',0,0);b.label=text(b,17,label,true);b.label:SetWordWrap(false);b.label:SetJustifyH('CENTER');b.label:SetPoint('CENTER');b:SetScript('OnClick',function()callback(label);f:Select(label)end);b:SetScript('OnEnter',function()ns.UIStyle.Text(b.label,"interactionInk",.02,.22,.20,1)end);b:SetScript('OnLeave',function()f:Select(f.value)end);f.buttons[i]=b end
+ function f:Select(value)self.value=value;self.thumb:ClearAllPoints();self.thumb:SetPoint('CENTER',track,'LEFT',value==labels[1]and 14 or 50,0);for i,b in ipairs(self.buttons)do ns.UIStyle.Text(b.label,labels[i]==value and "interactionInk" or "mutedInk",labels[i]==value and .09 or .25,labels[i]==value and .055 or .15,labels[i]==value and .025 or .075,1)end end
  function f:Fit(width)self:SetWidth(width);for _,b in ipairs(self.buttons)do b:SetWidth(math.max(35,(width-80)/2))end end
  track:SetScript('OnClick',function()local value=f.value==labels[1]and labels[2]or labels[1];callback(value);f:Select(value)end)
  f.track=track;f.pill=true;return f
@@ -4065,7 +4462,7 @@ function N.RefreshRecipes()
  local width=math.max(100,root.panels[3]:GetWidth()-64);root.recipeContent:SetWidth(width);local y=0;root.recipeRows=root.recipeRows or{}
  for i,r in ipairs(records)do
   local b=root.recipeRows[i];if not b then b=CreateFrame('Button',nil,root.recipeContent,'BackdropTemplate');b.enamelPieces={};b.label=text(b,16,'',true);N.PlainOption(b);b.icon=b:CreateTexture(nil,'ARTWORK');b.icon:SetSize(26,26);b.icon:SetPoint('TOPLEFT',4,-3);b.detail=text(b,13,'',true);b.detail:SetPoint('TOPLEFT',36,-38);b.farm=N.MakeButton(b,'Farm',68,function()if b.record then local key=b.record.spellID or b.record.learnableItemID;E.FlagRecipe(b.record,not E.farmFlags[key]);N.RefreshRecipes();resetList()end end);root.recipeRows[i]=b end
-  b.record=r;b:ClearAllPoints();b:SetPoint('TOPLEFT',root.recipeContent,'TOPLEFT',0,-y);b:SetWidth(width);b.label:ClearAllPoints();b.label:SetPoint('TOPLEFT',36,-7);b.label:SetWidth(width-40);b.label:SetHeight(22);b.label:SetText(r.name);b.label:SetTextColor(.18,.105,.045)
+  b.record=r;b:ClearAllPoints();b:SetPoint('TOPLEFT',root.recipeContent,'TOPLEFT',0,-y);b:SetWidth(width);b.label:ClearAllPoints();b.label:SetPoint('TOPLEFT',36,-7);b.label:SetWidth(width-40);b.label:SetHeight(22);b.label:SetText(r.name);ns.UIStyle.Text(b.label,"ink",.18,.105,.045)
   b.icon:SetTexture(call(C_Item and C_Item.GetItemIconByID or GetItemIcon,r.itemID or r.learnableItemID or r.productID)or'Interface\\Icons\\INV_Misc_Book_09')
   b.detail:Hide();b.farm:Hide();local height=38
   if r.kind=='trainer'then b.label:SetText(r.name..' � '..(r.rank or r.profession or'')..' >')
@@ -4142,6 +4539,7 @@ local function initialize()
  GrindingForeverLiveCharacterDB=type(GrindingForeverLiveCharacterDB)=='table'and GrindingForeverLiveCharacterDB or{}
  local d=GrindingForeverLiveCharacterDB;d.version=1;d.manual=d.manual or{};d.deferred={};d.recipeDeferred=d.recipeDeferred or{};d.farmFlags=d.farmFlags or{};d.journey=d.journey=='Completionist'and'Completionist'or'Leveling';d.pace=d.pace=='Relaxed'and'Relaxed'or'Grinding';d.collect=false;d.focusFishingPools=false
  E.db=d;ns.db=d;E.farmFlags=d.farmFlags
+ ns.UIStyle.Initialize(d)
  ns.NormalUI.RefreshBackgroundOpacity()
  local function copy(value,depth)if type(value)~='table'then return value end;if depth>12 then return nil end;local out={};for k,v in pairs(value)do out[k]=copy(v,depth+1)end;return out end
  E.materialSites=copy(d.materialSites or{},0);E.mobDrops=copy(d.mobDrops or{},0);E.vendors=copy(d.vendors or{},0);E.trainers=copy(d.trainers or{},0);E.known=copy(d.known or{},0)
@@ -4257,7 +4655,15 @@ SLASH_GRINDINGFOREVERLIVE2='/gfg'
 SLASH_GRINDINGFOREVERLIVE3='/grindingforever'
 SlashCmdList.GRINDINGFOREVERLIVE=function(message)
  message=(message or''):lower():gsub('^%s+',''):gsub('%s+$','')
- if message=='recover windows'then if ns.NormalUI and ns.NormalUI.RecoverPanels then ns.NormalUI.RecoverPanels();ns.Print('GF windows recovered.')end
+ if message=='look'or message:match('^look%s')then
+  local look=message:match('^look%s+(%a+)$')
+  if look~='natural'and look~='forever'then ns.Print('Use /gfp look natural or /gfp look forever.')
+  elseif not E.db then ns.Print('Grinding Forever has not finished loading.')
+  else
+   if type(E.db.ui)~='table'then E.db.ui={}end
+   E.db.ui.look=look;ns.Print('Look saved: '..look..'. Reload the UI to apply it.')
+  end
+ elseif message=='recover windows'then if ns.NormalUI and ns.NormalUI.RecoverPanels then ns.NormalUI.RecoverPanels();ns.Print('GF windows recovered.')end
  elseif message=='diagnose'then
   local count=0;for _ in pairs(E.recipes)do count=count+1 end
   local version=call(C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata,ADDON,'Version')
@@ -5596,11 +6002,21 @@ end
 local function hideTip()if W.tooltip then W.tooltip:Hide()end end
 local function makeScrollPair(parent,up,down)
  local pair={};for i,label in ipairs({'up','down'})do
+  local isTop=i==1
   local b=CreateFrame('Button',nil,parent);b:SetSize(N.PixelSize(b,24),N.PixelSize(b,24))
   b:SetScript('OnClick',i==1 and up or down)
   local tri=b:CreateTexture(nil,'OVERLAY');tri:SetTexture('Interface\\AddOns\\GrindingForever\\Media\\ControlTriangleRight');tri:SetSize(11,11);tri:SetPoint('CENTER',b,'CENTER',0,0);tri:SetRotation(i==1 and math.pi/2 or -math.pi/2)
-  tri:SetVertexColor(86/255,50/255,30/255)
-  local hover=b:CreateTexture(nil,'HIGHLIGHT');hover:SetAllPoints();hover:SetColorTexture(.08,.35,.30,.14)
+  ns.UIStyle.Tint(tri,"interactionInk",86/255,50/255,30/255)
+  local hover=b:CreateTexture(nil,'HIGHLIGHT');hover:SetAllPoints();ns.UIStyle.Fill(hover,"activeWash",.08,.35,.30,.14)
+  local function appearance()
+   if ns.UIStyle.IsForever()then
+    local top=isTop;tri.gfStyleNative=true
+    ns.UIStyle.NativeAtlas(tri,top and'minimal-scrollbar-arrow-top'or'minimal-scrollbar-arrow-bottom',8069102,
+     top and{.6875,.8203125,.015625,.1875}or{.2421875,.375,.8125,.984375})
+    tri:SetRotation(0);tri:SetSize(N.PixelSize(b,17),N.PixelSize(b,11));tri:SetVertexColor(1,1,1,1)
+   end
+  end
+  ns.UIStyle.Bind(b,appearance);appearance()
   pair[i]=b
  end;return pair
 end
@@ -5676,7 +6092,7 @@ function W.Layout()
  if steps and not r.stepsParchment then
   -- Keep the paper flush with the outer rails while controls keep their inset.
   local paper=r:CreateTexture(nil,'BACKGROUND',nil,2)
-  paper:SetTexture('Interface\\AddOns\\GrindingForever\\Media\\BaseParchment')
+  ns.UIStyle.Asset(paper,'Interface\\AddOns\\GrindingForever\\Media\\BaseParchment')
   paper:SetTexCoord(96/2048,1158/2048,96/2048,1158/2048)
   paper:SetAllPoints(r.backdrop)
   N.TrackBackground(paper)
@@ -5714,11 +6130,11 @@ function W.Layout()
  if r.paceSwitch then point(r.paceSwitch,p[1],28,97,stepW-56,32);r.paceSwitch:Fit(stepW-56);r.paceSwitch:SetShown(not short and E.db.journey~='Completionist')end
  local filterY=short and 20 or E.db and E.db.journey=='Completionist'and 59 or 99;local fx=28
  local filterLabels={'All','Quests','Gatherables','Crafts'};local fractions={.16,.21,.37,.26};local usable=stepW-74
- for i,b in ipairs(r.filterButtons)do local fw=usable*fractions[i];point(b,p[1],fx,filterY,fw,36);b.label:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',16,'');fx=fx+fw+6;b:Hide() end
+ for i,b in ipairs(r.filterButtons)do local fw=usable*fractions[i];point(b,p[1],fx,filterY,fw,36);ns.UIStyle.SetFont(b.label,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',16,'');fx=fx+fw+6;b:Hide() end
  r.controls:SetParent(p[1]);point(r.controls,p[1],28,height-66,stepW-56,38)
  r.back:Hide();r.forward:Hide();r.stepButton.label:SetText('Fresh Steps');r.stepButton:SetScript('OnClick',function()if N.FreshSteps then N.FreshSteps()end end)
  local buttons={r.stepButton,r.reset,r.settings};local widths={112,68,82};local total=274;local bx=math.max(0,(stepW-56-total)/2)
- for i,b in ipairs(buttons)do point(b,r.controls,bx,0,widths[i],36);b.label:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',16,'');bx=bx+widths[i]+6 end
+ for i,b in ipairs(buttons)do point(b,r.controls,bx,0,widths[i],36);ns.UIStyle.SetFont(b.label,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',16,'');bx=bx+widths[i]+6 end
  r.actionDivider:SetParent(p[1]);r.actionDivider:ClearAllPoints();r.actionDivider:SetPoint('BOTTOMLEFT',p[1],'BOTTOMLEFT',28,82);r.actionDivider:SetPoint('BOTTOMRIGHT',p[1],'BOTTOMRIGHT',-28,82);r.actionDivider:SetHeight(1)
  if N.farmButton then N.farmButton:SetParent(p[2]);point(N.farmButton,p[2],math.max(28,(mapW-200)/2),height-64,200,34);N.farmButton:SetShown(not compact)end
  r.infoTitle:Hide();r.heading:Hide();local _,_,stepLabel=N.WorkflowBody();stepLabel:Hide();r.compactNext:Hide();r.compactNextHit:Hide();r.compactDetails:Hide()
@@ -5751,7 +6167,7 @@ local function addCraftTile(details)
  tile.icon:SetPoint('TOP',0,-4)
  tile.quantity=text(tile,12)
  tile.quantity:SetPoint('BOTTOMRIGHT',tile.icon,'BOTTOMRIGHT',8,-3)
- tile.quantity:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',13,'OUTLINE')
+ ns.UIStyle.SetFont(tile.quantity,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',13,'OUTLINE')
  tile.quantity:SetTextColor(1,.93,.72)
  tile.label=text(tile,12)
  tile.label:SetPoint('TOPLEFT',2,-40)
@@ -5803,13 +6219,13 @@ local function routeSectionHeader(parent)
  local header=CreateFrame('Frame',nil,parent)
  header.fill=header:CreateTexture(nil,'BACKGROUND')
  header.fill:SetAllPoints()
- header.fill:SetColorTexture(.53,.32,.12,.14)
+ ns.UIStyle.Fill(header.fill,"brownMid",.53,.32,.12,.14)
  header.label=text(header,13)
- header.label:SetTextColor(.30,.17,.07)
+ ns.UIStyle.Text(header.label,"ink",.30,.17,.07)
  header.label:SetWordWrap(true)
  header.marker=N.ControlArrow(header,'down','RIGHT')
  header.marker:SetSize(8,8)
- header.marker:SetVertexColor(.44,.25,.10)
+ ns.UIStyle.Tint(header.marker,"interactionInk",.44,.25,.10)
  return header
 end
 local function routeActionButton(parent)
@@ -5817,12 +6233,12 @@ local function routeActionButton(parent)
  button:RegisterForClicks('LeftButtonUp')
  button.fill=button:CreateTexture(nil,'BACKGROUND')
  button.fill:SetAllPoints()
- button.fill:SetColorTexture(.75,.46,.16,.20)
+ ns.UIStyle.Fill(button.fill,"activeWash",.75,.46,.16,.20)
  button.edge=button:CreateTexture(nil,'ARTWORK')
  button.edge:SetPoint('TOPLEFT')
  button.edge:SetPoint('BOTTOMLEFT')
  button.edge:SetWidth(2)
- button.edge:SetColorTexture(.59,.34,.12,1)
+ ns.UIStyle.Fill(button.edge,"active",.59,.34,.12,1)
  button.label=text(button,15)
  button.label:SetWordWrap(true)
  button.detail=text(button,12)
@@ -5831,7 +6247,7 @@ local function routeActionButton(parent)
  button.count:SetJustifyH('RIGHT')
  button.marker=N.ControlArrow(button,'right','RIGHT')
  button.marker:SetSize(8,8)
- button.marker:SetVertexColor(.55,.29,.10)
+ ns.UIStyle.Tint(button.marker,"interactionInk",.55,.29,.10)
  button:SetScript('OnClick',function(self,key)
   if key and key~='LeftButton' then return end
   if ns.HandleItemChatClick(self.item) then return end
@@ -5895,8 +6311,8 @@ local function layoutStepDetails(step,body,content,width)
    label=text(details,size)
    details.texts[textCount]=label
   end
-  label:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',size,'')
-  label:SetTextColor(muted and .34 or .19,muted and .23 or .105,muted and .13 or .045)
+  ns.UIStyle.SetFont(label,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',size,'')
+  ns.UIStyle.Text(label,muted and "mutedInk" or "ink",muted and .34 or .19,muted and .23 or .105,muted and .13 or .045)
   label:SetText(value)
   point(label,details,indent or 0,y,usable or width-(indent or 0))
   label:SetHeight(0)
@@ -5926,8 +6342,8 @@ local function layoutStepDetails(step,body,content,width)
   counterCount=counterCount+1
   local count=details.counters[counterCount]
   if not count then count=text(details,14);count:SetJustifyH('RIGHT');details.counters[counterCount]=count end
-  count:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',tracked and 11 or 15,'')
-  if tracked then count:SetTextColor(.09,.28,.24) else count:SetTextColor(.19,.105,.045) end
+  ns.UIStyle.SetFont(count,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',tracked and 11 or 15,'')
+  if tracked then ns.UIStyle.Text(count,"trackedInk",.09,.28,.24) else ns.UIStyle.Text(count,"ink",.19,.105,.045) end
   count:SetText(value)
   local countWidth=math.max(35,count:GetStringWidth()+10)
   point(count,details,width-countWidth-(material and 8 or 0),y,countWidth,19);count:Show()
@@ -5958,13 +6374,13 @@ local function layoutStepDetails(step,body,content,width)
    edge=details:CreateTexture(nil,'ARTWORK')
    details.materialFills[materialCount],details.materialEdges[materialCount]=fill,edge
   end
-  fill:SetColorTexture(1,.87,.59,tracked and .42 or .32)
+  ns.UIStyle.Fill(fill,tracked and "activeWash" or "row",1,.87,.59,tracked and .42 or .32)
   point(fill,details,inset,start,width-inset,y-start)
   if tracked then
-   edge:SetColorTexture(.03,.45,.38,.9)
+   ns.UIStyle.Fill(edge,"active",.03,.45,.38,.9)
    point(edge,details,inset,start,2,y-start)
   else
-   edge:SetColorTexture(.36,.21,.09,.23)
+   ns.UIStyle.Fill(edge,"edge",.36,.21,.09,.23)
    point(edge,details,inset,y-1,width-inset,1)
   end
   fill:Show();edge:Show();y=y+4
@@ -6003,7 +6419,7 @@ local function layoutStepDetails(step,body,content,width)
     dividerCount=dividerCount+1
     local divider=details.dividers[dividerCount]
     if not divider then
-     divider=details:CreateTexture(nil,'ARTWORK');divider:SetColorTexture(.36,.21,.09,.28)
+     divider=details:CreateTexture(nil,'ARTWORK');ns.UIStyle.Fill(divider,"edge",.36,.21,.09,.28)
      details.dividers[dividerCount]=divider
     end
     point(divider,details,0,y+1,width,1);divider:Show();y=y+8
@@ -6064,11 +6480,11 @@ local function layoutStepDetails(step,body,content,width)
      if not icon and info.spellID then icon=E.Call(C_Spell and C_Spell.GetSpellTexture or GetSpellTexture,info.spellID)end
      tile.icon:SetTexture(icon or 'Interface\\Icons\\INV_Misc_Book_09')
      if info.missing then
-      tile.back:SetColorTexture(.65,.18,.085,.28)
-      tile.label:SetTextColor(.49,.12,.045)
+      ns.UIStyle.Fill(tile.back,"warning",.65,.18,.085,.28)
+      ns.UIStyle.Text(tile.label,"warning",.49,.12,.045)
      else
-      tile.back:SetColorTexture(.40,.26,.10,.13)
-      tile.label:SetTextColor(.18,.105,.045)
+      ns.UIStyle.Fill(tile.back,"brownMid",.40,.26,.10,.13)
+      ns.UIStyle.Text(tile.label,"ink",.18,.105,.045)
      end
      tile.label:SetText(info.name)
      tile.quantity:SetText(info.quantity)
@@ -6126,7 +6542,7 @@ local function layoutStepDetails(step,body,content,width)
       button:EnableMouse(ready or button.item~=nil)
       button.fill:SetShown(tracked);button.edge:SetShown(tracked);button.marker:SetShown(tracked)
       button.label:SetText(action.title)
-      button.label:SetTextColor(ready and .19 or .37,ready and .105 or .26,ready and .045 or .17)
+      ns.UIStyle.Text(button.label,ready and "interactionInk" or "mutedInk",ready and .19 or .37,ready and .105 or .26,ready and .045 or .17)
       local count=action.count or (action.state=='done' and 'Done' or nil)
       button.count:SetText(count or '')
       button.count:SetShown(count~=nil)
@@ -6141,7 +6557,7 @@ local function layoutStepDetails(step,body,content,width)
        and (action.state~='later' or section.kind~='field')
       if hasDetail then
        button.detail:SetText(action.detail)
-       button.detail:SetTextColor(.36,.23,.13)
+       ns.UIStyle.Text(button.detail,"mutedInk",.36,.23,.13)
        point(button.detail,button,7,height-1,width-18)
        button.detail:SetHeight(0)
        height=height+button.detail:GetStringHeight()+3
@@ -6256,7 +6672,7 @@ local function styleStepCard(row, width, headerHeight, expanded)
   heading:EnableMouse(false)
   local wood=row:CreateTexture(nil,'BACKGROUND',nil,1)
   wood:SetAllPoints(heading)
-  wood:SetTexture('Interface\\AddOns\\GrindingForever\\Media\\BaseWood')
+  ns.UIStyle.Asset(wood,'Interface\\AddOns\\GrindingForever\\Media\\BaseWood','row')
   wood:SetTexCoord(.10,.56,.11,.37)
   N.BronzeRectangle(heading,1)
   local detail=CreateFrame('Frame',nil,row)
@@ -6265,15 +6681,15 @@ local function styleStepCard(row, width, headerHeight, expanded)
   detail:SetPoint('BOTTOMRIGHT',row,'BOTTOMRIGHT')
   local cream=row:CreateTexture(nil,'BACKGROUND',nil,-1)
   cream:SetAllPoints(detail)
-  cream:SetColorTexture(.98,.90,.73,.78)
+  ns.UIStyle.Fill(cream,"raised",.98,.90,.73,.78)
   N.BronzeRectangle(detail,1)
   row.workflowHeading,row.workflowWood=heading,wood
   row.workflowDetail,row.workflowCream=detail,cream
   row.separator:Hide();row.stepWash:Hide();row.stepMarker:Hide()
   function row:UpdateStepVisual()
    local highlighted=self.selected or self.stepHovered
-   self.workflowWood:SetVertexColor(highlighted and .83 or .64,highlighted and .74 or .58,highlighted and .61 or .50)
-   self.label:SetTextColor(.99,highlighted and .90 or .87,highlighted and .66 or .73)
+   ns.UIStyle.Tint(self.workflowWood,highlighted and "woodHover" or "woodIdle",highlighted and .83 or .64,highlighted and .74 or .58,highlighted and .61 or .50)
+   ns.UIStyle.Text(self.label,highlighted and "active" or "text",.99,highlighted and .90 or .87,highlighted and .66 or .73)
    self.label:SetShadowColor(.06,.035,.02,.95)
    self.label:SetShadowOffset(0,-N.PixelSize(self,1))
   end
@@ -6290,8 +6706,8 @@ local function layoutDungeonOffer(root,panel,y,width,hidden)
  if not offer then if card then card:Hide() end;return y end
  if not card then
   card=CreateFrame('Frame',nil,panel)
-  local fill=card:CreateTexture(nil,'BACKGROUND');fill:SetAllPoints(card);fill:SetColorTexture(.17,.38,.26,.18)
-  local edge=card:CreateTexture(nil,'BORDER');edge:SetPoint('TOPLEFT');edge:SetPoint('BOTTOMLEFT');edge:SetWidth(3);edge:SetColorTexture(.11,.33,.23,.85)
+  local fill=card:CreateTexture(nil,'BACKGROUND');fill:SetAllPoints(card);ns.UIStyle.Fill(fill,"activeWash",.17,.38,.26,.18)
+  local edge=card:CreateTexture(nil,'BORDER');edge:SetPoint('TOPLEFT');edge:SetPoint('BOTTOMLEFT');edge:SetWidth(3);ns.UIStyle.Fill(edge,"active",.11,.33,.23,.85)
   card.title=text(card,19);card.detail=text(card,14)
   card.choose=N.WoodButton(card,'Get Quests',142,function()prep.Choose(offer.mode)end)
   card.pickups=N.WoodButton(card,'Get Quests',112,function()prep.Choose('prep')end)
@@ -6345,7 +6761,7 @@ function N.LayoutStepRows(visible,start)
    local active=step.id==selected
    local headline,context,actionLine
    if active then headline,context,actionLine=objectiveHeadline(step)end
-   row.label:SetText(headline or step.title or'');row.label:SetWidth(width-20);row.label:SetHeight(0);row.label:SetWordWrap(true);row.label:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',20,'');row.category:Hide()
+   row.label:SetText(headline or step.title or'');row.label:SetWidth(width-20);row.label:SetHeight(0);row.label:SetWordWrap(true);ns.UIStyle.SetFont(row.label,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',20,'');row.category:Hide()
    local h=math.max(38,row.label:GetStringHeight()+16)
    row.selected=active and W.selection~='source';row.stepID,row.step=step.id,step;point(row,panel,28,y,width,h);row.label:ClearAllPoints();row.label:SetPoint('TOPLEFT',row,'TOPLEFT',10,-8)
    styleStepCard(row,width,h,active)
@@ -6354,7 +6770,7 @@ function N.LayoutStepRows(visible,start)
     if context then
      if not r.stepContext then
       r.stepContext=text(row,13)
-      r.stepContext:SetTextColor(.35,.22,.10)
+      ns.UIStyle.Text(r.stepContext,"mutedInk",.35,.22,.10)
      end
      r.stepContext:SetParent(row);r.stepContext:SetText(context)
      point(r.stepContext,row,10,contextY,width-(step.groupObjectives and 85 or 20))
@@ -6378,7 +6794,7 @@ function N.LayoutStepRows(visible,start)
     if step.materialBoard then status:Hide() end
     if step.groupObjectives then
      status:Hide();bodyY=h+10
-     if not r.groupDistance then r.groupDistance=text(row,13);r.groupDistance:SetTextColor(.35,.22,.10);r.groupDistance:SetJustifyH('RIGHT')end
+     if not r.groupDistance then r.groupDistance=text(row,13);ns.UIStyle.Text(r.groupDistance,"mutedInk",.35,.22,.10);r.groupDistance:SetJustifyH('RIGHT')end
      r.groupDistance:SetParent(row);r.groupDistance:SetText(string.format('%.0f yd',step.areaDistance))
      point(r.groupDistance,row,width-79,contextY,69,16);r.groupDistance:Show()
     end
@@ -6425,9 +6841,9 @@ function N.LayoutStepRows(visible,start)
       local strip=N.PlainButton(row,'',width-20)
       r.opportunityStrip=strip
       r.opportunityArrow=N.ButtonArrow(strip,'right','RIGHT')
-      r.opportunityArrow:SetVertexColor(86/255,50/255,30/255)
+      ns.UIStyle.Tint(r.opportunityArrow,"interactionInk",86/255,50/255,30/255)
       r.opportunityDetail=text(row,13)
-      r.opportunityDetail:SetTextColor(.28,.16,.065)
+      ns.UIStyle.Text(r.opportunityDetail,"mutedInk",.28,.16,.065)
       strip:SetScript('OnClick',function()
        if W.openOpportunity==W.currentOpportunity then W.openOpportunity=nil else W.openOpportunity=W.currentOpportunity end
        N.Refresh(true)
@@ -6613,12 +7029,23 @@ function W.ScrollRail(pair,value,maximum,visible,changed)
   rail:SetThumbTexture('Interface\\AddOns\\GrindingForever\\Media\\BronzeCutDiamond')
   local thumb=rail:GetThumbTexture()
   thumb:SetSize(N.PixelSize(pair[1],15),N.PixelSize(pair[1],15));N.BronzeDiamond(thumb)
+  thumb.gfNativeScroll=true;rail.track.gfNativeScroll=true
+  local function appearance()
+   if ns.UIStyle.IsForever()then
+    ns.UIStyle.NativeAtlas(rail.track,'!minimal-scrollbar-track-middle',8086478,{.015625,.140625,0,.0009765625})
+    ns.UIStyle.NativeAtlas(thumb,'minimal-scrollbar-thumb-middle',8086478,{.171875,.296875,.0009765625,.50390625})
+    rail.track:SetVertexColor(1,1,1,1);thumb:SetVertexColor(1,1,1,1)
+    thumb:SetSize(N.PixelSize(rail,8),N.PixelSize(rail,23))
+   end
+  end
+  rail.gfNativeScroll=appearance;ns.UIStyle.Bind(rail,appearance);appearance()
   rail:EnableMouse(true)
   rail:SetScript('OnValueChanged',function(self,v)if not self.syncing and self.changed then self.changed(v)end end)
  end
  local rail=pair.rail;rail:SetParent(pair[1]:GetParent());rail:ClearAllPoints();rail:SetPoint('TOP',pair[1],'BOTTOM',0,-3);rail:SetPoint('BOTTOM',pair[2],'TOP',0,3);rail:SetWidth(math.max(17,N.PixelSize(rail,24)));rail.changed=changed
  rail.syncing=true;rail:SetMinMaxValues(0,math.max(1,maximum));rail:SetValue(math.min(maximum,math.max(0,value)));rail.syncing=false
  rail:SetShown(visible and bounds(pair)>16);rail:SetFrameLevel(pair[1]:GetFrameLevel()+1)
+ if rail.gfNativeScroll then rail.gfNativeScroll()end
 end
 function N.PanelScroll(parent, viewport, get, set, maximum, step)
  local pair
@@ -7001,7 +7428,7 @@ function M.Pin(index)
  pin:SetScript('OnEnter',function(self)
   if not GameTooltip or not self.node then return end
   GameTooltip:SetOwner(self,'ANCHOR_RIGHT');GameTooltip:AddLine(self.node.name,1,0.82,0.3)
-  GameTooltip:AddLine('Known gathering location',0.25,0.85,0.8)
+  ns.UIStyle.TooltipLine(GameTooltip,'Known gathering location','info',0.25,0.85,0.8)
   GameTooltip:AddLine('Possible spawn; not live detection.',1,1,1)
   GameTooltip:AddLine(self.node.source,0.7,0.7,0.7);GameTooltip:Show()
  end)
@@ -8703,9 +9130,9 @@ ns.NavigationCompass=K
 local function read(fn,...)if type(fn)=='function'then local ok,a,b,c=pcall(fn,...);if ok then return a,b,c end end end
 local function wrap(a)return(a+math.pi)%(math.pi*2)-math.pi end
 local function text(parent,size,value)
- local t=parent:CreateFontString(nil,'OVERLAY');t:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',size);t:SetTextColor(.13,.08,.025);t:SetText(value or'');return t
+ local t=parent:CreateFontString(nil,'OVERLAY');ns.UIStyle.SetFont(t,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',size);ns.UIStyle.Text(t,"ink",.13,.08,.025);t:SetText(value or'');return t
 end
-local function texture(parent,path,layer)local t=parent:CreateTexture(nil,layer or'ARTWORK');t:SetTexture(AS..path);return t end
+local function texture(parent,path,layer)local t=parent:CreateTexture(nil,layer or'ARTWORK');ns.UIStyle.Asset(t,AS..path);return t end
 local function icon(id)return read(C_Item and C_Item.GetItemIconByID or GetItemIcon,id)or'Interface\\Icons\\INV_Misc_Book_09'end
 local function position()local p=read(C.PlayerPosition);if p and p.status=='available'then return p end end
 local function world(loc)
@@ -9049,7 +9476,7 @@ end
 local directions={"N","NE","E","SE","S","SW","W","NW"}
 local function compassText(frame,pixels,value)
  local label=text(frame,N.PixelSize(frame,pixels),value)
- label:SetTextColor(232/255,218/255,176/255)
+ ns.UIStyle.Text(label,"text",232/255,218/255,176/255)
  label:SetShadowColor(.07,.043,.027,.95)
  label:SetShadowOffset(N.PixelSize(frame,1),-N.PixelSize(frame,1))
  return label
@@ -9244,9 +9671,12 @@ N.SetArrowSize=function(...)local result=size(...);K.Sync();return result end
 function K.Settings()
  local f=N.settingsFrame;if not f then return end
  if N.arrowToggle then N.arrowToggle:Hide()end
- f:SetWidth(332);f:SetHeight(396);f:EnableMouse(true);f:SetFrameStrata('TOOLTIP');f:SetFrameLevel(N.root:GetFrameLevel()+200)
- for i,b in ipairs({N.autoFlightToggle,N.autoAcceptToggle,N.autoTurninToggle})do b:SetCheckedVisual(ns.Forever.db[({'autoFlights','autoAcceptQuests','autoTurnInQuests'})[i]]==true);b:ClearAllPoints();b:SetPoint('TOPLEFT',f,'TOPLEFT',18,-64-(i-1)*40);b:SetWidth(294)end
+ if not f.gfWidthResize then N.WindowBorder(f);N.EnableWidthResize(f,332,396,K.Settings)end
+ local unit=N.PixelSize(f,1);local usable=f:GetWidth()-36*unit
+ f:SetHeight(396*unit);f:EnableMouse(true);f:SetFrameStrata('TOOLTIP');f:SetFrameLevel(N.root:GetFrameLevel()+200)
+ for i,b in ipairs({N.autoFlightToggle,N.autoAcceptToggle,N.autoTurninToggle})do b:SetCheckedVisual(ns.Forever.db[({'autoFlights','autoAcceptQuests','autoTurnInQuests'})[i]]==true);b:ClearAllPoints();b:SetPoint('TOPLEFT',f,'TOPLEFT',18*unit,(-64-(i-1)*40)*unit);b:SetWidth(usable)end
  if not K.rule then K.rule=f:CreateTexture(nil,'ARTWORK');N.BronzeRail(K.rule,"TOP");K.rule:SetAlpha(.65);K.rule:SetSize(294,1);K.rule:SetPoint('TOPLEFT',f,'TOPLEFT',18,-48)end
+ K.rule:SetWidth(usable)
  K.Sync()
 end
 local function materialName(m)return m.name end
@@ -9261,7 +9691,7 @@ function R.Fill()
  table.sort(list,function(a,b)if not not K.selected[a.id]~=not not K.selected[b.id]then return K.selected[a.id]==true end;return materialName(a)<materialName(b)end)
  local y=0
  for i,m in ipairs(list)do local b=R.buttons[i]
-  if not b then b=CreateFrame('Button',nil,R.body);R.buttons[i]=b;b.icon=b:CreateTexture(nil,'ARTWORK');b.icon:SetSize(28,28);b.icon:SetPoint('LEFT',b,'LEFT',8,0);b.label=text(b,19);b.label:SetPoint('LEFT',b,'LEFT',44,0);b.wash=b:CreateTexture(nil,'BACKGROUND');b.wash:SetAllPoints();b.wash:SetColorTexture(.03,.43,.38,.23);b.mark=texture(b,'RidgedFacetedHex');b.mark:SetSize(14,14);b.mark:SetPoint('RIGHT',b,'RIGHT',-9,0);b.rule=b:CreateTexture(nil,'ARTWORK');b.rule:SetColorTexture(.46,.28,.1,.25);b.rule:SetHeight(1);b.rule:SetPoint('BOTTOMLEFT');b.rule:SetPoint('BOTTOMRIGHT');b:SetScript('OnClick',function(self)R.ToggleMaterial(self.material)end)end
+  if not b then b=CreateFrame('Button',nil,R.body);R.buttons[i]=b;b.icon=b:CreateTexture(nil,'ARTWORK');b.icon:SetSize(28,28);b.icon:SetPoint('LEFT',b,'LEFT',8,0);b.label=text(b,19);b.label:SetPoint('LEFT',b,'LEFT',44,0);b.wash=b:CreateTexture(nil,'BACKGROUND');b.wash:SetAllPoints();ns.UIStyle.Fill(b.wash,"activeWash",.03,.43,.38,.23);b.mark=texture(b,'RidgedFacetedHex');b.mark:SetSize(14,14);b.mark:SetPoint('RIGHT',b,'RIGHT',-9,0);b.rule=b:CreateTexture(nil,'ARTWORK');ns.UIStyle.Fill(b.rule,"edge",.46,.28,.1,.25);b.rule:SetHeight(1);b.rule:SetPoint('BOTTOMLEFT');b.rule:SetPoint('BOTTOMRIGHT');b:SetScript('OnClick',function(self)R.ToggleMaterial(self.material)end)end
   b.material=m;b:SetSize(340,50);b:ClearAllPoints();b:SetPoint('TOPLEFT',R.body,'TOPLEFT',0,-y);b.label:SetText(materialName(m));b.label:SetWidth(267);b.icon:SetTexture(icon(m.id));b.wash:SetShown(K.selected[m.id]==true);b.mark:SetShown(K.selected[m.id]==true);b:Show();y=y+51
  end
  for i=#list+1,#R.buttons do R.buttons[i]:Hide()end;R.body:SetHeight(math.max(1,y));local n=0;for _ in pairs(K.selected)do n=n+1 end
@@ -9382,10 +9812,10 @@ function R.Open()
   N.PanelChrome(f)
   local paper=texture(f,'BaseParchment','BACKGROUND');paper:SetPoint('TOPLEFT',10,-10);paper:SetPoint('BOTTOMRIGHT',-10,10);paper:SetTexCoord(0,1254/2048,0,1254/2048)
   local title=text(f,23,'Plan Farming Route');title:SetPoint('TOPLEFT',24,-30)
-  local search=CreateFrame('EditBox',nil,f,'InputBoxTemplate');R.search=search;search:SetSize(340,28);search:SetPoint('TOPLEFT',28,-80);search:SetAutoFocus(false);search:SetTextColor(.14,.09,.03);search:SetScript('OnTextChanged',R.Fill)
+  local search=CreateFrame('EditBox',nil,f,'InputBoxTemplate');R.search=search;search:SetSize(340,28);search:SetPoint('TOPLEFT',28,-80);search:SetAutoFocus(false);ns.UIStyle.Text(search,"ink",.14,.09,.03);search:SetScript('OnTextChanged',R.Fill)
   local sf=CreateFrame('ScrollFrame',nil,f);K.resourceScroll=sf;sf:SetPoint('TOPLEFT',26,-124);sf:SetSize(340,316);sf:EnableMouseWheel(true)
   local body=CreateFrame('Frame',nil,sf);body:SetSize(340,1);sf:SetScrollChild(body);R.body=body;R.buttons={}
-  local bar=CreateFrame('Frame',nil,f);K.resourceBar=bar;bar:SetSize(7,316);bar:SetPoint('TOPRIGHT',f,'TOPRIGHT',-16,-124);local line=bar:CreateTexture(nil,'BACKGROUND');line:SetPoint('TOP',bar,'TOP',0,-8);line:SetPoint('BOTTOM',bar,'BOTTOM',0,8);line:SetWidth(2);line:SetColorTexture(.43,.27,.12,1)
+  local bar=CreateFrame('Frame',nil,f);K.resourceBar=bar;bar:SetSize(7,316);bar:SetPoint('TOPRIGHT',f,'TOPRIGHT',-16,-124);local line=bar:CreateTexture(nil,'BACKGROUND');line:SetPoint('TOP',bar,'TOP',0,-8);line:SetPoint('BOTTOM',bar,'BOTTOM',0,8);line:SetWidth(2);ns.UIStyle.Fill(line,"edge",.43,.27,.12,1)
   local function scroll(by)local max=math.max(0,R.body:GetHeight()-316);sf:SetVerticalScroll(math.max(0,math.min(max,(sf:GetVerticalScroll()or 0)+by)))end
   sf:SetScript('OnMouseWheel',function(_,delta)scroll(-delta*51)end)
   for _,up in ipairs({true,false})do local b=CreateFrame('Button',nil,bar);b:SetSize(14,14);b:SetPoint(up and'TOP'or'BOTTOM',bar,up and'TOP'or'BOTTOM');local arrow=texture(b,'ControlTriangleRight');arrow:SetAllPoints();arrow:SetRotation(up and-math.pi/2 or math.pi/2);b:SetScript('OnClick',function()scroll(up and-51 or 51)end)end
@@ -9440,8 +9870,8 @@ end)(ADDON,GF)
 local _,ns=...;local N,P,W,K,R,F=ns.NormalUI,ns.ProfessionGuide,ns.WindowWorkflow,ns.NavigationCompass,ns.MaterialRoutes,ns.FarmingPlanner
 local AS='Interface\\AddOns\\GrindingForever\\Media\\'
 local function read(fn,...)if type(fn)=='function'then local ok,a,b,c=pcall(fn,...);if ok then return a,b,c end end end
-local function text(p,size,value)local t=p:CreateFontString(nil,'OVERLAY');t:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',size);t:SetTextColor(.15,.09,.035);t:SetText(value or'');return t end
-local function tex(p,path,layer)local t=p:CreateTexture(nil,layer or'ARTWORK');t:SetTexture(AS..path);return t end
+local function text(p,size,value)local t=p:CreateFontString(nil,'OVERLAY');ns.UIStyle.SetFont(t,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',size);ns.UIStyle.Text(t,"ink",.15,.09,.035);t:SetText(value or'');return t end
+local function tex(p,path,layer)local t=p:CreateTexture(nil,layer or'ARTWORK');ns.UIStyle.Asset(t,AS..path);return t end
 local function icon(id)local fn=C_Item and C_Item.GetItemIconByID or GetItemIcon;return fn and fn(id)or'Interface\\Icons\\INV_Misc_Book_09'end
 local function now()return type(GetTime)=='function'and GetTime()or 0 end
 local function invalidate()if ns.StepWork99 then ns.StepWork99.value=nil end end
@@ -9485,14 +9915,14 @@ local function setFarmFont(label,regularSize,compactPixels,pixelUnit,expansion)
  local font,currentSize,flags=label:GetFont()
  local compactSize=math.min(regularSize,compactPixels*pixelUnit)
  local size=compactSize+(regularSize-compactSize)*expansion
- if math.abs(currentSize-size)>.01 then label:SetFont(font,size,flags) end
+ if math.abs(currentSize-size)>.01 then ns.UIStyle.SetFont(label,font,size,flags) end
 end
 
 local function farmCream(parent,role)
  local frame=CreateFrame("Frame",nil,parent)
  frame.gfFarmRole=role;frame:EnableMouse(false)
  local cream=frame:CreateTexture(nil,"BACKGROUND")
- cream:SetAllPoints();cream:SetColorTexture(.98,.90,.73,.88)
+ cream:SetAllPoints();ns.UIStyle.Fill(cream,"raised",.98,.90,.73,.88)
  N.BronzeRectangle(frame,1)
  return frame
 end
@@ -9539,7 +9969,7 @@ local function farmList(parent,changed)
    rail:SetWidth(16*unit)
    if rail.track then rail.track:SetWidth(3*unit)end
    local thumb=rail.GetThumbTexture and rail:GetThumbTexture()
-   if thumb then thumb:SetSize(12*unit,12*unit)end
+   if thumb then thumb:SetSize((ns.UIStyle.IsForever()and 8 or 12)*unit,(ns.UIStyle.IsForever()and 23 or 12)*unit)end
   end
   for i,button in ipairs(pair)do
    button:SetShown(cap>0)
@@ -9556,6 +9986,9 @@ local function farmList(parent,changed)
 end
 
 local function tooltip(widget,title,detail,material,anchor)
+ if not material then
+  N.ShowInfoTooltip(widget,title..(detail and detail~=''and('\n'..detail)or''),anchor or'ANCHOR_RIGHT');return
+ end
  if not GameTooltip then return end
  GameTooltip:SetOwner(widget,anchor or "ANCHOR_RIGHT")
  if not ns.SetNativeItemTooltip(GameTooltip,material and(material.itemLink or material.id))then
@@ -9565,7 +9998,7 @@ local function tooltip(widget,title,detail,material,anchor)
  if detail and detail~=""then GameTooltip:AddLine(detail,1,.9,.7,true)end
  GameTooltip:Show()
 end
-local function hideTip()if GameTooltip then GameTooltip:Hide()end end
+local function hideTip()N.HideInfoTooltip();if GameTooltip then GameTooltip:Hide()end end
 
 local function buildResource(parent)
  local button=CreateFrame("Button",nil,parent)
@@ -9574,7 +10007,7 @@ local function buildResource(parent)
  button.tick=button:CreateTexture(nil,"OVERLAY")
  button.tick:SetPoint("BOTTOMRIGHT",button.icon,"BOTTOMRIGHT",4,-2);button.tick:SetSize(17,17)
  button.tick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
- button.wash=button:CreateTexture(nil,"BACKGROUND");button.wash:SetAllPoints();button.wash:SetColorTexture(.03,.43,.38,.20)
+ button.wash=button:CreateTexture(nil,"BACKGROUND");button.wash:SetAllPoints();ns.UIStyle.Fill(button.wash,"activeWash",.03,.43,.38,.20)
  button.label=text(button,14);button.label:SetJustifyH("CENTER");button.label:SetJustifyV("TOP");button.label:SetWordWrap(true)
  button:SetScript("OnClick",function(self)
   if self.informational then ns.HandleItemChatClick(self.material and(self.material.itemLink or self.material.id));return end
@@ -9607,7 +10040,7 @@ local function fillResource(tile,m,height,unit,selected,choices,compatible,famil
  tile.icon:SetTexture(entry and entry.icon or icon(iconID));tile.icon:SetSize(36*unit,36*unit)
  tile.icon:ClearAllPoints();tile.icon:SetPoint("TOP",0,-4*unit)
  local font,_,flags=tile.label:GetFont()
- tile.label:SetFont(font,((tile.isByproduct or #m.name>=18 or m.name=="Engineering Parts")and 12 or 14)*unit,flags)
+ ns.UIStyle.SetFont(tile.label,font,((tile.isByproduct or #m.name>=18 or m.name=="Engineering Parts")and 12 or 14)*unit,flags)
  tile.label:ClearAllPoints();tile.label:SetPoint("TOPLEFT",3*unit,-43*unit);tile.label:SetPoint("TOPRIGHT",-3*unit,-43*unit)
  tile.label:SetText(m.displayName or m.name);tile.label:SetHeight(math.max(1,height-47*unit))
  tile.wash:SetShown(checked);tile.tick:SetShown(checked);tile:SetAlpha(faded and .44 or 1)
@@ -9694,7 +10127,7 @@ function R.Open()
   local empty=text(results,13);empty:SetWordWrap(true)
   B.selectedCard,B.activeCard,B.activeHeader=selection,active,activeHeader
   B.selectedCounter,B.status=selectedCounter,message
-  B.limitLabel=text(selection,10,"Max 4 materials per route");B.limitLabel:SetTextColor(.43,.34,.22);B.limitLabel:Hide()
+  B.limitLabel=text(selection,10,"Max 4 materials per route");ns.UIStyle.Text(B.limitLabel,"mutedInk",.43,.34,.22);B.limitLabel:Hide()
   B.routeSummary=text(popup,13);B.routeSummary:SetWordWrap(true);B.routeSummary:SetJustifyH("LEFT")
   B.routeStatus=text(popup,13);B.routeStatus:SetWordWrap(true);B.routeStatus:SetJustifyH("LEFT")
   local menuHost=CreateFrame("Frame",nil,f);menuHost:SetFrameStrata("TOOLTIP");menuHost:Hide()
@@ -9704,11 +10137,11 @@ function R.Open()
   menuHost:HookScript("OnShow",function()menuDismiss:Show()end)
   menuHost:HookScript("OnHide",function()menuDismiss:Hide()end)
   local menu,options,syncMenu=farmList(menuHost);menu:SetAllPoints(menuHost)
-  local menuBase=menu:CreateTexture(nil,"BACKGROUND");menuBase:SetAllPoints();menuBase:SetColorTexture(.20,.11,.051,1);N.BronzeRectangle(menu)
+  local menuBase=menu:CreateTexture(nil,"BACKGROUND");menuBase:SetAllPoints();ns.UIStyle.Fill(menuBase,"brownLow",.20,.11,.051,1);N.BronzeRectangle(menu)
   local menuButtons={}
   local yieldPanel=CreateFrame("Frame",nil,f);yieldPanel:SetFrameStrata("TOOLTIP");yieldPanel:EnableMouse(true);yieldPanel:SetClampedToScreen(true);yieldPanel:Hide()
-  local yieldBase=yieldPanel:CreateTexture(nil,"BACKGROUND");yieldBase:SetAllPoints();yieldBase:SetColorTexture(.20,.11,.051,1);N.BronzeRectangle(yieldPanel)
-  local yieldTitle=text(yieldPanel,14);yieldTitle:SetTextColor(.98,.85,.62);yieldTitle:SetJustifyH("LEFT")
+  local yieldBase=yieldPanel:CreateTexture(nil,"BACKGROUND");yieldBase:SetAllPoints();ns.UIStyle.Fill(yieldBase,"brownLow",.20,.11,.051,1);N.BronzeRectangle(yieldPanel)
+  local yieldTitle=text(yieldPanel,14);ns.UIStyle.Text(yieldTitle,"text",.98,.85,.62);yieldTitle:SetJustifyH("LEFT")
   local yieldTiles={}
   function B.CloseYields()yieldPanel.anchor=nil;yieldPanel:Hide()end
   local function context()
@@ -9806,7 +10239,7 @@ function R.Open()
    farmPlace(yieldTitle,yieldPanel,10*unit,8*unit,width-20*unit,20*unit);yieldTitle:SetText(R.ByproductTitle(anchor.material))
    for i,m in ipairs(list)do
     local tile=yieldTiles[i]
-    if not tile then tile=buildResource(yieldPanel);tile.isByproduct=true;tile.label:SetTextColor(.98,.90,.73);yieldTiles[i]=tile end
+    if not tile then tile=buildResource(yieldPanel);tile.isByproduct=true;ns.UIStyle.Text(tile.label,"text",.98,.90,.73);yieldTiles[i]=tile end
     tile.informational=R.IsInformationalYield and R.IsInformationalYield(anchor.material,m)or false
     fillResource(tile,m,tileHeight,unit,B.selected,B.choices,B.compatible)
     local help=R.InformationalYieldNote and R.InformationalYieldNote(anchor.material,m)
@@ -9881,6 +10314,10 @@ function R.Open()
   end
   local function routeLayout(recommendation,width,mapCap,sideBySide)
    local unit=B.routeUnit;local pad=8*unit
+   local title=recommendation.rank..'. '..recommendation.choice.reference.zone..(recommendation.rank==1 and' - Recommended'or'')
+   setFarmFont(B.measure,14,12,unit,B.routeFontExpansion or 0)
+   B.measure:SetWidth(math.max(unit,width-36*unit));B.measure:SetText(title)
+   local headerHeight=math.max(29*unit,B.measure:GetStringHeight()+12*unit)
    local art=ns.ForeverFacts.maps[recommendation.choice.reference.zone]
    local selectedPreview=not recommendation.choice.reference.compiledCircuit or B.focusedRoute==recommendation
    local mapHeight=art and selectedPreview and math.min(mapCap,(width-2*pad)*683/1024)or 0
@@ -9888,11 +10325,11 @@ function R.Open()
    local label=recommendation.reason
    if not art then label=label.." Map preview unavailable." end
    local textWidth=width-2*pad-(sideBySide and mapHeight>0 and(mapWidth+pad)or 0)
-   B.measure:SetFont(AS.."Naowh.ttf",12*unit,"");B.measure:SetWidth(textWidth);B.measure:SetText(label)
+   ns.UIStyle.SetFont(B.measure,AS.."Naowh.ttf",12*unit,"");B.measure:SetWidth(textWidth);B.measure:SetText(label)
    local textHeight=math.max(16*unit,B.measure:GetStringHeight())
    local bodyHeight=sideBySide and math.max(mapHeight,textHeight+8*unit+29*unit)
     or mapHeight+(mapHeight>0 and pad or 0)+textHeight+8*unit+29*unit
-   return {height=29*unit+pad+bodyHeight+pad,sideBySide=sideBySide,textWidth=textWidth,
+   return {height=headerHeight+pad+bodyHeight+pad,headerHeight=headerHeight,title=title,sideBySide=sideBySide,textWidth=textWidth,
     mapHeight=mapHeight,mapWidth=mapWidth,text=label,textHeight=textHeight,pad=pad}
   end
   local function drawRouteDetail(card,entry)
@@ -9905,12 +10342,12 @@ function R.Open()
    end
    card.header.recommendation=entry.recommendation
    card.header.arrow:SetRotation(B.focusedRoute==entry.recommendation and -math.pi/2 or 0)
-   card.header.label:SetText(entry.recommendation.rank..". "..ref.zone..(entry.recommendation.rank==1 and " - Recommended"or ""))
+   card.header.label:SetText(layout.title);card.header.label:SetWordWrap(true)
    setFarmFont(card.header.label,14,12,unit,B.routeFontExpansion)
-   farmPlace(card.header,card,0,0,entry.width,29*unit)
+   farmPlace(card.header,card,0,0,entry.width,layout.headerHeight)
    if layout.mapHeight>0 then
     local art=ns.ForeverFacts.maps[ref.zone];local w=layout.mapWidth
-     farmPlace(card.plot,card,layout.sideBySide and pad or(entry.width-w)/2,29*unit+pad,w,layout.mapHeight);card.plot:Show()
+     farmPlace(card.plot,card,layout.sideBySide and pad or(entry.width-w)/2,layout.headerHeight+pad,w,layout.mapHeight);card.plot:Show()
     card.map:SetTexture(art.path);card.map:SetTexCoord(0,art.u,0,art.v)
     for _,line in ipairs(card.lines)do line:Hide()end
     card.dot:SetShown(#ref.points==1)
@@ -9926,9 +10363,9 @@ function R.Open()
     if R.DrawReviewedCircuit then R.DrawReviewedCircuit(card,ref,w,layout.mapHeight) end
     B.counters.maps=B.counters.maps+1
    else card.plot:Hide()end
-   local y=29*unit+pad+(not layout.sideBySide and(layout.mapHeight+(layout.mapHeight>0 and pad or 0))or 0)
+   local y=layout.headerHeight+pad+(not layout.sideBySide and(layout.mapHeight+(layout.mapHeight>0 and pad or 0))or 0)
    local x=pad+(layout.sideBySide and layout.mapHeight>0 and(layout.mapWidth+pad)or 0)
-   card.description:SetFont(AS.."Naowh.ttf",12*unit,"");card.description:SetText(layout.text)
+   ns.UIStyle.SetFont(card.description,AS.."Naowh.ttf",12*unit,"");card.description:SetText(layout.text)
    farmPlace(card.description,card,x,y,layout.textWidth,layout.textHeight)
    farmPlace(card.start,card,x,y+layout.textHeight+8*unit,math.min(layout.textWidth,140*unit),29*unit)
    card.start.label:SetText("Start Route");card.start:Show();card:Show()
@@ -9954,11 +10391,11 @@ function R.Open()
    B.routeFontExpansion=math.max(0,math.min(1,(designWidth-400)/80))
    local inset,gap=14*unit,10*unit;local width=popup:GetWidth()-2*inset-24*unit
    local header=(N.HeaderSize and N.HeaderSize(popup)or 40*unit)+10*unit
-   B.routeSummary:SetFont(AS.."Naowh.ttf",13*unit,"");B.routeSummary:SetWidth(width)
+   ns.UIStyle.SetFont(B.routeSummary,AS.."Naowh.ttf",13*unit,"");B.routeSummary:SetWidth(width)
    B.routeSummary:SetText("Routes for "..table.concat(B.routeSelectionNames or{},", "))
    local summaryHeight=math.max(22*unit,B.routeSummary:GetStringHeight()+3*unit)
    farmPlace(B.routeSummary,popup,inset,header,width,summaryHeight)
-   B.routeStatus:SetFont(AS.."Naowh.ttf",13*unit,"");B.routeStatus:SetWidth(width)
+   ns.UIStyle.SetFont(B.routeStatus,AS.."Naowh.ttf",13*unit,"");B.routeStatus:SetWidth(width)
    B.routeStatus:SetText(B.routeError or(#B.recommendations==0 and "Edit your selection to compare other materials."or ns.CompiledRoutes and "Choose a route. Combat access and harvest reach are unverified."or "Choose a route, or edit your selection."))
    local statusHeight=math.max(22*unit,B.routeStatus:GetStringHeight()+3*unit)
    local footerTop=popup:GetHeight()-14*unit-29*unit-statusHeight-7*unit
@@ -9975,7 +10412,7 @@ function R.Open()
    local columns=not B.focusedRoute and designWidth>=620 and 2 or 1
    local cardWidth=(width-(columns-1)*gap)/columns
    local shortlist=B.focusedRoute and{B.focusedRoute}or B.recommendations
-   local sideBySide=not B.focusedRoute and columns==1
+   local sideBySide=not B.focusedRoute and columns==1 and designWidth>=400
    local mapCap
    if B.focusedRoute then mapCap=math.max(72*unit,math.min(360*unit,matches:GetHeight()-118*unit))
    elseif columns==2 then mapCap=math.max(72*unit,math.min(160*unit,(matches:GetHeight()-gap)/2-118*unit))
@@ -10142,8 +10579,8 @@ function R.Open()
    options:SetSize(width,math.max(1,#entries*32*unit+8*unit))
    for i,entry in ipairs(entries)do
     local button=menuButtons[i]
-    if not button then button=N.PlainButton(options,"",width,nil,true);button.label:SetTextColor(.98,.85,.62);menuButtons[i]=button end
-    button.label:SetText(entry.label);button.label:SetFont(AS.."Naowh.ttf",14*unit,"");button.label:SetJustifyH("LEFT");button.label:SetWordWrap(false)
+    if not button then button=N.PlainButton(options,"",width,nil,true);ns.UIStyle.Text(button.label,"text",.98,.85,.62);menuButtons[i]=button end
+    button.label:SetText(entry.label);ns.UIStyle.SetFont(button.label,AS.."Naowh.ttf",14*unit,"");button.label:SetJustifyH("LEFT");button.label:SetWordWrap(false)
     button.label:ClearAllPoints();button.label:SetPoint("LEFT",button,"LEFT",8*unit,0);button.label:SetPoint("RIGHT",button,"RIGHT",-8*unit,0)
     button:SetScript("OnClick",function()hideTip();menuHost:Hide();selectValue(entry.value);if not preserveContext then changeContext()end end)
     farmPlace(button,options,4*unit,(4+(i-1)*32)*unit,width-24*unit,30*unit);button:Show()
@@ -10257,7 +10694,7 @@ function R.Open()
    farmPlace(selection,f,inset,selectionTop,footerWidth,44*unit)
    selectedCounter:SetText(#B.selected.."/4 selected")
    farmPlace(selectedCounter,selection,footerWidth-112*unit,5*unit,104*unit,22*unit)
-   B.limitLabel:SetFont(AS.."Naowh.ttf",10*unit,"");B.limitLabel:SetShown(#B.selected>=4)
+   ns.UIStyle.SetFont(B.limitLabel,AS.."Naowh.ttf",10*unit,"");B.limitLabel:SetShown(#B.selected>=4)
    farmPlace(B.limitLabel,selection,footerWidth-160*unit,27*unit,152*unit,13*unit)
    farmPlace(selectionEmpty,selection,8*unit,10*unit,footerWidth-116*unit,24*unit);selectionEmpty:SetShown(#B.selected==0)
    local traySize=math.min(26*unit,math.max(16*unit,(footerWidth-176*unit)/math.max(4,#B.selected)))
@@ -10273,7 +10710,7 @@ function R.Open()
     end
     button.material=m;button.icon:SetTexture(icon(m.id))
     farmPlace(button,selection,8*unit+(i-1)*(traySize+6*unit),(44*unit-traySize)/2,traySize,traySize)
-    button.removeMark:SetFont(AS.."Naowh.ttf",12*unit,"");button.removeMark:SetSize(12*unit,12*unit);button:Show()
+    ns.UIStyle.SetFont(button.removeMark,AS.."Naowh.ttf",12*unit,"");button.removeMark:SetSize(12*unit,12*unit);button:Show()
    end
    for i=#B.selected+1,#B.tray do B.tray[i]:Hide()end
    local contentTop=header
@@ -10367,7 +10804,7 @@ end
 local function clickThrough()
  local r=N.root;if not r then return end
  if N.frame then N.frame:EnableMouse(false)end;r:EnableMouse(false)
- if r.headerDrag and r.wood then r.headerDrag:ClearAllPoints();r.headerDrag:SetAllPoints(r.wood)end
+ if r.headerDrag and r.wood and not ns.UIStyle.IsForever()then r.headerDrag:ClearAllPoints();r.headerDrag:SetAllPoints(r.wood)end
  -- Keep panel surfaces and their children interactive while the transparent header gap passes through.
  for _,p in ipairs(r.panels or{})do p:EnableMouse(true)end
 end
@@ -10382,7 +10819,7 @@ end)(ADDON,GF)
 local _,ns=...;local N,W,E,U,F,M=ns.NormalUI,ns.WindowWorkflow,ns.SharedExplorer,ns.SharedUI,ns.FarmingPlanner,ns.KnownNodePins
 local AS='Interface\\AddOns\\GrindingForever\\Media\\'
 local function read(fn,...)if type(fn)=='function'then local ok,a,b,c,d,e,f,g,h,i,j,k,l,m=pcall(fn,...);if ok then return a,b,c,d,e,f,g,h,i,j,k,l,m end end end
-local function text(p,size,value)local t=p:CreateFontString(nil,'OVERLAY');t:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',size);t:SetTextColor(.15,.09,.035);t:SetText(value or'');return t end
+local function text(p,size,value)local t=p:CreateFontString(nil,'OVERLAY');ns.UIStyle.SetFont(t,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',size);ns.UIStyle.Text(t,"ink",.15,.09,.035);t:SetText(value or'');return t end
 local function db()return ns.Forever and ns.Forever.db or GrindingForeverAnniversaryCharacterDB or ns.db end
 local V={pins={},boss=nil,class='All Classes'};ns.MapControls99=V
 function V.Mode()
@@ -10563,7 +11000,7 @@ function V.RenderBatch()
  if V.Mode()~='Both'and V.Mode()~='World Map'then V.pending=nil;return end
  local canvas,points,width,height,count=batch.canvas,batch.points,batch.width,batch.height,batch.count
  for i=batch.cursor,math.min(count,batch.cursor+19)do local v=points[i];local p=V.pins[i]
-  if not p then p=CreateFrame('Button',nil,canvas);p:SetSize(13,13);p.icon=p:CreateTexture(nil,'ARTWORK');p.icon:SetAllPoints();p:SetAlpha(.8);p:SetScript('OnEnter',function(self)if GameTooltip then GameTooltip:SetOwner(self,'ANCHOR_RIGHT');GameTooltip:AddLine(self.node.name or self.node.kind,1,.82,.3);GameTooltip:AddLine(self.node.evidence or 'Known gathering location; possible spawn.',.3,.85,.8,true);if self.node.source then GameTooltip:AddLine(self.node.source,.7,.7,.7,true)end;GameTooltip:Show()end end);p:SetScript('OnLeave',function()if GameTooltip then GameTooltip:Hide()end end);V.pins[i]=p end
+  if not p then p=CreateFrame('Button',nil,canvas);p:SetSize(13,13);p.icon=p:CreateTexture(nil,'ARTWORK');p.icon:SetAllPoints();p:SetAlpha(.8);p:SetScript('OnEnter',function(self)if GameTooltip then GameTooltip:SetOwner(self,'ANCHOR_RIGHT');GameTooltip:AddLine(self.node.name or self.node.kind,1,.82,.3);ns.UIStyle.TooltipLine(GameTooltip,self.node.evidence or 'Known gathering location; possible spawn.','info',.3,.85,.8,true);if self.node.source then GameTooltip:AddLine(self.node.source,.7,.7,.7,true)end;GameTooltip:Show()end end);p:SetScript('OnLeave',function()if GameTooltip then GameTooltip:Hide()end end);V.pins[i]=p end
   p:SetParent(canvas);p:SetFrameLevel(canvas:GetFrameLevel()+8);p.node=v;p.icon:SetTexture(read(C_Item and C_Item.GetItemIconByID or GetItemIcon,v.item)or(v.kind=='Fishing'and'Interface\\Icons\\Trade_Fishing'or'Interface\\Icons\\Trade_Mining'));p:ClearAllPoints();p:SetPoint('CENTER',canvas,'TOPLEFT',v.x*width/100,-v.y*height/100);p:Show()
  end
  batch.cursor=batch.cursor+20;if batch.cursor>count then for i=count+1,#V.pins do V.pins[i]:Hide()end;V.pending=nil end
@@ -10593,7 +11030,7 @@ end
 local originalSources=N.root and N.root.sourceButton:GetScript('OnClick');local originalProfessions=N.root and N.root.professionButton:GetScript('OnClick')
 local function dropdown(anchor,values,callback)
  if V.menu then V.menu:Hide()end
- if not V.menu then V.menu=CreateFrame('Frame',nil,UIParent,'BackdropTemplate');V.menu.buttons={};V.menu:SetBackdrop({bgFile='Interface/Buttons/WHITE8X8'});V.menu:SetBackdropColor(.04,.035,.02,1);N.BronzeRectangle(V.menu,2);V.menu:SetClampedToScreen(true);V.menu:SetFrameStrata('TOOLTIP')end
+ if not V.menu then V.menu=CreateFrame('Frame',nil,UIParent,'BackdropTemplate');V.menu.buttons={};V.menu:SetBackdrop({bgFile='Interface/Buttons/WHITE8X8'});V.menu:SetBackdropColor(ns.UIStyle.Color("menu",.04,.035,.02,1));N.BronzeRectangle(V.menu,2);V.menu:SetClampedToScreen(true);V.menu:SetFrameStrata('TOOLTIP')end
  local f=V.menu;f:SetFrameLevel(N.root:GetFrameLevel()+280);f:ClearAllPoints();f:SetPoint('TOPLEFT',anchor,'BOTTOMLEFT',0,-3);f:SetSize(330,#values*30+12)
  for i,v in ipairs(values)do local b=f.buttons[i];if not b then b=N.MakeButton(f,'',314,function()end);f.buttons[i]=b end;b:SetSize(314,28);b:ClearAllPoints();b:SetPoint('TOPLEFT',f,'TOPLEFT',8,-6-(i-1)*30);b.label:SetText(v.name);b:SetScript('OnClick',function()callback(v);f:Hide()end);b:Show()end
  for i=#values+1,#f.buttons do f.buttons[i]:Hide()end;f:Show()
@@ -10770,9 +11207,9 @@ end
 local D={};ns.Review100=D
 function D.Menu(anchor,values,callback)
  if V.menu then V.menu:Hide()end
- if not D.menu then local f=CreateFrame('Frame',nil,UIParent,'BackdropTemplate');D.menu=f;f:SetBackdrop({bgFile='Interface/Buttons/WHITE8X8'});f:SetBackdropColor(.025,.02,.01,1);N.BronzeRectangle(f,2);f:SetFrameStrata('TOOLTIP');f:SetClampedToScreen(true);f.buttons={};local scroll=CreateFrame('ScrollFrame',nil,f);f.scroll=scroll;scroll:SetPoint('TOPLEFT',6,-6);scroll:SetPoint('BOTTOMRIGHT',-6,6);scroll:SetClipsChildren(true);scroll:EnableMouseWheel(true);f.body=CreateFrame('Frame',nil,scroll);scroll:SetScrollChild(f.body);scroll:SetScript('OnMouseWheel',function(_,d)scroll:SetVerticalScroll(math.max(0,math.min(math.max(0,f.body:GetHeight()-scroll:GetHeight()),(scroll:GetVerticalScroll()or 0)-d*27)))end)end
+ if not D.menu then local f=CreateFrame('Frame',nil,UIParent,'BackdropTemplate');D.menu=f;f:SetBackdrop({bgFile='Interface/Buttons/WHITE8X8'});f:SetBackdropColor(ns.UIStyle.Color("menu",.025,.02,.01,1));N.BronzeRectangle(f,2);f:SetFrameStrata('TOOLTIP');f:SetClampedToScreen(true);f.buttons={};local scroll=CreateFrame('ScrollFrame',nil,f);f.scroll=scroll;scroll:SetPoint('TOPLEFT',6,-6);scroll:SetPoint('BOTTOMRIGHT',-6,6);scroll:SetClipsChildren(true);scroll:EnableMouseWheel(true);f.body=CreateFrame('Frame',nil,scroll);scroll:SetScrollChild(f.body);scroll:SetScript('OnMouseWheel',function(_,d)scroll:SetVerticalScroll(math.max(0,math.min(math.max(0,f.body:GetHeight()-scroll:GetHeight()),(scroll:GetVerticalScroll()or 0)-d*27)))end)end
  local f=D.menu;local scale=read(N.root.GetEffectiveScale,N.root)or read(N.root.GetScale,N.root)or 1;local parent=read(UIParent.GetEffectiveScale,UIParent)or 1;f:SetScale(scale/parent);f:SetFrameLevel(N.root:GetFrameLevel()+350);f:ClearAllPoints();f:SetPoint('TOPLEFT',anchor,'BOTTOMLEFT',0,-2);local width=math.max(180,anchor:GetWidth());f:SetSize(width,math.min(290,#values*27+12));f.body:SetSize(width-12,math.max(1,#values*27));f.scroll:SetVerticalScroll(0)
- for i,row in ipairs(values)do local b=f.buttons[i];if not b then b=CreateFrame('Button',nil,f.body);b.label=b:CreateFontString(nil,'OVERLAY');b.label:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',17);b.label:SetTextColor(.94,.78,.42);b.label:SetPoint('LEFT',8,0);b.label:SetPoint('RIGHT',-8,0);b.label:SetJustifyH('LEFT');b.highlight=b:CreateTexture(nil,'BACKGROUND');b.highlight:SetAllPoints();b.highlight:SetColorTexture(.45,.36,.16,.4);b:SetScript('OnEnter',function(self)self.highlight:Show()end);b:SetScript('OnLeave',function(self)self.highlight:SetShown(self.selected)end);f.buttons[i]=b end;b:ClearAllPoints();b:SetPoint('TOPLEFT',f.body,'TOPLEFT',0,-(i-1)*27);b:SetSize(width-12,27);b.label:SetText(row.name);b.selected=row.selected;b.highlight:SetShown(row.selected==true);b:SetScript('OnClick',function()f:Hide();callback(row)end);b:Show()end
+ for i,row in ipairs(values)do local b=f.buttons[i];if not b then b=CreateFrame('Button',nil,f.body);b.label=b:CreateFontString(nil,'OVERLAY');ns.UIStyle.SetFont(b.label,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',17);ns.UIStyle.Text(b.label,"text",.94,.78,.42);b.label:SetPoint('LEFT',8,0);b.label:SetPoint('RIGHT',-8,0);b.label:SetJustifyH('LEFT');b.highlight=b:CreateTexture(nil,'BACKGROUND');b.highlight:SetAllPoints();ns.UIStyle.Fill(b.highlight,"activeWash",.45,.36,.16,.4);b:SetScript('OnEnter',function(self)self.highlight:Show()end);b:SetScript('OnLeave',function(self)self.highlight:SetShown(self.selected)end);f.buttons[i]=b end;b:ClearAllPoints();b:SetPoint('TOPLEFT',f.body,'TOPLEFT',0,-(i-1)*27);b:SetSize(width-12,27);b.label:SetText(row.name);b.selected=row.selected;b.highlight:SetShown(row.selected==true);b:SetScript('OnClick',function()f:Hide();callback(row)end);b:Show()end
  for i=#values+1,#f.buttons do f.buttons[i]:Hide()end;f:Show();V.menu=f
 end
 local raids={'molten','onyxia','blackwing','ahnqiraj','zulaman','zulgurub','karazhan','gruul','magtheridon','serpentshrine','tempestkeeptempestkeep','theeye','hyjal','blacktemple','sunwell','barrowdeeps','naxxramas'}
@@ -11971,13 +12408,13 @@ local function sync()
 
   local title = N.MakeText(f, 15, "Background opacity", false)
   title:SetPoint("BOTTOMLEFT", slider, "TOPLEFT", 0, 1)
-  title:SetTextColor(.94, .82, .55)
+  ns.UIStyle.Text(title,"text",.94, .82, .55)
   slider.valueLabel = N.MakeText(f, 15, "", false)
   slider.valueLabel:SetPoint("BOTTOMRIGHT", slider, "TOPRIGHT", 0, 1)
-  slider.valueLabel:SetTextColor(.94, .82, .55)
+  ns.UIStyle.Text(slider.valueLabel,"text",.94, .82, .55)
   local scope = N.MakeText(f, 12, "Header woodgrain and parchment", false)
   scope:SetPoint("TOPLEFT", slider, "BOTTOMLEFT", 0, 0)
-  scope:SetTextColor(.80, .67, .45)
+  ns.UIStyle.Text(scope,"muted",.80, .67, .45)
   slider:SetScript("OnValueChanged", function(self, percent)
    if not self.syncing then
     self.valueLabel:SetText(N.SetBackgroundOpacity(percent) .. "%")
@@ -11991,6 +12428,7 @@ local function sync()
   slider.syncing = false
  end
  slider.valueLabel:SetText(opacity .. "%")
+ slider:SetWidth(f:GetWidth()-36*N.PixelSize(f,1))
 
  local toggle=K.worldNodesCheck
  if not toggle then
@@ -12005,6 +12443,7 @@ local function sync()
   end)
  end
  toggle:SetCheckedVisual(V.Mode()=='World Map')
+ toggle:SetWidth(f:GetWidth()-36*N.PixelSize(f,1))
  if M.button then M.button:Hide()end
 end
 local settings=K.Settings
@@ -13310,21 +13749,20 @@ local function clusters(rows,width,height,wanted,cell)
 end
 F.ResourceDisplayClusters=clusters
 local function hover(self)
- local node=self.node;if not node or not GameTooltip then return end
- GameTooltip:SetOwner(self,'ANCHOR_RIGHT')
- GameTooltip:AddLine(node.typeCount==1 and node.typeCounts[1].name or'Gathering locations',1,.82,.3)
- GameTooltip:AddLine(node.locationCount..(node.locationCount==1 and' recorded location'or' recorded locations'),.9,.85,.7,true)
- for _,row in ipairs(node.typeCounts)do GameTooltip:AddLine(row.name..(row.count>1 and(' - '..row.count)or''),.9,.85,.7,true)end
- if node.possible then GameTooltip:AddLine('Possible spawn locations; active presence is unknown.',.7,.8,.75,true)end
- if node.approach then GameTooltip:AddLine('Player approach position; exact node center is unknown.',.7,.8,.75,true)end
- GameTooltip:Show()
+ local node=self.node;if not node then return end
+ local lines={node.typeCount==1 and node.typeCounts[1].name or'Gathering locations',
+  node.locationCount..(node.locationCount==1 and' recorded location'or' recorded locations')}
+ for _,row in ipairs(node.typeCounts)do lines[#lines+1]=row.name..(row.count>1 and(' - '..row.count)or'')end
+ if node.possible then lines[#lines+1]='Possible spawn locations; active presence is unknown.'end
+ if node.approach then lines[#lines+1]='Player approach position; exact node center is unknown.'end
+ N.ShowInfoTooltip(self,table.concat(lines,'\n'),'ANCHOR_RIGHT')
 end
 local function buildPin(parent,layer)
  local pin=CreateFrame('Button',nil,parent);pin.coveragePin=true;pin:SetSize(13,13)
  pin.icon=parent:CreateTexture(nil,layer or'ARTWORK');pin.ring=parent:CreateTexture(nil,layer or'ARTWORK')
  pin.ring:SetTexture('Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight')
- pin.countLabel=parent:CreateFontString(nil,layer or'OVERLAY');pin.countLabel:SetFont('Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',11,'OUTLINE');pin.countLabel:SetTextColor(1,.9,.6)
- pin:SetScript('OnEnter',hover);pin:SetScript('OnLeave',function()if GameTooltip then GameTooltip:Hide()end end)
+ pin.countLabel=parent:CreateFontString(nil,layer or'OVERLAY');ns.UIStyle.SetFont(pin.countLabel,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',11,'OUTLINE');pin.countLabel:SetTextColor(1,.9,.6)
+ pin:SetScript('OnEnter',hover);pin:SetScript('OnLeave',function(self)N.HideInfoTooltip(self)end)
  return pin
 end
 local function hidePin(pin)pin:Hide();if pin.icon then pin.icon:Hide()end;if pin.ring then pin.ring:Hide()end;if pin.countLabel then pin.countLabel:Hide()end end

@@ -1,5 +1,6 @@
 local _, ns = ...
 local N, W, E = ns.NormalUI, ns.WindowWorkflow, ns.Forever
+local S = ns.UIStyle
 N.fieldGuideMinimumHeight = 560
 local Showcase = ns.UI.Showcase
 local panel, recipeButton, farmButton, dungeonButton
@@ -214,22 +215,22 @@ local function showRecipes()
     local preparation,publishedContext
     local function px(n) return N.PixelSize(panel,n) end
     local function font(text,size,dark)
-        text:SetFont(face,px(size),"")
-        if dark then text:SetTextColor(.12,.07,.03,1)
-        else text:SetTextColor(245/255,223/255,174/255,1) end
+        S.SetFont(text,face,px(size),"")
+        if dark then S.Text(text,"ink",.12,.07,.03,1)
+        else S.Text(text,"text",245/255,223/255,174/255,1) end
         text:SetJustifyH("LEFT"); text:SetWordWrap(true)
     end
     local search=CreateFrame("EditBox",nil,panel)
     search:SetAutoFocus(false); search:SetTextInsets(7,7,0,0); search:SetText("")
     local searchFill=search:CreateTexture(nil,"BACKGROUND")
-    searchFill:SetAllPoints();searchFill:SetColorTexture(.12,.07,.03,.98)
+    searchFill:SetAllPoints();S.Fill(searchFill,"surface",.12,.07,.03,.98)
     N.BronzeRectangle(search,1)
     local placeholder=N.MakeText(search,13,"Search recipes or items",true)
     placeholder:SetPoint("LEFT",search,"LEFT",7,0);placeholder:SetAlpha(.8)
     local searchClear=N.WoodButton(panel,"×",26,function() search:SetText(""); if refresh then refresh() end end)
     local filterFrame=CreateFrame("Frame",nil,panel)
     local filterCream=filterFrame:CreateTexture(nil,"BACKGROUND")
-    filterCream:SetAllPoints();filterCream:SetColorTexture(.98,.90,.73,.88)
+    filterCream:SetAllPoints();S.Fill(filterCream,"raised",.98,.90,.73,.88)
     N.BronzeRectangle(filterFrame,1)
     local professionButton=N.WoodButton(filterFrame,"All professions",200)
     local locationButton=N.WoodButton(filterFrame,"All locations",200)
@@ -252,7 +253,7 @@ local function showRecipes()
     local categoryBodies,categorySpans={},{}
     local detail=CreateFrame("Frame",nil,content)
     detail.cream=detail:CreateTexture(nil,"BACKGROUND")
-    detail.cream:SetAllPoints();detail.cream:SetColorTexture(.98,.90,.73,.88)
+    detail.cream:SetAllPoints();S.Fill(detail.cream,"raised",.98,.90,.73,.88)
     N.BronzeRectangle(detail,1)
     detail.nodes={};detail:Hide()
     local measure=N.MakeText(content,14,"",true);measure:Hide()
@@ -435,12 +436,12 @@ local function showRecipes()
     local function fitLabel(button, label, size, inset)
         local font, _, flags = button.label:GetFont()
         local physicalMin = N.PixelSize(button, 11)
-        button.label:SetFont(font, math.max(physicalMin, size), flags)
+        S.SetFont(button.label,font,math.max(physicalMin,size),flags)
         button.label:SetText(label)
         local estimate = button.label.GetUnboundedStringWidth and button.label:GetUnboundedStringWidth() or button.label:GetStringWidth()
         local maxWidth = math.max(1, button:GetWidth() - inset)
         if estimate and estimate > maxWidth then
-            button.label:SetFont(font, math.max(physicalMin, size * maxWidth / estimate), flags)
+            S.SetFont(button.label,font,math.max(physicalMin,size*maxWidth/estimate),flags)
         end
     end
 
@@ -459,7 +460,7 @@ local function showRecipes()
         frame:EnableMouse(true)
         frame:EnableMouseWheel(true)
         frame:SetBackdrop({ bgFile="Interface/Buttons/WHITE8X8" })
-        frame:SetBackdropColor(.10, .06, .035, 1)
+        frame:SetBackdropColor(S.Color("menu",.10,.06,.035,1))
         N.BronzeRectangle(frame,2)
         frame:Hide()
         local menu = {frame=frame, rows={}, values={}, offset=0}
@@ -485,7 +486,7 @@ local function showRecipes()
             button.label:ClearAllPoints()
             button.label:SetPoint("LEFT", button, "LEFT", 7, 0)
             button.label:SetPoint("RIGHT", button, "RIGHT", -7, 0)
-            button.label:SetTextColor(.98, .84, .58)
+            S.Text(button.label,"text",.98,.84,.58)
             button.label:SetJustifyH("LEFT")
             button:HookScript("OnEnter", function(self)
                 if self.entry and self.entry.hover then self.entry.hover() end
@@ -1309,15 +1310,14 @@ local function showRecipes()
         node.label=N.MakeText(node,14,"",true)
         node.icon=node:CreateTexture(nil,"ARTWORK")
         node.quantity=N.MakeText(node,13,"",true)
+        node:SetScript("OnHide",N.HideInfoTooltip)
         node.pinButton=N.WoodButton(node,"",26,function() if node.location then pinSource(detail.recipe,node.location) end end)
         local nail=node.pinButton:CreateTexture(nil,"OVERLAY");nail:SetAllPoints();node.pinButton.nail=nail
         node.pinButton:SetScript("OnEnter",function(self)
-            GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
-            if GameTooltip.ClearLines then GameTooltip:ClearLines() end
-            GameTooltip:AddLine(sourcePinned(node.location) and "Unpin recipe destination" or "Pin recipe destination",1,.84,.5,true)
-            GameTooltip:Show()
+            N.ShowInfoTooltip(self,sourcePinned(node.location) and "Unpin recipe destination" or "Pin recipe destination","ANCHOR_RIGHT")
         end)
-        node.pinButton:SetScript("OnLeave",function(self) if GameTooltip:GetOwner()==self then GameTooltip:Hide() end end)
+        node.pinButton:SetScript("OnLeave",N.HideInfoTooltip)
+        node.pinButton:SetScript("OnHide",N.HideInfoTooltip)
         detail.nodes[index]=node;return node
     end
     local previous=N.PlainButton(detail,"‹",24,function() state.sourcePage=math.max(0,state.sourcePage-1);resize() end)
@@ -1350,11 +1350,8 @@ local function showRecipes()
             activateItem(node,spec.item)
             if spec.role=="source" then node:SetScript("OnClick",function() if spec.pin then pinSource(detail.recipe,spec.location) end end) end
             if spec.tooltipLines then node:SetScript("OnEnter",function(self)
-                GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
-                if GameTooltip.ClearLines then GameTooltip:ClearLines() end
-                for index,line in ipairs(spec.tooltipLines) do GameTooltip:AddLine(line,index==1 and 1 or .98,index==1 and .84 or .90,index==1 and .5 or .73,true) end
-                GameTooltip:Show()
-            end) end
+                N.ShowInfoTooltip(self,table.concat(spec.tooltipLines,"\n"),"ANCHOR_RIGHT")
+            end);node:SetScript("OnLeave",N.HideInfoTooltip) end
             if spec.role=="paging" then
                 previous:ClearAllPoints();nextPage:ClearAllPoints()
                 previous:SetPoint("TOPRIGHT",node,"TOPRIGHT",-px(30),0);nextPage:SetPoint("TOPRIGHT",node,"TOPRIGHT",0,0)
@@ -1401,6 +1398,7 @@ local function showRecipes()
         headers[index]=header;return header
     end
     drawVisible=function()
+        N.HideInfoTooltip(content)
         local owner=GameTooltip:GetOwner()
         while owner do
             if owner==content then GameTooltip:Hide();break end
@@ -1423,7 +1421,7 @@ local function showRecipes()
                     body=CreateFrame("Frame",nil,viewport)
                     body:SetFrameLevel(viewport:GetFrameLevel());body:EnableMouse(false)
                     body.cream=body:CreateTexture(nil,"BACKGROUND")
-                    body.cream:SetAllPoints();body.cream:SetColorTexture(.98,.90,.73,.88)
+                    body.cream:SetAllPoints();S.Fill(body.cream,"raised",.98,.90,.73,.88)
                     N.BronzeRectangle(body,1);categoryBodies[index]=body
                 end
                 body.categoryKey,body.span=span.key,span
@@ -1621,8 +1619,8 @@ local function showRecipes()
     end
     resize=function()
         local unit=px(1);local width=panel:GetWidth();local left=px(18);local usable=width-px(51)
-        font(placeholder,13,false);placeholder:SetTextColor(.86,.80,.67,1)
-        search:SetFont(face,px(14),"");search:SetTextColor(.96,.90,.76,1)
+        font(placeholder,13,false);S.Text(placeholder,"muted",.86,.80,.67,1)
+        S.SetFont(search,face,px(14),"");S.Text(search,"text",.96,.90,.76,1)
         search:SetTextInsets(px(7),px(7),0,0)
         search:ClearAllPoints();search:SetPoint("TOPLEFT",panel,"TOPLEFT",left,-px(62));search:SetSize(usable-px(31),px(29))
         searchClear:ClearAllPoints();searchClear:SetPoint("TOPLEFT",search,"TOPRIGHT",px(5),0);searchClear:SetSize(px(26),px(29))
@@ -1633,14 +1631,25 @@ local function showRecipes()
         filterFrame:SetHeight(state.browseOpen and px(124) or 0);filterFrame:SetShown(state.browseOpen)
         local controls={professionButton,locationButton,howButton}
         local labels={professionLabel(),state.zone or state.continent or "All locations",howLabel()}
+        local labelWidth=px(width/unit<400 and 60 or 94)
+        local controlLeft=labelWidth+px(16)
+        local filterCursor=px(6)
         for i,button in ipairs(controls) do
-            filterLabels[i]:ClearAllPoints();filterLabels[i]:SetPoint("TOPLEFT",filterFrame,"TOPLEFT",px(8),-px((i-1)*28+6));font(filterLabels[i],12,true)
-            filterLabels[i]:SetWidth(px(94));filterLabels[i]:SetHeight(px(24));filterLabels[i]:SetJustifyV("MIDDLE")
-            button:ClearAllPoints();button:SetPoint("TOPLEFT",filterFrame,"TOPLEFT",px(110),-px((i-1)*28+6))
-            button:SetSize(math.max(px(100),usable-px(118)),px(24));fitLabel(button,labels[i],captionSize(14),px(30))
+            local label=filterLabels[i]
+            label:ClearAllPoints();label:SetPoint("TOPLEFT",filterFrame,"TOPLEFT",px(8),-filterCursor);font(label,12,true)
+            label:SetWidth(labelWidth);label:SetHeight(0);label:SetJustifyV("MIDDLE")
+            button:ClearAllPoints();button:SetPoint("TOPLEFT",filterFrame,"TOPLEFT",controlLeft,-filterCursor)
+            button:SetWidth(math.max(px(100),usable-controlLeft-px(8)))
+            local face,_,flags=button.label:GetFont()
+            S.SetFont(button.label,face,captionSize(14),flags);button.label:SetText(labels[i])
             button.label:ClearAllPoints();button.label:SetPoint("LEFT",button,"LEFT",px(7),0);button.label:SetPoint("RIGHT",button,"RIGHT",-px(23),0)
+            button.label:SetWidth(math.max(px(1),button:GetWidth()-px(30)));button.label:SetWordWrap(true);button.label:SetHeight(0)
+            local rowHeight=math.max(px(24),label:GetStringHeight(),button.label:GetStringHeight()+px(6))
+            button:SetHeight(rowHeight);label:SetHeight(rowHeight)
             button.arrow:ClearAllPoints();button.arrow:SetPoint("RIGHT",button,"RIGHT",-px(10),0);button.arrow:SetSize(px(11),px(11))
+            filterCursor=filterCursor+rowHeight+px(4)
         end
+        local filterFooter=filterCursor+px(2)
         local constrained=state.profession or state.zone or state.continent or state.how~="world"
         local summary=labels[1].." · "..labels[2].." · "..labels[3]
         local clearWidth=px(64)
@@ -1652,9 +1661,9 @@ local function showRecipes()
         activeFilters:SetShown(showSummary and true or false);clearFilters:SetShown(constrained and true or false)
         if state.browseOpen then
             status:SetParent(filterFrame);clearFilters:SetParent(filterFrame)
-            status:ClearAllPoints();status:SetPoint("TOPLEFT",filterFrame,"TOPLEFT",px(8),-px(92))
-            clearFilters:ClearAllPoints();clearFilters:SetPoint("TOPRIGHT",filterFrame,"TOPRIGHT",-px(8),-px(92))
-            y=y+px(124)+px(8)
+            status:ClearAllPoints();status:SetPoint("TOPLEFT",filterFrame,"TOPLEFT",px(8),-filterFooter)
+            clearFilters:ClearAllPoints();clearFilters:SetPoint("TOPRIGHT",filterFrame,"TOPRIGHT",-px(8),-filterFooter)
+            y=y+filterFooter+px(40)
         else
             status:SetParent(panel);clearFilters:SetParent(panel)
             y=y+px(8)
@@ -1670,7 +1679,7 @@ local function showRecipes()
         status:SetWidth(constrained and math.max(px(1),statusWidth-clearWidth-px(7)) or statusWidth)
         local statusHeight=math.max(px((constrained or state.browseOpen) and 25 or 18),status:GetStringHeight());status:SetHeight(statusHeight)
         if state.browseOpen then
-            filterFrame:SetHeight(px(99)+statusHeight);y=y+statusHeight-px(25)
+            filterFrame:SetHeight(filterFooter+statusHeight+px(7));y=y+statusHeight-px(25)
         else y=y+statusHeight+px(7) end
         filterControls(preparation~=nil)
         if planButton then
@@ -1820,7 +1829,7 @@ local function showRecipes()
     syncScroll=N.PanelScroll(panel,viewport,function() return state.scroll/px(1) end,
         function(value) state.scroll=math.max(0,math.min(state.maxScroll or 0,value*px(1)));drawVisible() end,
         function() return (state.maxScroll or 0)/px(1) end,40)
-    N.PanelChrome(panel,{"Recipe","Sources"},400,560,resize)
+    N.PanelChrome(panel,{"Recipe","Sources"},N.minimumWindowWidth or 323,560,resize)
     N.LiveLayout(panel,resize)
     local pendingSearch
     queueRefresh=function(keep)
@@ -1868,6 +1877,7 @@ local function showRecipes()
         panel:RegisterEvent("GET_ITEM_INFO_RECEIVED");pcall(panel.RegisterEvent,panel,"ITEM_DATA_LOAD_RESULT");watchKnowledge(true);refresh()
     end)
     panel:HookScript("OnHide",function()
+        N.HideInfoTooltip(panel)
         cancelPreparation()
         panel:UnregisterEvent("GET_ITEM_INFO_RECEIVED");pcall(panel.UnregisterEvent,panel,"ITEM_DATA_LOAD_RESULT");watchKnowledge(false)
         if pendingSearch then pendingSearch:Cancel();pendingSearch=nil end
