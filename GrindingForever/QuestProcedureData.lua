@@ -65,7 +65,7 @@ local function site(mapID, zone, x, y, name, npcID)
 end
 
 local function addAction(quest, slot, phase)
-    phase.source = 'QuestieDB Forever v1.1.2'
+    phase.source = phase.source or 'QuestieDB Forever v1.1.2'
     phase.complete = phase.complete or (slot == 0 and {kind='quest', state='ready'} or {kind='objective'})
     phase.showWithoutProgress = true
     local record = ns.QuestProcedureData[quest]
@@ -134,6 +134,302 @@ addAction(92598, 1, {
     body='Use your Skysight racial ability at the Elemental Convergence in Thendal Grove.',
     destination=site(2521, 'Zephras Isle', 48.28, 20.62, 'Elemental Convergence'),
 })
+
+-- Quest mechanics with explicit actions and progress checks from bundled evidence.
+do
+    local locations = ns.QuestLocationEvidence
+
+    local function firstQuestPoint(quest, slot)
+        local evidence = locations[quest]
+        if not evidence then return end
+        local objective = slot and evidence.objectives and evidence.objectives[slot]
+        local points = not slot and evidence.endPoints or objective and objective.points
+        return points and points[1]
+    end
+
+    addAction(92485, 0, {
+        id='read-folded-parchment', title='Read the Folded Parchment', action='use', itemID=282420,
+        body='Open the Folded Parchment from Rorian in your bags, then speak to the Druid trainer Xyton Silverwind in Thendal Grove.',
+        destination=firstQuestPoint(92485),
+    })
+    ns.QuestProcedureData[92485].turnInInstruction = {
+        text='Read the Folded Parchment if you still need to, then speak to Xyton Silverwind in Thendal Grove.', itemID=282420,
+    }
+
+    addAction(94006, 0, {
+        id='seek-great-ursera-spirit', title="Speak to Urs'endris on Zephras Isle", action='talk',
+        body="Follow the Zephras Isle pin to Urs'endris and take the follow-up, Strength and Mercy.",
+        destination=firstQuestPoint(94006),
+    })
+    ns.QuestProcedureData[94006].turnInInstruction = {
+        text="Speak to Urs'endris on Zephras Isle and take the follow-up, Strength and Mercy.",
+    }
+    addAction(94638, 1, {
+        id='face-urendra', title="Defeat Ur'endra in the Shen'dar Highlands", action='kill',
+        body="Find Ur'endra in the Shen'dar Highlands on Zephras Isle. After the kill credits, return to Urs'endris for the Bear Form quest turn-in.",
+        destination=firstQuestPoint(94638, 1), progress={kind='objective', count=1},
+        source='Forever quest text and QuestieDB Forever quest locations',
+    })
+
+    addAction(94913, 0, {
+        id='teleport-to-moonglade', title='Speak to Dendrite Starblaze in Moonglade', action='talk',
+        body='Outside Moonglade, cast Teleport: Moonglade from your spellbook. Then speak to Dendrite Starblaze in Nighthaven.',
+        destination=firstQuestPoint(94913),
+        source='Forever quest text and QuestieDB Forever quest locations',
+    })
+    ns.QuestProcedureData[94913].turnInInstruction = {
+        text='Use Teleport: Moonglade if you are still outside Moonglade, then speak to Dendrite Starblaze in Nighthaven.',
+    }
+
+    addAction(6127, 1, {
+        id='sample-dreadmist-pool', title='Take a water sample at Dreadmist Peak', action='use', itemID=15842,
+        body='Go to the pool at the top of Dreadmist Peak and use the empty sampler at the water. Bring the filled sampler to Tonga Runetotem at the Crossroads.',
+        destination=firstQuestPoint(6127, 1), complete={kind='item', item=15843, objectiveSlot=1},
+    })
+    addAction(6129, 1, {
+        id='cure-sickly-gazelles', title='Use the Curative Animal Salve on 10 Sickly Gazelles', action='use', itemID=15826,
+        body='Search the northern Barrens above the road through the Crossroads. Target a Sickly Gazelle and use the salve. Return to Dendrite in Moonglade after curing ten.',
+        progress={kind='objective', count=10},
+    })
+
+    addAction(31, 0, {
+        id='deliver-sea-lion-pendant', title='Show the pendant to Turak Runetotem', action='talk', itemID=15885,
+        body='Bring the assembled Pendant of the Sea Lion to Turak Runetotem on Elder Rise in Thunder Bluff.',
+        destination=firstQuestPoint(31),
+    })
+
+    for slot, relic in ipairs({
+        {item=280502, name='Relic of the Fang'},
+        {item=280679, name='Relic of the Claw'},
+        {item=280680, name='Relic of the Silent Shadow'},
+    }) do
+        addAction(98404, slot, {
+            id='loot-windborne-relic-'..relic.item, title='Take the '..relic.name, action='collect', itemID=relic.item,
+            body='Enter Stormrage Barrow Den in Moonglade and find this relic inside. The pins mark rough positions on the zone map. Bring all three relics back to the Avatar of Saeyleenan.',
+            destination=firstQuestPoint(98404, slot), complete={kind='item', item=relic.item, objectiveSlot=slot},
+        })
+    end
+    ns.QuestProcedureData[98404].turnInInstruction = {
+        text='Return the three relics to the Avatar of Saeyleenan in southern Moonglade.',
+    }
+
+    addAction(9051, 1, {
+        id='apply-devilsaur-barb', title='Use the Devilsaur Barb on a live Devilsaur', action='use', itemID=22432,
+        body='Target a living Devilsaur in Un’Goro Crater and use the barb from your bags. Once you get quest credit, return to Torwa Pathfinder.',
+        destination=firstQuestPoint(9051, 1), progress={kind='objective', count=1},
+    })
+    addAction(9053, 1, {
+        id='collect-putrid-vine', title="Loot the Putrid Vine from Atal'alarion", action='collect', itemID=22444,
+        body="Defeat Atal'alarion in the lower part of the Temple of Atal'Hakkar. Loot the Putrid Vine and bring it back to Torwa Pathfinder in Un’Goro Crater.",
+        complete={kind='item', item=22444, objectiveSlot=1},
+    })
+    addAction(81924, 0, {
+        id='visit-guardian-spirits', title='Complete the guardian spirits’ trials', action='interact',
+        body='Find the guardian spirits in Feralas, Azshara, and the Hinterlands. Follow each trial in your quest log, then return to Tyrisius in Feralas.',
+    })
+
+    addAction(93787, 1, {
+        id='take-meadowsbrook-feed', title='Take 6 Feed Satchels at Meadowsbrook', action='collect', itemID=262640,
+        body='Go to the Alliance farm at Meadowsbrook. Search the farm for Feed Satchels while you clear the farmhands for the other quest. The pin marks the farm area. Bring six satchels back to Krom’rosh at Rog’mar.',
+        destination=site(2548, 'Riverglades', 42.56, 79.04, 'Meadowsbrook farm (search area)'),
+        complete={kind='item', item=262640, count=6, objectiveSlot=1}, groupable=true,
+        source='QuestieDB Forever quest text and Meadowsbrook Farmhand location',
+    })
+    addAction(94481, 1, {
+        id='feed-training-grounds', title="Give Hearty Stew to 8 Rog'mar Trainees", action='use', itemID=265066,
+        body="Take Gorg’s Hearty Stew to the training grounds and use it on the trainees. Hand this in to Gorg after eight feedings count.",
+        destination=firstQuestPoint(94481, 1), progress={kind='objective', count=8},
+    })
+    addAction(94727, 0, {
+        id='question-sunnyglade-miner', title='Question a Twilight miner in Sunnyglade', action='talk',
+        body='Speak to a Twilight’s Hammer miner to get information about what they are doing. Then seek out Clubtoe in the Sunnyglade caves.',
+    })
+    addAction(95602, 0, {
+        id='destroy-sunnyglade-circles', title='Destroy 5 Twilight Ritual Circles', action='interact',
+        body='Search the caves below Sunnyglade for the ritual circles. Ensure the quest log credits five before returning to Clubtoe.',
+    })
+    addAction(94748, 1, {
+        id='free-rogmar-scouts', title="Rescue 5 Rog'mar Scouts", action='interact',
+        body="Find the captive scouts inside the Twilight’s Shroud and free them. Check the quest counter after each rescue, then return to Da'grosh.",
+        destination=firstQuestPoint(94748, 1), progress={kind='objective', count=5},
+    })
+
+    addAction(93045, 0, {
+        id='dispel-accursed-skull', title='Dispel the curse on the Accursed Skull', action='interact', itemID=256057,
+        body='Keep the Draenethyst Crystal with you and follow the quest log to lift the skull’s curse. Report to Nerlokh near the Valley of Bones once the curse is dispelled.',
+    })
+    addAction(93058, 1, {
+        id='help-gelkis-prisoners', title='Rescue 5 Gelkis Captives', action='interact',
+        body='Find the captives in the Valley of Bones and free them. Keep the Gelkis standing shown in your quest log for the hand-in to Nerlokh.',
+        progress={kind='objective', count=5},
+    })
+    addAction(93062, 1, {
+        id='lift-valley-curses', title='Use Uthek’s staff to dispel 8 curses', action='use', itemID=258661,
+        body='Use Uthek’s Draenethyst Staff on the failed summons in the Valley of Bones. Check for quest credit and keep the Gelkis standing required for the hand-in.',
+        progress={kind='objective', count=8},
+    })
+
+    addAction(92446, 1, {
+        id='lure-head-scratcher', title='Lure out Head Scratcher and loot his claws', action='use', itemID=251780,
+        body='Take the Rabbit Carcass into the woods south of the outpost and use it to lure Head Scratcher out. Defeat him and loot the claws for Zet’gan.',
+        destination=firstQuestPoint(92446, 1), complete={kind='item', item=251781, objectiveSlot=1},
+    })
+    addAction(92592, 1, {
+        id='burn-scourge-bone-pile', title='Use the Survivor’s Torch on the Bone Pile', action='use', itemID=274411,
+        body='Use the torch at the Bone Pile. Defeat the Scourge Reanimator and loot the Reanimator’s Amulet for Zet’gan.',
+        complete={kind='item', item=268573, objectiveSlot=1},
+    })
+end
+
+-- Alliance class mechanics, including the shared Skyborne hunter trials.
+do
+    local locations = ns.QuestLocationEvidence
+
+    local function firstPoint(quest, slot, mapID)
+        local evidence = locations[quest]
+        if not evidence then return end
+        local objective = slot and evidence.objectives and evidence.objectives[slot]
+        local points = not slot and evidence.endPoints or objective and objective.points
+        for _, point in ipairs(points or {}) do
+            if not mapID or point.mapID == mapID then return point end
+        end
+    end
+
+    for _, fallen in ipairs({{1783, 'Narm Faulk'}, {1786, 'Henze Faulk'}}) do
+        local quest, name = unpack(fallen)
+        addAction(quest, 1, {
+            id='use-symbol-of-life', title='Resurrect '..name, action='use', itemID=6866,
+            body='Target '..name..' and use the Symbol of Life from your bags. Speak to him once he is standing.',
+            destination=firstPoint(quest, 1),
+        })
+        ns.QuestProcedureData[quest].turnInInstruction = {
+            text='Use the Symbol of Life if '..name..' is still down, then speak to him.', itemID=6866,
+        }
+    end
+    addAction(1651, 1, {
+        id='defend-daphne-stilwell', title='Keep Daphne Stilwell alive during the Defias attack', action='defend',
+        body='Stay with Daphne and intercept the attackers. Both of you need to survive. Speak to her after the attack ends.',
+        destination=firstPoint(1651),
+    })
+    addAction(1654, 1, {
+        id='collect-whitestone-lumber', title='Loot Whitestone Oak Lumber in The Deadmines', action='collect', itemID=6994,
+        body='Loot the lumber from a Goblin Woodcarver in the lumber room. Read Jordan’s Weapon Notes for the rest of the materials.',
+        complete={kind='item', item=6994, objectiveSlot=1},
+    })
+    addAction(1654, 3, {
+        id='collect-jordans-hammer', title='Collect Jordan’s Smithing Hammer in Shadowfang Keep', action='interact', itemID=6895,
+        body='Look for Jordan’s Hammer near the stables. The Dungeon Journal marks the hammer on the first floor.',
+        complete={kind='item', item=6895, objectiveSlot=3},
+    })
+    addAction(78092, 1, {
+        id='gather-mannoroth-motes', title='Gather 12 Motes of Mannoroth', action='collect', itemID=209779,
+        body='Hunt demons in Ashenvale for the motes. Keep the Orb of Althalaxx for the hand-in at the Spear of Mannoroth in Demon Fall Canyon.',
+        destination=firstPoint(78092, 1), complete={kind='item', item=209779, count=12, objectiveSlot=1},
+    })
+    ns.QuestProcedureData[78092].turnInInstruction = {
+        text='Bring both the Orb of Althalaxx and the 12 motes to the Spear of Mannoroth in Demon Fall Canyon.',
+    }
+
+    for _, letter in ipairs({
+        {92479, 251941, 'Scribbled Letter', 'Tordrin Sternblade in Northshire Abbey'},
+        {92482, 282421, 'Scribbled Note', 'Tai’ree Farsight in Thendal Grove'},
+    }) do
+        local quest, item, name, trainer = unpack(letter)
+        local directions = 'Read the '..name..' from your bags, then speak to '..trainer..'.'
+        addAction(quest, 0, {
+            id='read-hunter-letter', title='Read the '..name, action='use', itemID=item,
+            body=directions, destination=firstPoint(quest),
+        })
+        ns.QuestProcedureData[quest].turnInInstruction = {text=directions, itemID=item}
+    end
+
+    for _, trial in ipairs({
+        {94792, 266158, 'Rockhide Boar', 'in Elwynn Forest', site(1429, 'Elwynn Forest', 47.263, 75.777, 'Rockhide Boar', 524)},
+        {94863, 266253, 'Gray Forest Wolf', 'in Elwynn Forest', site(1429, 'Elwynn Forest', 58.442, 62.124, 'Gray Forest Wolf', 1922)},
+        {94864, 266254, 'Young Forest Bear', 'in Elwynn Forest', site(1429, 'Elwynn Forest', 49.193, 74.61, 'Young Forest Bear', 822)},
+        {6064, 15911, 'Large Crag Boar', 'in Dun Morogh'},
+        {6084, 15913, 'Snow Leopard', 'in Dun Morogh'},
+        {6085, 15908, 'Ice Claw Bear', 'in Dun Morogh'},
+        {6063, 15921, 'Webwood Lurker', 'in Teldrassil'},
+        {6101, 15922, 'Nightsaber Stalker', 'in Teldrassil'},
+        {6102, 15923, 'Strigid Screecher', 'in Teldrassil'},
+        {94013, 264163, 'Vuldren Alpha', 'in the Gustberry Lowlands'},
+        {94978, 267272, 'Windsong Crawler', 'near water on Zephras Isle', site(2521, 'Zephras Isle', 42.6, 66.79, 'Windsong Crawler', 254588)},
+        {94979, 267298, 'Ornery Galestrider', 'in the Gustberry Lowlands', site(2521, 'Zephras Isle', 46.52, 72.76, 'Ornery Galestrider', 251707)},
+    }) do
+        local quest, rod, beast, area, target = unpack(trial)
+        local trainer = firstPoint(quest)
+        local instructions = 'Target a living '..beast..' '..area..' and let the Taming Rod finish channeling. Return the rod to '..trainer.name..' after the tame.'
+        -- Some native quests list the supplied rod as the objective. Carrying it alone does not prove a tame.
+        addAction(quest, 0, {
+            id='tame-with-training-rod', title='Tame a '..beast, action='use', itemID=rod,
+            body=instructions, destination=target or firstPoint(quest, 1),
+        })
+        ns.QuestProcedureData[quest].turnInInstruction = {text=instructions, itemID=rod}
+    end
+
+    addAction(94467, 2, {
+        id='defeat-loch-modan-fire-spirit', title='Defeat the Minor Manifestation of Fire', action='collect', itemID=6655,
+        body='Go to the Shrine of Eternal Flame in Loch Modan. Drink the Fire Sapta to see the manifestation, then defeat it and loot the Glowing Ember.',
+        destination=site(1432, 'Loch Modan', 31.967, 64.417, 'Minor Manifestation of Fire', 5893),
+        complete={kind='item', item=6655, objectiveSlot=2},
+    })
+    ns.QuestProcedureData[94467].turnInInstruction = {
+        text='Place the Glowing Ember in the brazier at the Shrine of Eternal Flame in Loch Modan.', itemID=6655,
+    }
+    for _, skin in ipairs({
+        {94497, 265732, 265734, 'brown', 'at the bottom of the waterfalls below Hervdana’s cave in the Wetlands'},
+        {94499, 265747, 265748, 'red', 'at Stonewatch Falls near the Nightcrawler murlocs'},
+        {94500, 265772, 265773, 'blue', 'at the waters of Astranaar in Ashenvale'},
+    }) do
+        local quest, empty, full, color, landmark = unpack(skin)
+        addAction(quest, 1, {
+            id='fill-'..color..'-waterskin', title='Fill the '..color..' waterskin', action='use', itemID=empty,
+            body='Use the unfilled waterskin '..landmark..'. Take it back to Hervdana Saegrund in the Wetlands.',
+            complete={kind='item', item=full, objectiveSlot=1},
+        })
+    end
+    addAction(94502, 1, {
+        id='cleanse-stendels-pond', title='Drink the Water Sapta at Stendel’s Pond', action='use', itemID=6637,
+        body='Keep the Remaining Drops of Purest Water. Drink the Water Sapta at Stendel’s Pond in Westfall, defeat the corrupt manifestation, and take its bracers to the Forgotten Shrine.',
+        destination=firstPoint(94502, nil, 1436), complete={kind='item', item=7812, objectiveSlot=1},
+    })
+    ns.QuestProcedureData[94502].turnInInstruction = {
+        text='Place the bracers and the Remaining Drops of Purest Water at the Forgotten Shrine at Stendel’s Pond.', itemID=7812,
+    }
+
+    addAction(1861, 1, {
+        id='sample-mirror-lake', title='Fill Jennea’s Flask at Mirror Lake', action='use', itemID=7207,
+        body='Use the flask by the waterfall at Mirror Lake in Elwynn Forest. Bring the sample to Jennea Cannon in the Wizard’s Sanctum.',
+        destination=firstPoint(1861, 1), complete={kind='item', item=7206, objectiveSlot=1},
+    })
+    addAction(1920, 0, {
+        id='collect-manifestation-supplies', title='Collect the Cantation and the Containment Coffers', action='collect',
+        body='Take both the Cantation of Manifestation and the Chest of Containment Coffers from behind Jennea Cannon in the Wizard’s Sanctum.',
+        destination=firstPoint(1920, 2), complete={kind='all', conditions={
+            {kind='item', item=7247, objectiveSlot=2}, {kind='item', item=7308, objectiveSlot=3},
+        }},
+    })
+    table.insert(ns.QuestProcedureData[1920].slots[0].phases, {
+        id='contain-blue-recluse-rift-spawn', title='Capture 3 Rift Spawn in The Blue Recluse', action='use', itemID=7308,
+        body='At The Blue Recluse, use the Cantation of Manifestation to reveal Rift Spawn. Fight a spawn until it falls stunned. Use the Chest of Containment Coffers while it is stunned, then pick up the filled coffer it creates. Bring three filled coffers and both tools back to Jennea.',
+        destination=site(1453, 'Stormwind City', 50.64, 89.86, 'The Blue Recluse'),
+        complete={kind='item', item=7292, count=3, objectiveSlot=1},
+        showWithoutProgress=true, source='QuestieDB Forever quest text and object locations',
+    })
+
+    addAction(2206, 1, {
+        id='recover-defias-shipping-schedule', title='Recover the Defias Shipping Schedule', action='collect', itemID=7675,
+        body='Find the Defias Dockmaster at the docks in southern Elwynn. Recover the shipping schedule from him and return to Master Mathias Shaw in Stormwind.',
+        destination=firstPoint(2206, 1), complete={kind='item', item=7675, objectiveSlot=1},
+    })
+    addAction(2282, 1, {
+        id='pick-lucius-lockbox', title='Pick the lock on Lucius’s Lockbox', action='interact', itemID=5060,
+        body='Take your Thieves’ Tools to Alther’s Mill. Use Pick Lock on Lucius’s Lockbox, take the Token of Thievery, and return to Lucius in Lakeshire.',
+        destination=firstPoint(2282, 1), complete={kind='item', item=7871, objectiveSlot=1},
+    })
+end
+
 addAction(92683, 1, {
     id='swat-flutterflies', title='Use the Flutterfly Swatter to collect Flutterfly Dust', action='use', itemID=253666,
     body='Use the Flutterfly Swatter on Flutterflies around the Gustberry Lowlands and collect five Flutterfly Dust.',
@@ -315,6 +611,158 @@ do
     })
 end
 
+do
+    local locations = ns.QuestLocationEvidence
+
+    local function objectiveSite(quest, slot)
+        local facts = locations[quest]
+        local objective = facts and facts.objectives and facts.objectives[slot]
+        local points = objective and objective.points or {}
+        local contact = facts and facts.endPoints and facts.endPoints[1]
+        local best, distance
+        for _, point in ipairs(points) do
+            if contact and point.mapID == contact.mapID then
+                local yards = (point.x - contact.x)^2 + (point.y - contact.y)^2
+                if not distance or yards < distance then best, distance = point, yards end
+            end
+        end
+        return best or points[1]
+    end
+
+    addAction(90902, 1, {
+        id='heal-injured-deathguard', title='Heal 5 Injured Deathguards with Holy Light', action='cast',
+        body="Find the Injured Deathguards around Deathknell and cast Holy Light on them. After five heals credit the quest, speak to Aramis Hammerhand in the church.",
+        destination=objectiveSite(90902, 1), progress={kind='objective', count=5},
+    })
+    addAction(91862, 1, {
+        id='find-fenris-key', title='Loot the Fenris Isle Key from Rot Hide gnolls', action='collect', itemID=267412,
+        body="Search the Rot Hide gnolls near Fenris Keep for the key. Keep it for releasing Lumina Windsinger.",
+        destination=objectiveSite(91862, 1), complete={kind='item', item=267412, objectiveSlot=1},
+    })
+    ns.QuestProcedureData[91862].turnInInstruction = {
+        text='Use the Fenris Isle Key to release Lumina Windsinger at Fenris Keep.', itemID=267412,
+    }
+    addAction(95140, 1, {
+        id='equip-moonsilver-blade', title='Equip the Moonsilver Blade and defeat Old Fire-Eye', action='equip', itemID=268484,
+        body="Equip the Moonsilver Blade before fighting Old Fire-Eye in Silverpine Forest. After the kill counts, return to Lumina Windsinger with the blade.",
+        destination=objectiveSite(95140, 1), progress={kind='objective', count=1},
+    })
+
+    for _, letter in ipairs({
+        {98576, 282380, 'Glyphic Parchment', "Mai'ah by the Den entrance in the Valley of Trials"},
+        {3086, 9575, 'Glyphic Tablet', "Mai'ah by the Den entrance in the Valley of Trials"},
+        {3098, 9574, 'Glyphic Scroll', 'Isabella in the Deathknell church'},
+        {98575, 282346, 'Tainted Tablet', 'Nartok inside the Den in the Valley of Trials'},
+        {2383, 12635, 'Simple Parchment', 'Frang in the Valley of Trials'},
+    }) do
+        local quest, item, name, contact = unpack(letter)
+        local facts = locations[quest]
+        local body = 'Open the '..name..' in your bags, then speak to '..contact..'.'
+        addAction(quest, 0, {
+            id='read-training-letter', title='Read the '..name, action='use', itemID=item, body=body,
+            destination=facts and facts.endPoints and facts.endPoints[1],
+        })
+        ns.QuestProcedureData[quest].turnInInstruction = {text=body, itemID=item}
+    end
+    local alchemistTools = {
+        {2, 7247, 'Chest of Containment Coffers', 85.53, 10.03, 105174},
+        {3, 7308, 'Cantation of Manifestation', 85.70, 10.11, 105175},
+    }
+    for _, tool in ipairs(alchemistTools) do
+        local slot, item, name, x, y, object = unpack(tool)
+        addAction(1960, slot, {
+            id='collect-alchemist-tool-'..item, title='Take the '..name, action='collect',
+            body='Pick this up behind Anastasia Hartwell before going to the Alchemist Shop.',
+            destination={mapID=1458, zone='Undercity', x=x, y=y, name=name, objectID=object},
+            complete={kind='item', item=item, objectiveSlot=slot},
+        })
+    end
+    addAction(1960, 1, {
+        id='contain-undercity-rift-spawn', title='Reveal and contain 3 Rift Spawn', action='use', itemID=7308,
+        body='Use the Cantation of Manifestation at the Alchemist Shop to reveal Rift Spawn. Fight a spawn until it falls stunned. Use the Chest of Containment Coffers while it is stunned, then pick up the filled coffer it creates. Bring three filled coffers and both tools back to Anastasia.',
+        destination=site(1458, 'Undercity', 53.29, 74.56, 'Rift Spawn', 6492),
+        requires={kind='all', conditions={{kind='item', item=7247}, {kind='item', item=7308}}},
+        complete={kind='item', item=7292, count=3, objectiveSlot=1},
+    })
+    addAction(1955, 1, {
+        id='fight-orb-demon', title='Defeat the Demon of the Orb at Tabetha’s hut', action='kill',
+        body='Stay by Tabetha in Dustwallow Marsh for the exorcism. Defeat the Demon of the Orb when it appears, then talk to Tabetha.',
+        destination=objectiveSite(1955, 1), progress={kind='objective', count=1},
+    })
+    addAction(1957, 1, {
+        id='defeat-timed-mana-surges', title='Defeat 12 Mana Surges before the timer expires', action='kill',
+        body='Once the timed quest is active, stay near Tabetha’s hut and keep killing Mana Surges until the quest counts all twelve.',
+        destination=objectiveSite(1957, 1), progress={kind='objective', count=12},
+    })
+    addAction(9364, 1, {
+        id='polymorph-spitelash', title='Polymorph Spitelash and defeat their clones', action='cast',
+        body='Cast Polymorph on a Spitelash naga in Azshara. Wait for its clones to appear, defeat them, and repeat until the quest counts fifty.',
+        destination=objectiveSite(9364, 1), progress={kind='objective', count=50},
+    })
+
+    local circles = {
+        undercity = {mapID=1458, zone='Undercity', x=86.62, y=27.05, name='Summoning Circle', objectID=37097},
+        orgrimmar = {mapID=1454, zone='Orgrimmar', x=49.43, y=50.04, name='Summoning Circle', objectID=105576},
+        ratchet = {mapID=1413, zone='The Barrens', x=62.61, y=35.24, name='Summoning Circle', objectID=92388},
+    }
+    for _, binding in ipairs({
+        {1474, 6286, 'Pure Hearts', 'Succubus', circles.undercity, 'Carendin Halgar'},
+        {1513, 6626, "Dogran's Pendant", 'Succubus', circles.orgrimmar, "Gan'rul Bloodeye"},
+        {65597, 190181, "Lovers' Hearts", 'Incubus', circles.undercity, 'Carendin Halgar'},
+        {65604, 190187, 'Withered Scarf', 'Incubus', circles.orgrimmar, "Gan'rul Bloodeye"},
+        {1795, 6999, 'Tome of the Cabal', 'Felhunter', circles.ratchet, 'Strahad Farsan'},
+    }) do
+        local quest, item, tool, demon, circle, contact = unpack(binding)
+        addAction(quest, 1, {
+            id='summon-binding-demon', title='Summon and subdue the '..demon, action='use', itemID=item,
+            body='Use the '..tool..' at the marked summoning circle. Defeat the '..demon..', then return to '..contact..'.',
+            destination=circle, progress={kind='objective', count=1},
+        })
+    end
+
+    for _, fill in ipairs({
+        {1535, 7766, 7769, 'Brown', 'the quilboar watering hole below Brine’s hut in the Barrens'},
+        {1536, 7768, 7771, 'Red', 'the well in Tarren Mill, Hillsbrad Foothills'},
+        {1534, 7767, 7770, 'Blue', 'the fountain at the Ruins of Stardust in Ashenvale'},
+    }) do
+        local quest, empty, full, color, landmark = unpack(fill)
+        addAction(quest, 1, {
+            id='fill-waterskin', title='Fill the '..color..' Waterskin', action='use', itemID=empty,
+            body='Use the empty '..color..' Waterskin at '..landmark..'. Bring it back to Brine in the southern Barrens.',
+            destination=objectiveSite(quest, 1), complete={kind='item', item=full, objectiveSlot=1},
+        })
+    end
+
+    for _, tame in ipairs({
+        {6061, 15914, 'Adult Plainstrider', 'Yaw Sharpmane in Bloodhoof Village'},
+        {6062, 15917, 'Dire Mottled Boar', 'Thotar in Razor Hill'},
+        {6083, 15919, 'Surf Crawler', 'Thotar in Razor Hill'},
+        {6082, 15920, 'Armored Scorpid', 'Thotar in Razor Hill'},
+        {6087, 15915, 'Prairie Stalker', 'Yaw Sharpmane in Bloodhoof Village'},
+        {6088, 15916, 'Swoop', 'Yaw Sharpmane in Bloodhoof Village'},
+    }) do
+        local quest, item, target, contact = unpack(tame)
+        addAction(quest, 1, {
+            id='tame-training-beast', title='Tame the '..target..' with the Taming Rod', action='use', itemID=item,
+            body='Target a living '..target..' and use the Taming Rod from this quest. Once the tame gives credit, return to '..contact..'.',
+            destination=objectiveSite(quest, 1), progress={kind='objective', count=1},
+        })
+    end
+
+    addAction(1503, 1, {
+        id='open-stolen-iron-chest', title='Open the Stolen Iron Chest', action='collect', itemID=6534,
+        body="Take the Forged Steel Bars from the marked chest in the Barrens. Bring them to Thun'grim Firegaze.",
+        destination=objectiveSite(1503, 1), complete={kind='item', item=6534, objectiveSlot=1},
+    })
+    local affray = locations[1719] and locations[1719].trigger
+    addAction(1719, 1, {
+        id='start-affray-on-grate', title='Step on the grate to start the Affray', action='interact',
+        body='On Fray Island, stand on the grate to start the challenge. Defeat Big Will when he appears, then report to Klannoc Macleod.',
+        destination=affray and affray.points and affray.points[1] or objectiveSite(1719, 1),
+        progress={kind='objective', count=1},
+    })
+end
+
 -- The Great Outdoors variants use the adventurer's camp, with the giver's
 -- QuestieDB Forever v1.1.2 position as the pin for both steps.
 for _, quest in ipairs({95998, 96101, 96604, 96605, 96606, 96607, 96608}) do
@@ -331,6 +779,16 @@ for _, quest in ipairs({95998, 96101, 96604, 96605, 96606, 96607, 96608}) do
             }}}},
         }
     end
+end
+
+-- The shared priest lesson credits a heal and a buff on a friendly target.
+for _, quest in ipairs({5621, 5624, 5625, 5648, 5650}) do
+    local fact = ns.QuestLocationEvidence[quest].objectives[1]
+    addAction(quest, 1, {
+        id='heal-and-fortify', action='cast', title='Heal and fortify '..fact.name,
+        body='Target '..fact.name..'. Cast Lesser Heal (Rank 2), then cast Power Word: Fortitude on the same person. Return to your trainer when both casts count for the quest.',
+        destination=fact.points[1],
+    })
 end
 
 -- Outdoor procedures checked against QuestieDB Forever v1.1.2 and Forever quest text.
@@ -4041,8 +4499,6 @@ ns.QuestProcedureGuidance = {
  [78699]={["source"]="QuestieDB Forever",["text"]="Log"},
  [78823]={["source"]="QuestieDB Forever",["text"]="Bring the Primitive Drawing to Hemet Nesingwary in Stranglethorn Vale."},
  [78830]={["source"]="QuestieDB Forever",["text"]="Get a Crimson Trophy Quill from Gharrik in the Badlands. Then, return to Hemet Nesingwary in Stranglethorn Vale."},
- [78916]={["source"]="QuestieDB Forever",["text"]="Bring the Blackfathom Pearl to Dawnwatcher Selgorm in Darnassus."},
- [78917]={["source"]="QuestieDB Forever",["text"]="Bring the Blackfathom Pearl to Bashana Runetotem in Thunder Bluff."},
  [79007]={["source"]="QuestieDB Forever",["text"]="Charred remains of the note serve as your only guide."},
  [79008]={["source"]="QuestieDB Forever",["text"]="Charred remains of the note serve as your only guide."},
  [79090]={["source"]="QuestieDB Forever",["text"]="Bring the Warsong Outrider Mark to Felore Moonray, Priestess of the Moon, at the Moonwell base in Ashenvale."},
@@ -5369,6 +5825,44 @@ ns.QuestProcedureGuidance = {
 -- Owner-approved quest-use information for existing Dungeon Journal cards.
 -- Display-only: these records do not define eligibility, phases, progress,
 -- preparation gates, route destinations or inventory-completion rules.
+-- Explain the supplied correspondence even when the game already marks the handoff ready.
+for _, id in ipairs({
+    3065, 3083, 3085, 3087, 3088, 3089, 3090, 3091, 3092, 3093, 3094, 3095, 3096, 3097, 3099,
+    3100, 3101, 3102, 3103, 3104, 3105, 3106, 3107, 3108, 3109, 3110, 3112, 3113, 3114, 3115,
+    3116, 3117, 3118, 3119, 3120, 92481, 92482, 92483, 92532, 98574,
+}) do
+    local data = ns.ForeverQuestData.quests[id]
+    local fact = ns.QuestProcedureGuidance[id]
+    local location = ns.QuestLocationEvidence[id]
+    local target = location and location.endPoints and location.endPoints[1]
+    local text = fact and fact.text
+    local supplied = data and data.providedItem
+    local item = supplied and ns.ForeverQuestData.names['item:'..supplied]
+    if not ns.QuestProcedureData[id] and target and item and text then
+        local verb, who = text:match('^(%a+) .- then (speak .+)$')
+        if not who then verb, who = text:match('^(%a+) .- and (speak .+)$') end
+        if not who then verb, who = text:match('^(%a+) .- then (seek .+)$') end
+        if who and (verb == 'Read' or verb == 'Examine') then
+            local title = verb..' the '..item
+            local body = title..' in your bags, then '..who
+            addAction(id, 0, {id='read-class-introduction', title=title, action='use',
+                body=body, itemID=supplied, destination=target})
+            ns.QuestProcedureData[id].turnInInstruction = {text=body,itemID=supplied}
+        end
+    end
+end
+
+local departures = {
+    [109] = 'Take the westbound road from Elwynn Forest into Westfall. Head to Sentinel Hill and look for Gryan Stoutmantle by the stone watchtower.',
+    [840] = 'Take the road west from Razor Hill and cross the bridge into the Barrens. Stop at Far Watch Post and give your recruitment letter to Kargal Battlescar.',
+    [842] = 'Follow the road west from Far Watch Post. Turn south at the T junction and look for Sergra Darkthorn at the Crossroads.',
+}
+for id, instruction in pairs(departures) do
+    local record = ns.QuestProcedureData[id] or {slots={}}
+    record.turnInInstruction = {text=instruction}
+    ns.QuestProcedureData[id] = record
+end
+
 do
  local source={name="QuestieDB Forever",revision="v1.1.2:e1652ce62113c152da682baf2d6fb85f1396bcfb",
   sourceURL="https://github.com/Questie/QuestieDB/releases/tag/v1.1.2"}

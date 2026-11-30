@@ -16,7 +16,7 @@ The active Ragefire Chasm illustration is original Grinding Forever artwork regi
 Sunken Temple uses Santiago Reyes’s Pit of Refuse, Hall of Serpents, Entrance Hall, and Hall of the Cursed. The original artwork and embedded credits are retained.
 https://www.sreyesmaps.com/mapas/templo-de-atal-hakkar
 
-The retained legacy DungeonMapForeverTemplePitOfSacrifice.tga is original Grinding Forever artwork. Its visible chamber outlines reference the shadow layer on Santiago Reyes’s Hall of the Cursed; concealed areas and the main stair use the WoW Forever client layout.
+The archived legacy DungeonMapForeverTemplePitOfSacrifice.tga is original Grinding Forever artwork. Its visible chamber outlines reference the shadow layer on Santiago Reyes’s Hall of the Cursed; concealed areas and the main stair use the WoW Forever client layout.
 
 Prismatic Talus uses Santiago Reyes’s artwork.
 

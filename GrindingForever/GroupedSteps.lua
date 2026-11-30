@@ -432,10 +432,11 @@ function Steps.Group(rows, state)
    end
    if questCount > 1 then
     local at, keys, groups, attached, mobSet, mobs = first.index, {}, {}, {}, {}, {}
-    local prep, prepPhase, priority
+    local prep, prepPhase, priority, materialRow
     for _, match in ipairs(selected) do
      local entry, point = match.candidate, match.position.point
      local child, row = entry.child, entry.row
+     if not materialRow and row.resourceCounters and #row.resourceCounters>0 then materialRow=row end
      if row.dungeonPrep then prep,prepPhase = true,prepPhase or row.dungeonPrepPhase end
      if type(row.priority)=='number' and (not priority or row.priority>priority) then priority=row.priority end
      used[child.id] = true
@@ -454,17 +455,18 @@ function Steps.Group(rows, state)
     end
     table.sort(keys)
     local id = 'nearby:'..table.concat(keys, ',')
-    if not (E.db and E.db.deferred and (E.db.deferred[id] or 0) > E.Time()) then
+    if (E.StepDeferredUntil(id,true) or 0) <= E.Time() then
      local destination = copy(first.points[1].point)
      local zone = zoneName(destination)
      local heading, subzone = groupHeading(selected, zone)
      destination.name = heading
      if subzone then destination.subzone = subzone end
+     local crafting = materialRow or rows[at]
      groupedAt[at] = groupedAt[at] or {}
      groupedAt[at][#groupedAt[at]+1] = {id=id, kind='objective', category=first.row.category, title=heading,
       context=questCount..' quests · '..#selected..' objectives', groupObjectives=groups, areaTask=true,
       destination=destination, zone=zone, mobIDs=mobs, areaDistance=first.points[1].yards,
-      resourceCounters=rows[at].resourceCounters, craftingSections=rows[at].craftingSections,
+      resourceCounters=crafting.resourceCounters, craftingSections=crafting.craftingSections,
       dungeonPrep=prep, dungeonPrepPhase=prepPhase, priority=priority}
     end
    end

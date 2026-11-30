@@ -59,6 +59,11 @@ Data\Routes\Zone2521.lua
 Data\Routes\Zone2548.lua
 Data\Routes\Zone2652.lua
 Data\RouteSkills.lua
+Data\ClientMapArt.lua
+Data\ClientDungeonMapArt.lua
+ClientDungeonMaps.lua
+ProfessionProgression.lua
+ProfessionLevelingData.lua
 Main.lua
 GatheringMemory.lua
 DungeonLandmarks.lua

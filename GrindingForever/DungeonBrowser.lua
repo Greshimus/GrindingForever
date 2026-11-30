@@ -9,7 +9,6 @@ local function questState(id)
     if not value then value=E.QuestState(id);questStates[id]=value end
     return value
 end
-local assets = "Interface\\AddOns\\GrindingForever\\Media\\DungeonMap"
 local waypointIcon = "Interface\\AddOns\\GrindingForever\\Media\\RecipePin"
 local bossFallback = "Interface\\TargetingFrame\\UI-RaidTargetingIcon_8"
 local portraitMask = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
@@ -1281,13 +1280,15 @@ function ns.ToggleDungeonBrowser()
         pin:Show()
     end
 
-    local currentMapAspect
+    local currentMapImage
     local function fitMap()
-        if not currentMapAspect or not map:IsShown() or not layoutState.mapWidth then return end
-        local height = math.max(1, math.min(layoutState.mapHeight, layoutState.mapWidth / currentMapAspect))
-        local mapWidth = height * currentMapAspect
+        local aspect = currentMapImage and currentMapImage.aspect
+        if not aspect or not map:IsShown() or not layoutState.mapWidth then return end
+        local height = math.max(1, math.min(layoutState.mapHeight, layoutState.mapWidth / aspect))
+        local mapWidth = height * aspect
         map:ClearAllPoints();map:SetPoint("TOP",mapPane,"TOP",0,-(layoutState.floorHeight or 0))
         map:SetSize(mapWidth, height)
+        ns.DrawDungeonFloorArt(map, art, currentMapImage)
         layoutPossibleMarkers(mapWidth,height)
         for _, pin in ipairs(pins) do
             if pin:IsShown() and pin.landmark then
@@ -1299,10 +1300,6 @@ function ns.ToggleDungeonBrowser()
     N.LiveLayout(window, function() draw(true) end)
 
     local function drawMap(image, bosses, allowedNames)
-        currentMapAspect = image.aspect
-        fitMap()
-        art:SetTexture(assets .. image.file)
-        art:SetTexCoord(image.u0, image.u1, image.v0, image.v1)
         local count, seen, positionAlias = 0, {}, {}
         local referencePins = ns.DungeonReferencePins[image.pinKey or image.file] or {}
         for _, point in ipairs(referencePins) do
@@ -2299,7 +2296,7 @@ function ns.ToggleDungeonBrowser()
         layoutState.mapWidth=rightWidth
         layoutState.floorHeight=floorButton:IsShown()and floorButton:GetHeight()+5*pixel or 0
         local readerReserve=narrow and 90*pixel or math.max(180*pixel,available*.32)
-        local mapHeight=showMap and math.max(pixel,math.min(rightWidth/(currentMapAspect or 1.5),
+        local mapHeight=showMap and math.max(pixel,math.min(rightWidth/(image.aspect or 1.5),
             narrow and available*.44 or available,available-layoutState.floorHeight-readerReserve-10*pixel))or 0
         layoutState.mapHeight=mapHeight
         local mapTotal=showMap and mapHeight+layoutState.floorHeight+10*pixel or 0
@@ -2364,7 +2361,7 @@ function ns.ToggleDungeonBrowser()
         local image = floors and floors[floor]
         floorButton.floorCount = floors and #floors or 0
         floorButton.floorLabel = image and image.label
-        currentMapAspect = image and image.aspect
+        currentMapImage = image
         local selectedDetail=layoutPanes(image)
         local cardHeight
         if selected then

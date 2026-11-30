@@ -1,7 +1,6 @@
 local _, ns = ...
 local call = ns.Forever.Call
 local nameKey = ns.DungeonNameKey
-local texturePrefix = "Interface\\AddOns\\GrindingForever\\Media\\DungeonMap"
 local woodTexture = "Interface\\AddOns\\GrindingForever\\Media\\BaseWood"
 local sunken = "temple of atalhakkar"
 local aliases = {
@@ -267,6 +266,7 @@ local function layout()
     pane.art:ClearAllPoints()
     pane.art:SetPoint("CENTER", pane.viewport, "CENTER", pane.dx, pane.dy)
     pane.art:SetSize(pane.width, pane.height)
+    ns.DrawDungeonFloorArt(pane.viewport, pane.art, floor, "ARTWORK")
     local pixel=ns.NormalUI.PixelSize(pane.viewport,1)
     if pane.pinLayoutDirty or pane.pinLayoutWidth~=pane.width or pane.pinLayoutHeight~=pane.height
         or pane.pinLayoutPixel~=pixel then
@@ -284,13 +284,10 @@ end
 
 local function refresh(view)
     if pane.dirty then
-        local floor = pane.floors[pane.floor]
-        pane.art:SetTexture(texturePrefix .. floor.file)
-        pane.art:SetTexCoord(floor.u0, floor.u1, floor.v0, floor.v1)
         pane.back:SetShown(pane.floor > 1)
         pane.next:SetShown(pane.floor < #pane.floors)
         pane.home:SetShown(#pane.floors > 1)
-        drawPins(floor)
+        drawPins(pane.floors[pane.floor])
         pane.scale, pane.dx, pane.dy, pane.dirty = 1, 0, 0, nil
         layout()
     elseif pane.lastWidth ~= view:GetWidth() or pane.lastHeight ~= view:GetHeight()

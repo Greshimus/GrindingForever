@@ -3,16 +3,12 @@ local R, F, K, N = ns.MaterialRoutes, ns.FarmingPlanner, ns.NavigationCompass, n
 local Runtime = GrindingForeverRouteRuntime
 if not (R and F and K and N and Runtime and Runtime.InspectSelection) then return end
 
-local CR = { maxMaterials = 4, revision = "world-routes-20261128.2" }
+local CR = { maxMaterials = 4, revision = "world-routes-20261128.3" }
 ns.CompiledRoutes = CR
-local abs, floor, max, min, sqrt = math.abs, math.floor, math.max, math.min, math.sqrt
+local abs, max, sqrt = math.abs, math.max, math.sqrt
 local sort, concat = table.sort, table.concat
-local preview, frame, previousProfile, epoch = nil, nil, nil, 0
-local profileNames = { walk = "Walking", mount = "Mounted", aquatic = "Aquatic" }
-local profileOptions = {
-    { value = "auto", label = "Auto" }, { value = "walk", label = "Walking" },
-    { value = "mount", label = "Mounted" }, { value = "aquatic", label = "Aquatic" },
-}
+local preview, frame
+local WALKING = "walk"
 local zoneNames = {
     [1411]="Durotar",[1412]="Mulgore",[1413]="The Barrens",[1416]="Alterac Mountains",
     [1417]="Arathi Highlands",[1418]="Badlands",[1419]="Blasted Lands",[1420]="Tirisfal Glades",
@@ -37,34 +33,19 @@ local function finite(value)
     return type(value) == "number" and value == value and abs(value) < math.huge
 end
 
+local function hasCoordinates(player)
+    return type(player) == "table" and (player.status == nil or player.status == "available")
+        and finite(player.mapID) and player.mapID > 0
+        and finite(player.x) and player.x >= 0 and player.x <= 1
+        and finite(player.y) and player.y >= 0 and player.y <= 1
+end
+
 local function position()
-    return read(ns.Retail and ns.Retail.Client and ns.Retail.Client.PlayerPosition)
+    local player = read(ns.Retail and ns.Retail.Client and ns.Retail.Client.PlayerPosition)
+    if hasCoordinates(player) and player.status == "available" then return player end
 end
 
-local function database()
-    return ns.Forever and ns.Forever.db
-end
-
-function CR.Preference()
-    local db = database()
-    local value = db and db.farmingTravelProfile
-    return (value == "auto" or profileNames[value]) and value or "auto"
-end
-
-function CR.EffectiveProfile()
-    local preference = CR.Preference()
-    if preference ~= "auto" then return preference end
-    if read(GetShapeshiftFormID) == 4 then return "aquatic" end
-    if read(IsMounted) == true then return "mount" end
-    return "walk"
-end
-
-function CR.ProfileOptions() return profileOptions end
-function CR.CacheKey() return CR.revision .. ":" .. CR.EffectiveProfile() end
-function CR.ProfileLabel()
-    local profile = CR.EffectiveProfile()
-    return CR.Preference() == "auto" and "Auto: " .. profileNames[profile] or profileNames[profile]
-end
+function CR.CacheKey() return CR.revision end
 
 local function resources(materials)
     if type(materials) ~= "table" or #materials < 1 or #materials > CR.maxMaterials then
@@ -94,9 +75,8 @@ local function materialNames(materials)
 end
 
 function CR.WarningText(metadata, compact)
-    local parts = { string.format("%s · %.0f yd · %.1f%% water", profileNames[metadata.profile] or metadata.profile,
-        metadata.total_units, metadata.water_pct) }
-    if metadata.requires_dismount then parts[#parts + 1] = "Dismount required." end
+    local parts = { string.format("Walking · %.0f yd · %.1f%% water", metadata.total_units, metadata.water_pct) }
+    if metadata.offline_candidate then parts[#parts + 1] = "Offline-tested creature-drop circuit." end
     if metadata.pool_approaches and #metadata.pool_approaches > 0 then
         parts[#parts + 1] = "Pool approach unverified."
     elseif metadata.has_provisional_stops then parts[#parts + 1] = "Some source approaches unverified." end
@@ -109,10 +89,10 @@ function CR.WarningText(metadata, compact)
     return concat(parts, " ")
 end
 
-local function scoresFor(materials, profile)
+local function scoresFor(materials)
     local scores = {}
     for _, material in ipairs(materials) do
-        for _, row in ipairs(Runtime.GetCandidateZones(material.id, profile) or {}) do
+        for _, row in ipairs(Runtime.GetCandidateZones(material.id, WALKING) or {}) do
             local record = scores[row.zone_id] or { score = 0, count = 0 }
             scores[row.zone_id] = record
             record.score, record.count = record.score + row.score, record.count + 1
@@ -164,8 +144,8 @@ local function applySourceSkills(mapID, metadata, materials, required)
     metadata.source_method_notes = #drops > 0 and "Creature-drop source: " .. concat(drops, ", ") .. "." or nil
 end
 
-local function choiceFor(mapID, materials, ids, profile, player, scores)
-    local metadata = Runtime.InspectSelection(mapID, ids, profile)
+local function choiceFor(mapID, materials, ids, player, scores)
+    local metadata = Runtime.InspectSelection(mapID, ids, WALKING)
     if not metadata then return end
     local scoreRow = scores[mapID]
     local score = scoreRow and scoreRow.score / scoreRow.count or 1 / (1 + metadata.total_units / 1000)
@@ -178,7 +158,7 @@ local function choiceFor(mapID, materials, ids, profile, player, scores)
         end
     end
     applySourceSkills(mapID, metadata, materials, required)
-    local reference = { compiledCircuit = true, compiledID = metadata.route_id, compiledProfile = profile,
+    local reference = { compiledCircuit = true, compiledID = metadata.route_id, compiledProfile = WALKING,
         compiledResources = ids, compiledMaterials = materials, compiledMetadata = metadata, points = {}, mode = "loop", zone = zoneNames[mapID],
         coveredItemIDs = ids, preserveStops = true, traced = true, travelTested = false }
     return { mapID = mapID, materials = materials, start = 1, reference = reference,
@@ -224,10 +204,10 @@ end
 function CR.Choices(materials, player)
     local ids, why = resources(materials)
     if not ids then return {}, why end
-    local profile, choices = CR.EffectiveProfile(), {}
-    local scores = scoresFor(materials, profile)
+    if not hasCoordinates(player) then player = nil end
+    local choices, scores = {}, scoresFor(materials)
     for _, mapID in ipairs(Runtime.GetRegisteredZoneIDs()) do
-        local choice = choiceFor(mapID, materials, ids, profile, player, scores)
+        local choice = choiceFor(mapID, materials, ids, player, scores)
         if choice then choices[#choices + 1] = choice end
     end
     rankChoices(choices)
@@ -236,9 +216,9 @@ end
 
 local function nearestEntry(points, mapID)
     local player, nearest, best = position(), 1, nil
+    if not player then return nearest end
     local client = ns.Retail and ns.Retail.Client
-    local world, px, py
-    if player then world, px, py = read(client and client.WorldPosition, player.mapID, player.x * 100, player.y * 100) end
+    local world, px, py = read(client and client.WorldPosition, player.mapID, player.x * 100, player.y * 100)
     local map, ox, oy = read(client and client.WorldPosition, mapID, 0, 0)
     local east, ex, ey = read(client and client.WorldPosition, mapID, 100, 0)
     local south, sx, sy = read(client and client.WorldPosition, mapID, 0, 100)
@@ -250,7 +230,7 @@ local function nearestEntry(points, mapID)
             local x = ox + point[1] * (ex-ox)/100 + point[2] * (sx-ox)/100
             local y = oy + point[1] * (ey-oy)/100 + point[2] * (sy-oy)/100
             distance = (x-px)^2 + (y-py)^2
-        elseif player and player.mapID == mapID then distance = (point[1]-player.x*100)^2 + (point[2]-player.y*100)^2 end
+        elseif player.mapID == mapID then distance = (point[1]-player.x*100)^2 + (point[2]-player.y*100)^2 end
         if distance and (not best or distance < best) then nearest, best = i, distance end
     end
     return nearest
@@ -266,7 +246,7 @@ end
 
 function CR.PrepareChoice(choice)
     local ref = choice.reference
-    local points, metadata = Runtime.Resolve(choice.mapID, ref.compiledResources, ref.compiledProfile)
+    local points, metadata = Runtime.Resolve(choice.mapID, ref.compiledResources, WALKING)
     if not points then return false, metadata end
     if metadata.route_id ~= ref.compiledID or #points < 4 or #points > 513
         or points[1][1] ~= points[#points][1] or points[1][2] ~= points[#points][2] then
@@ -287,8 +267,7 @@ function CR.ValidateChoice(choice, materials)
     if not ids then return false, why end
     local ref = choice.reference
     if not zoneNames[choice.mapID] or not sameIDs(ids, ref.compiledResources or {}) then return false, "Selection changed. Find routes again." end
-    if ref.compiledProfile ~= CR.EffectiveProfile() then return false, "Travel profile changed. Find routes again." end
-    local metadata = Runtime.InspectSelection(choice.mapID, ids, ref.compiledProfile)
+    local metadata = Runtime.InspectSelection(choice.mapID, ids, WALKING)
     if not metadata or metadata.route_id ~= ref.compiledID then return false, "This compiled selection is unavailable." end
     return CR.PrepareChoice(choice)
 end
@@ -319,26 +298,25 @@ function CR.FindRoutes(browser, present)
     local ids, why = resources(browser.selected)
     if not ids then browser.error = why; R.Fill(); return false end
     if browser.routing then return false end
-    local player = position()
-    if read(IsInInstance) or not player or player.status ~= "available" then
+    if read(IsInInstance) then
         browser.error = "Choose an outdoor location to find routes."; R.Fill(); return false
     end
+    local player = position()
     CR.ReleasePreview()
     browser.CancelRoutePreparation()
-    browser.CloseYields(); browser.menuHost:Hide()
+    browser.CloseYields()
     browser.routeError, browser.focusedRoute, K.confirmed = nil, nil, nil
     browser.routeSelectionNames = {}
     for _, material in ipairs(browser.selected) do browser.routeSelectionNames[#browser.routeSelectionNames + 1] = material.name end
-    local job = { compiled = true, materials = browser.selected, profile = CR.EffectiveProfile(), maps = Runtime.GetRegisteredZoneIDs(),
-        cursor = 1, choices = {}, worker = ensureFrame(), epoch = epoch }
-    job.scores = scoresFor(job.materials, job.profile)
+    local job = { compiled = true, materials = browser.selected, maps = Runtime.GetRegisteredZoneIDs(),
+        cursor = 1, choices = {}, worker = ensureFrame(), scores = scoresFor(browser.selected) }
     browser.routeJob, browser.routing = job, true
     R.Fill()
     job.worker:SetScript("OnUpdate", function()
-        if job.cancelled or browser.routeJob ~= job or job.epoch ~= epoch then job.worker:SetScript("OnUpdate", nil); job.worker:Hide(); return end
+        if job.cancelled or browser.routeJob ~= job then job.worker:SetScript("OnUpdate", nil); job.worker:Hide(); return end
         local mapID = job.maps[job.cursor]
         if mapID then
-            local choice = choiceFor(mapID, job.materials, ids, job.profile, player, job.scores)
+            local choice = choiceFor(mapID, job.materials, ids, player, job.scores)
             if choice then job.choices[#job.choices + 1] = choice end
             job.cursor = job.cursor + 1
             return
@@ -402,65 +380,12 @@ function F.Advance(...)
     return originalAdvance(...)
 end
 
-local function materialsFor(ref)
-    local result = {}
-    for _, id in ipairs(ref.compiledResources) do
-        if not R.byID[id] then return end
-        result[#result + 1] = R.byID[id]
-    end
-    return result
-end
-
-local function refreshActive(profile)
-    local route = F.route
-    if not (route and route.compiledCircuit) or route.reference.compiledProfile == profile then return true end
-    local materials = materialsFor(route.reference)
-    if not materials then return false, "The active material selection changed." end
-    local choice = choiceFor(route.steps[1].destination.mapID, materials, route.reference.compiledResources,
-        profile, position(), scoresFor(materials, profile))
-    if not choice then return false, "No compiled " .. profileNames[profile] .. " circuit for the active selection." end
-    local oldConfirmed = K.confirmed
-    K.confirmed = choice
-    local ok, why = R.StartSelection(materials, true, true)
-    K.confirmed = oldConfirmed
-    if ok and F.route then F.route.item, F.route.target, F.route.targetSkill = route.item, route.target, route.targetSkill end
-    return ok, why
-end
-
-local function refreshBrowser()
-    epoch = epoch + 1
-    local browser = ns.FarmingBrowser
-    if not browser then return end
-    browser.CancelRoutePreparation(); CR.ReleasePreview(); browser.routeCache = nil
-    if browser.profileButton then browser.profileButton.label:SetText(CR.ProfileLabel()) end
-    if browser.routePopup:IsShown() then browser.FindRoutes() else R.Fill() end
-end
-
-function CR.SetProfile(value)
-    if value ~= "auto" and not profileNames[value] then return false, "Unknown travel profile." end
-    local db, old = database(), CR.Preference()
-    if not db then return false, "Character settings are not ready." end
-    db.farmingTravelProfile = value
-    local profile = CR.EffectiveProfile()
-    local ok, why = refreshActive(profile)
-    if not ok then db.farmingTravelProfile = old; return false, why end
-    previousProfile = profile
-    refreshBrowser()
-    return true
-end
-
-function CR.AttachBrowser(browser)
-    if browser.profileButton then return end
-    browser.profileButton = N.WoodButton(browser.frame, CR.ProfileLabel(), 170, function()browser.ShowProfileMenu(browser.profileButton)end)
-    browser.profileButton.gfFarmRole = "travelProfile"
-end
-
 local originalRecommend = R.Recommend
 function R.Recommend(material)
     if not material or not R.IsFarmOffering(material) then return originalRecommend(material) end
     local choices, why = CR.Choices({material}, position())
     local choice = choices[1]
-    if not choice then return nil, why or "No compiled circuit for this material/profile." end
+    if not choice then return nil, why or "No compiled circuit for this material." end
     local ok, reason = CR.PrepareChoice(choice)
     return ok and choice or nil, reason
 end
@@ -491,28 +416,3 @@ function R.StartSelection(...)
     end
     return ok, why
 end
-
-local originalOpen = R.Open
-function R.Open(...)
-    local result = originalOpen(...)
-    if ns.FarmingBrowser then CR.AttachBrowser(ns.FarmingBrowser); R.Fill() end
-    return result
-end
-
-previousProfile = CR.EffectiveProfile()
-local events = CreateFrame("Frame")
-events:SetScript("OnEvent", function(_, event, unit)
-    if event == "UNIT_AURA" and unit ~= "player" then return end
-    local profile = CR.EffectiveProfile()
-    if profile == previousProfile then return end
-    previousProfile = profile
-    if CR.Preference() == "auto" then
-        local ok, why = refreshActive(profile)
-        if not ok then F.Stop(why) end
-        refreshBrowser()
-    end
-end)
-for _, event in ipairs({"PLAYER_ENTERING_WORLD", "PLAYER_MOUNT_DISPLAY_CHANGED", "UPDATE_SHAPESHIFT_FORM", "UNIT_AURA"}) do
-    pcall(events.RegisterEvent, events, event)
-end
-CR.events = events

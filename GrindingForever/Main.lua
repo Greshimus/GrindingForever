@@ -284,23 +284,28 @@ end
 function E.Record() end
 function E.Snapshot()
  local _,race,raceId=call(UnitRace,'player');local _,class=call(UnitClass,'player')
- local s={faction=call(UnitFactionGroup,'player'),race=race,raceId=raceId,class=class,level=call(UnitLevel,'player'),position=E.CurrentPosition(),skills={},known={},quests={},completed={},auras={},talents={},reputations={},speed=call(GetUnitSpeed,'player'),money=call(GetMoney)}
+ local s={faction=call(UnitFactionGroup,'player'),race=race,raceId=raceId,class=class,level=call(UnitLevel,'player'),position=E.CurrentPosition(),skills={},professionRanks={},known={},quests={},completed={},auras={},talents={},reputations={},speed=call(GetUnitSpeed,'player'),money=call(GetMoney)}
  -- Read learned skills through the client's available API generation.
  local function learned(name,rank,cap,id)
   if public(name)and type(name)=='string'and num(rank,1,10000)then s.skills[name]={rank=rank,cap=num(cap,1,10000)or rank,id=id}end
  end
+ local professionIDs=ns.ForeverFacts and ns.ForeverFacts.professionIDs or {}
+ local function recordRank(name,rank,id,baseRank)
+  local key=num(id,1,10000) or public(name) and professionIDs[name]
+  if key and (baseRank or s.professionRanks[key]==nil)and num(rank,0,10000)then s.professionRanks[key]=rank end
+ end
  local api=C_SkillInfo or{}
  if type(api.GetNumSkillLines)=='function'and type(api.GetSkillLineInfo)=='function'then
-  for i=1,num(call(api.GetNumSkillLines),0,10000)or 0 do local v=call(api.GetSkillLineInfo,i);if type(v)=='table'and public(v.isHeader)and not v.isHeader then learned(v.name,v.rank,v.maxRank or v.maxSkillLevel,v.skillLineID)end end
+  for i=1,num(call(api.GetNumSkillLines),0,10000)or 0 do local v=call(api.GetSkillLineInfo,i);if type(v)=='table'and public(v.isHeader)and not v.isHeader then recordRank(v.name,v.rank,v.skillLineID);learned(v.name,v.rank,v.maxRank or v.maxSkillLevel,v.skillLineID)end end
  else
-  for i=1,num(call(GetNumSkillLines),0,10000)or 0 do local name,header,_,rank,_,_,cap=call(GetSkillLineInfo,i);if public(header)and not header then learned(name,rank,cap)end end
+  for i=1,num(call(GetNumSkillLines),0,10000)or 0 do local name,header,_,rank,_,_,cap=call(GetSkillLineInfo,i);if public(header)and not header then recordRank(name,rank);learned(name,rank,cap)end end
  end
  if type(api.GetSkillLineInfoByID)=='function'then
-  for _,id in ipairs({171,164,333,202,182,755,165,186,393,197,185,129,356})do local v=call(api.GetSkillLineInfoByID,id);if type(v)=='table'then learned(v.name,v.rank,v.maxRank or v.maxSkillLevel,id)end end
+  for _,id in ipairs({171,164,333,202,182,755,165,186,393,197,185,129,356})do local v=call(api.GetSkillLineInfoByID,id);if type(v)=='table'then recordRank(v.name,v.rank,id,true);learned(v.name,v.rank,v.maxRank or v.maxSkillLevel,id)end end
  end
- local indexes={call(GetProfessions)};for slot=1,6 do local index=indexes[slot];if num(index,1,10000)then local name,_,rank,cap,_,_,id=call(GetProfessionInfo,index);learned(name,rank,cap,id)end end
+ local indexes={call(GetProfessions)};for slot=1,6 do local index=indexes[slot];if num(index,1,10000)then local name,_,rank,cap,_,_,id=call(GetProfessionInfo,index);recordRank(name,rank,id);learned(name,rank,cap,id)end end
  if C_TradeSkillUI and C_TradeSkillUI.GetAllProfessionTradeSkillLines then
-  for _,id in ipairs(call(C_TradeSkillUI.GetAllProfessionTradeSkillLines)or{})do local v=call(C_TradeSkillUI.GetProfessionInfoBySkillLineID,id);if type(v)=='table'then learned(v.professionName,v.skillLevel,v.maxSkillLevel,id)end end
+  for _,id in ipairs(call(C_TradeSkillUI.GetAllProfessionTradeSkillLines)or{})do local v=call(C_TradeSkillUI.GetProfessionInfoBySkillLineID,id);if type(v)=='table'then recordRank(v.professionName,v.skillLevel,id);learned(v.professionName,v.skillLevel,v.maxSkillLevel,id)end end
  end
  for id,v in pairs(E.known)do if v then s.known[id]=true end end
  local ids=call(C_QuestLog and C_QuestLog.GetAllCompletedQuestIDs)
@@ -800,7 +805,7 @@ function E.RecipeVendorDistance(position,location,distances)
  end
 end
 
-function E.RecipeOpportunity(r,state,vendorDistances)
+function E.RecipeOpportunity(r,state,vendorDistances,milestones)
  if not A.IsRecipeAvailable(r)then return end
  state=state or E.state or E.Snapshot()
  local catalog=ns.RecipeCatalog
@@ -815,6 +820,8 @@ function E.RecipeOpportunity(r,state,vendorDistances)
  if not next(candidates) then return end
  local key=r.spellID or itemID
  local deferred=E.db and E.db.recipeDeferred and E.db.recipeDeferred[key]
+ local journey=E.db and E.db.journey or 'Leveling'
+ if deferred and (deferred.journey or 'Leveling')~=journey then deferred=nil end
  local best,distance,bestPrice,bestCostText,recipeEligible
  local merchant=E.activeRecipeMerchant
  for _,candidate in pairs(candidates)do
@@ -845,6 +852,20 @@ function E.RecipeOpportunity(r,state,vendorDistances)
  if not best then return end
  local owned=call(C_Item and C_Item.GetItemCount or GetItemCount,itemID,true)
  if num(owned,0,1e9)~=0 or E.Known(r)~=false then return end
+ local completionist=journey=='Completionist'
+ if not completionist then
+  local progression=ns.ProfessionProgression
+  if not progression or not progression.CanBenefitFromPurchase(r,state,itemID)then return end
+  local gathering=ns.QuestGathering and ns.QuestGathering.Runtime
+  if gathering and not progression.IsRankUnlock(r,itemID)then
+   local covered=milestones and milestones[r.profession]
+   if covered==nil then
+    covered=gathering.HasMilestoneCraft(r.profession,state)
+    if milestones then milestones[r.profession]=covered end
+   end
+   if covered then return end
+  end
+ end
  local vendor=best.name or 'the vendor'
  local coin=bestPrice and bestPrice>0 and E.CoinText(bestPrice)
  local cost=coin and bestCostText and (coin..' + '..bestCostText) or coin or bestCostText
@@ -853,7 +874,8 @@ function E.RecipeOpportunity(r,state,vendorDistances)
  local closeSkill=math.abs(r.requiredSkill-skill.rank)<=25
  return {id='recipe:'..key..':'..best.npcID,kind='recipe',category='Crafting',title='Buy '..r.name,
   destination=best,recipe=r,body='Visit '..vendor..' ('..math.floor(distance+.5)..' yd). Requires '..r.profession..' '..r.requiredSkill..'.'..price..
-   (r.requiredSkill>skill.rank and ' Buy ahead and learn it when your skill is sufficient.' or ' Learn the recipe after buying it.')..' Check current stock before buying.',
+   (r.requiredSkill>skill.rank and ' Buy ahead and learn it when your skill is sufficient.'
+    or completionist and ' Add it to your recipe collection.' or ' Learn the recipe after buying it.')..' Check current stock before buying.',
   nearbyRecipeVendor=near,priority=(near and 1160 or 900)+(closeSkill and 12 or 0)-distance/100}
 end
 function E.Priority(row,state)
@@ -866,10 +888,34 @@ function E.Priority(row,state)
  if E.db and E.db.pace=='Relaxed'and not row.professionRisk and not row.dungeon then if row.profession=='Fishing'or row.lowAttention then score=score+80 elseif row.combat then score=score-60 end end
  return score
 end
+local function isQuestStep(row)
+ return row.questStep or row.groupObjectives or row.quest and (row.kind=='accept' or row.kind=='objective' or row.kind=='turnin')
+end
+E.CompletionistQuestDeferred={}
+local function stepDeferrals(quest)
+ if not E.db then return end
+ if quest and E.db.journey=='Completionist'then return E.CompletionistQuestDeferred end
+ return E.db.deferred
+end
+function E.StepDeferredUntil(id,quest)
+ local deferrals=stepDeferrals(quest)
+ return deferrals and deferrals[id]
+end
 function E.Order(rows,state,beforeSort)
  state=state or E.state or E.Snapshot();local out={}
  local complete={};for _,row in ipairs(rows)do if row.complete then complete[row.id]=true end end
- for i,row in ipairs(rows)do local blocked=false;for _,id in ipairs(row.dependencies or{})do if not complete[id]and not(E.db and E.db.manual[id])then blocked=true end end;if not blocked and not row.complete and not(E.db and E.db.manual[row.id])and not(E.db and E.db.deferred[row.id]and E.db.deferred[row.id]>E.Time())and E.Eligible(row,state)then row._priority=E.Priority(row,state);row._sequence=i;out[#out+1]=row end end
+ local now=E.Time()
+ for i,row in ipairs(rows)do
+  local blocked=false
+  for _,id in ipairs(row.dependencies or{})do
+   if not complete[id]and not(E.db and E.db.manual[id])then blocked=true end
+  end
+  local untilTime=E.StepDeferredUntil(row.id,isQuestStep(row))
+  if not blocked and not row.complete and not(E.db and E.db.manual[row.id])
+   and (not untilTime or untilTime<=now)and E.Eligible(row,state)then
+   row._priority=E.Priority(row,state);row._sequence=i;out[#out+1]=row
+  end
+ end
  if beforeSort then beforeSort(out,state)end
  table.sort(out,function(a,b)if a._priority~=b._priority then return a._priority>b._priority end;return a._sequence<b._sequence end)
  return out
@@ -1105,10 +1151,11 @@ local function refreshSkippedRecipeVendors(position,distances)
   end
  end
 end
-local function recipeOpportunities(state,sharedDistances)
+function P.RecipeOpportunities(state,sharedDistances)
  local rows,signature,distances={},{},sharedDistances or{}
+ local milestones={}
  for _,r in ipairs(E.RelevantPurchaseRecipes(state))do
-  local row=E.RecipeOpportunity(r,state,distances)
+  local row=E.RecipeOpportunity(r,state,distances,milestones)
   local deferred=row and E.db and E.db.deferred[row.id]
   if row and (not deferred or E.Time()>deferred) then
    rows[#rows+1]=row
@@ -1128,24 +1175,32 @@ function E.CheckRecipeVendorPosition()
  refreshSkippedRecipeVendors(position,distances)
  local moved={};for key,value in pairs(state)do moved[key]=value end
  moved.position=position
- local _,signature=recipeOpportunities(moved,distances)
+ local _,signature=P.RecipeOpportunities(moved,distances)
  return signature~=P.recipeVendorSignature
 end
 function P.ReadSkills()local s=E.Snapshot();P.skills=s.skills;P.character=s;return P.skills end
 function P.ReadBook()E.ReadBook();return P.book end
-function P.Refresh()
- local s=E.Snapshot();P.skills=s.skills;P.character=s;local rows={};local manual=E.db and E.db.manual or{};local deferred=E.db and E.db.deferred or{}
+function P.BuildSteps()
+ local s=E.Snapshot();P.skills=s.skills;P.character=s;local rows={};local manual=E.db and E.db.manual or{}
+ local now=E.Time()
  refreshSkippedRecipeVendors(s.position)
  local source=E.db and E.db.journey=='Completionist'and E.collections or E.route
  for _,base in ipairs(source)do local row={};for k,v in pairs(base)do row[k]=v end
-  local q=row.quest and E.QuestState(row.quest);row.complete=manual[row.id]or q and((row.kind=='accept'and q.inLog==true)or(row.kind=='turnin'and q.rewarded==true)or(row.kind=='objective'and q.objectives and row.slot and q.objectives[row.slot]and q.objectives[row.slot].finished==true))
-  if not deferred[row.id]or E.Time()>deferred[row.id]then rows[#rows+1]=row end
+  local q
+  if row.quest then
+   if row.completionistPickup and s.questLogAvailable then q=s.quests[row.quest]
+   else q=E.QuestState(row.quest)end
+  end
+  row.complete=manual[row.id]or q and((row.kind=='accept'and q.inLog==true)or(row.kind=='turnin'and q.rewarded==true)or(row.kind=='objective'and q.objectives and row.slot and q.objectives[row.slot]and q.objectives[row.slot].finished==true))
+  local untilTime=E.StepDeferredUntil(row.id,isQuestStep(row))
+  if not untilTime or now>untilTime then rows[#rows+1]=row end
  end
- local purchases,signature=recipeOpportunities(s)
+ local purchases,signature=P.RecipeOpportunities(s)
  P.recipeVendorPosition,P.recipeVendorSignature=s.position,signature
  for _,opportunity in ipairs(purchases)do rows[#rows+1]=opportunity end
  local camp=E.CampPlan(s)
- if camp and deferred[camp.id] and E.Time()<=deferred[camp.id]then camp=nil end
+ local campDeferred=camp and E.StepDeferredUntil(camp.id,false)
+ if campDeferred and now<=campDeferred then camp=nil end
  if camp then rows[#rows+1]=camp end
  P.enhancementReminders=E.EnhancementReminders(s,camp)
  for _,r in ipairs(E.CatchupSteps and E.CatchupSteps(s,source)or{})do rows[#rows+1]=r end
@@ -1156,15 +1211,38 @@ function P.Refresh()
  P.steps=E.Order(rows,s)
  if #P.steps==0 and E.db and E.db.journey=='Completionist'then
   local required;for _,r in ipairs(E.collections)do if r.minLevel and r.minLevel>s.level and(not required or r.minLevel<required)then required=r.minLevel end end
-  if required then for _,row in ipairs(E.route)do if not manual[row.id]and E.Eligible(row,s)then P.steps[1]=row;break end end
+  if required then
+   for _,row in ipairs(E.route)do
+    local untilTime=E.StepDeferredUntil(row.id,isQuestStep(row))
+    if not manual[row.id]and (not untilTime or now>untilTime)and E.Eligible(row,s)then P.steps[1]=row;break end
+   end
    if #P.steps==0 then P.steps[1]={id='collection:level-gate',kind='information',category='Questing',title='Collection preparation: level '..required,body='The next collection activities recommend level '..required..'. Switch to Leveling to see available quest steps.'}end
   end
  end
  P.firstPending=P.steps[1]and P.steps[1].id;return P.steps
 end
+function P.Refresh()return P.BuildSteps()end
 function P.Destination()local row=P.selected;return row and row.destination end
 function P.Done()local r=P.selected;if not r or r.kind=='accept'or r.kind=='turnin'or r.kind=='objective'then return false end;if E.db then if r.urgentBags then E.db.deferred[r.id]=E.Time()+600 elseif r.kind=='camp'or r.kind=='recipe'or r.kind=='profession'then E.db.deferred[r.id]=E.Time()+300 else E.db.manual[r.id]=true end end;P.Refresh();if ns.NormalUI then ns.NormalUI.Resync()end;return true end
-function P.Skip()local r=P.selected;if r and E.db then if r.urgentBags then E.db.deferred[r.id]=E.Time()+600 elseif r.recipe and r.destination then E.db.recipeDeferred=E.db.recipeDeferred or{};E.db.recipeDeferred[r.recipe.spellID or r.recipe.learnableItemID]={npcID=r.destination.npcID,position=E.CurrentPosition()}else E.db.deferred[r.id]=E.Time()+180 end end;P.Refresh();if ns.NormalUI then ns.NormalUI.Resync()end;return true end
+function P.Skip()
+ local r=P.selected
+ if r and E.db then
+  if r.urgentBags then
+   E.db.deferred[r.id]=E.Time()+600
+  elseif r.recipe and r.destination then
+   E.db.recipeDeferred=E.db.recipeDeferred or {}
+   E.db.recipeDeferred[r.recipe.spellID or r.recipe.learnableItemID]={
+    npcID=r.destination.npcID,position=E.CurrentPosition(),journey=E.db.journey,
+   }
+  else
+   local deferrals=stepDeferrals(isQuestStep(r))
+   deferrals[r.id]=E.Time()+180
+  end
+ end
+ P.Refresh()
+ if ns.NormalUI then ns.NormalUI.Resync()end
+ return true
+end
 function P.SetEnabled()return true end
 ns.Retail.Client={Number=num,Character=function()return E.Snapshot()end,PlayerPosition=E.Position,WorldPosition=E.World,QuestState=E.QuestState,Facing=function()return call(GetPlayerFacing)end,Text=function(v)if type(v)=='string'then return v end end}
 ns._listeners={};function ns.RegisterMessage(event,fn)ns._listeners[event]=ns._listeners[event]or{};table.insert(ns._listeners[event],fn)end
@@ -1254,56 +1332,56 @@ end)(ADDON,GF)
 ;(function(...)
 local _,ns=...
 ns.ForeverFacts.maps={
-["Alterac Mountains"]={id=36,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap36",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/36.jpg"},
-["Arathi Highlands"]={id=45,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap45",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/45.jpg"},
-["Ashenvale"]={id=331,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap331",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/331.jpg"},
-["Azshara"]={id=16,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap16",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/16.jpg"},
-["Badlands"]={id=3,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap3",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/3.jpg"},
-["Blasted Lands"]={id=4,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap4",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/4.jpg"},
-["Burning Steppes"]={id=46,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap46",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/46.jpg"},
-["Darkshore"]={id=148,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap148",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/148.jpg"},
-["Darnassus"]={id=1657,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap1657",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/1657.jpg"},
-["Deadwind Pass"]={id=41,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap41",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/41.jpg"},
-["Desolace"]={id=405,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap405",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/405.jpg"},
-["Dun Morogh"]={id=1,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap1",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/1.jpg"},
-["Durotar"]={id=14,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap14",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/14.jpg"},
-["Duskwood"]={id=10,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap10",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/10.jpg"},
-["Dustwallow Marsh"]={id=15,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap15",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/15.jpg"},
-["Eastern Plaguelands"]={id=139,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap139",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/139.jpg"},
-["Elwynn Forest"]={id=12,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap12",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/12.jpg"},
-["Felwood"]={id=361,u=1.0,v=0.66796875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap361",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/361.jpg"},
-["Feralas"]={id=357,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap357",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/357.jpg"},
-["Hillsbrad Foothills"]={id=267,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap267",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/267.jpg"},
-["Ironforge"]={id=1537,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap1537",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/1537.jpg"},
-["Loch Modan"]={id=38,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap38",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/38.jpg"},
-["Moonglade"]={id=493,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap493",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/493.jpg"},
-["Mount Hyjal"]={id=616,u=1.0,v=0.66796875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap616",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/616.jpg"},
-["Mulgore"]={id=215,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap215",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/215.jpg"},
-["Orgrimmar"]={id=1637,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap1637",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/1637.jpg"},
-["Redridge Mountains"]={id=44,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap44",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/44.jpg"},
-["Riverglades"]={id=16591,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap16591",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/16591.jpg"},
-["Searing Gorge"]={id=51,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap51",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/51.jpg"},
-["Shen'dralas"]={id=16651,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap16651",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/16651.jpg"},
-["Silithus"]={id=1377,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap1377",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/1377.jpg"},
-["Silverpine Forest"]={id=130,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap130",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/130.jpg"},
-["Stonetalon Mountains"]={id=406,u=1.0,v=0.66796875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap406",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/406.jpg"},
-["Stormwind City"]={id=1519,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap1519",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/1519.jpg"},
+["Alterac Mountains"]={id=36},
+["Arathi Highlands"]={id=45},
+["Ashenvale"]={id=331},
+["Azshara"]={id=16},
+["Badlands"]={id=3},
+["Blasted Lands"]={id=4},
+["Burning Steppes"]={id=46},
+["Darkshore"]={id=148},
+["Darnassus"]={id=1657},
+["Deadwind Pass"]={id=41},
+["Desolace"]={id=405},
+["Dun Morogh"]={id=1},
+["Durotar"]={id=14},
+["Duskwood"]={id=10},
+["Dustwallow Marsh"]={id=15},
+["Eastern Plaguelands"]={id=139},
+["Elwynn Forest"]={id=12},
+["Felwood"]={id=361},
+["Feralas"]={id=357},
+["Hillsbrad Foothills"]={id=267},
+["Ironforge"]={id=1537},
+["Loch Modan"]={id=38},
+["Moonglade"]={id=493},
+["Mount Hyjal"]={id=616},
+["Mulgore"]={id=215},
+["Orgrimmar"]={id=1637},
+["Redridge Mountains"]={id=44},
+["Riverglades"]={id=16591},
+["Searing Gorge"]={id=51},
+["Shen'dralas"]={id=16651},
+["Silithus"]={id=1377},
+["Silverpine Forest"]={id=130},
+["Stonetalon Mountains"]={id=406},
+["Stormwind City"]={id=1519},
 ["Stranglethorn Vale"]={id=33,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap33",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/33.jpg"},
-["Swamp of Sorrows"]={id=8,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap8",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/8.jpg"},
-["Tanaris"]={id=440,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap440",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/440.jpg"},
-["Teldrassil"]={id=141,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap141",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/141.jpg"},
-["The Barrens"]={id=17,u=1.0,v=0.66796875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap17",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/17.jpg"},
-["The Hinterlands"]={id=47,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap47",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/47.jpg"},
-["Thousand Needles"]={id=400,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap400",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/400.jpg"},
-["Thunder Bluff"]={id=1638,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap1638",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/1638.jpg"},
-["Tirisfal Glades"]={id=85,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap85",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/85.jpg"},
-["Un'Goro Crater"]={id=490,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap490",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/490.jpg"},
-["Undercity"]={id=1497,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap1497",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/1497.jpg"},
-["Western Plaguelands"]={id=28,u=1.0,v=0.6689453125,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap28",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/28.jpg"},
-["Westfall"]={id=40,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap40",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/40.jpg"},
-["Wetlands"]={id=11,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap11",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/11.jpg"},
-["Winterspring"]={id=618,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap618",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/618.jpg"},
-["Zephras Isle"]={id=16593,u=1.0,v=0.6669921875,path="Interface\\AddOns\\GrindingForever\\Media\\ZoneMap16593",source="https://wow.zamimg.com/images/wow/classicplus/maps/enus/original/16593.jpg"},
+["Swamp of Sorrows"]={id=8},
+["Tanaris"]={id=440},
+["Teldrassil"]={id=141},
+["The Barrens"]={id=17},
+["The Hinterlands"]={id=47},
+["Thousand Needles"]={id=400},
+["Thunder Bluff"]={id=1638},
+["Tirisfal Glades"]={id=85},
+["Un'Goro Crater"]={id=490},
+["Undercity"]={id=1497},
+["Western Plaguelands"]={id=28},
+["Westfall"]={id=40},
+["Wetlands"]={id=11},
+["Winterspring"]={id=618},
+["Zephras Isle"]={id=16593},
 }
 end)(ADDON,GF)
 -- GF_MODULE_END Maps
@@ -1732,13 +1810,15 @@ function E.RefreshCatalog()
 end
 local eligible=E.Eligible
 function E.Eligible(row,state,levelsDescribeNPC)
- if not E.IsContentAvailable('recipe',row)then return false end
  state=state or E.state
- if row.kind=='collection'and row.recipe and E.Known(row.recipe)==true then return false end
- if row.kind=='collection'and row.itemID then
-  local mount=call(C_MountJournal and C_MountJournal.GetMountFromItem,row.itemID)
-  if mount then local values={call(C_MountJournal.GetMountInfoByID,mount)};if values[11]==true then return false end end
-  if call(PlayerHasToy,row.itemID)==true then return false end
+  if row.kind=='collection' then
+   if not E.IsContentAvailable('recipe',row)then return false end
+   if row.recipe and E.Known(row.recipe)==true then return false end
+   if row.itemID then
+    local mount=call(C_MountJournal and C_MountJournal.GetMountFromItem,row.itemID)
+    if mount then local values={call(C_MountJournal.GetMountInfoByID,mount)};if values[11]==true then return false end end
+    if call(PlayerHasToy,row.itemID)==true then return false end
+   end
  end
  return eligible(row,state,levelsDescribeNPC)
 end
@@ -1855,6 +1935,12 @@ end
 function S.ReadLook(db)
  local value=type(db)=='table'and type(db.ui)=='table'and db.ui.look
  return value=='forever'and'forever'or'natural'
+end
+function S.SaveLook(db,look)
+ if type(db)~='table' or (look~='natural' and look~='forever')then return false end
+ if type(db.ui)~='table'then db.ui={}end
+ db.ui.look=look
+ return true
 end
 S.look=S.ReadLook(_G.GrindingForeverLiveCharacterDB)
 function S.IsForever()return S.foreverEnabled and S.look=='forever'end
@@ -2236,9 +2322,10 @@ function GuideView.New()
   local current=self:Current(visible)
   local first=visible[1]
   if not self.browsing and first then
-   local saferQuest=(first.questStep or first.groupObjectives) and not first._questRisk and current and current._questRisk
-   if first.overworldTravel or first.nearbyRecipeVendor or first.starterTurnIn or first.localQuestTurnIn
-    or first.localCampIntro or first.kind=='train' or saferQuest then
+   local saferQuest=(first.questStep or first.groupObjectives or first.questSafetyNotice)
+    and not first._questRisk and current and current._questRisk
+    if first.overworldTravel or first.starterTurnIn or first.localQuestTurnIn
+    or first.localCampIntro or first.kind=='train' or first.dungeonPrep and first.kind=='dungeonRun' or saferQuest then
     self.index=first.id;return
    end
   end
@@ -2248,7 +2335,17 @@ function GuideView.New()
    self.index=self.index or (visible[#visible] and visible[#visible].id)
   end
  end
- function self:Resync()P.Refresh();self.index=P.firstPending;self:Reconcile()end
+ function self:Resync(background)
+  P.Refresh()
+  local visible=self:Visible()
+  local first=visible[1]
+  local keep=background and self:Current(visible)
+  if not(keep and (self.browsing and not(first and first.urgentBags) or first and first.kind=='recipe'))then
+   self.browsing=false
+   self.index=P.firstPending
+  end
+  self:Reconcile(visible)
+ end
  function self:SetGoal(category,value)self.goals[category]=not not value;self:Reconcile()end
  function self:SetView(value)self.view=value;self:Reconcile()end
  function self:Move(delta)
@@ -2654,11 +2751,16 @@ function N.Tick()
     local dx,dy=tx-x,ty-y;N.yards=math.sqrt(dx*dx+dy*dy)
     N.bearing=N.Bearing(dx,dy);N.angle=N.bearing-facing;N.navigation="Destination: "..destination.name
     N.RenderArrow()
-   elseif P.selected and P.selected.routeGroup and destination.mapID~=pos.mapID and (destination.zone or destination.name) then
-    local place=destination.zone or destination.name
-    N.routeTravel="Travel to "..place
-    N.navigation=N.routeTravel
-    if destination.name and destination.name~=place then N.navigation=N.navigation.." - "..destination.name end
+   elseif P.selected and destination.mapID~=pos.mapID and (P.selected.routeGroup
+     or P.selected.questStep and ns.Forever.db and ns.Forever.db.journey=='Completionist') then
+    local E=ns.Forever
+    local info=not destination.zone and E.Call(C_Map and C_Map.GetMapInfo,destination.mapID)
+    local place=destination.zone or (E.Public(info)and type(info)=='table'and E.Public(info.name)and info.name) or destination.name
+    if place then
+     N.routeTravel="Travel to "..place
+     N.navigation=N.routeTravel
+     if destination.name and destination.name~=place then N.navigation=N.navigation.." - "..destination.name end
+    else N.navigation="Route position unavailable"end
    else N.navigation="Route position unavailable"end
   else N.navigation="Position unavailable - waiting for outdoor position"end
  end
@@ -2904,23 +3006,32 @@ local function layout()
   if root.headerDrag.gfLookEdge then root.headerDrag.gfLookEdge:Hide()end
  else ns.UIStyle.HideWindowFrame(host);root.wood:Show()end
  N.headerHeight=headerHeight
- root.backdrop:ClearAllPoints();root.backdrop:SetPoint("TOPLEFT",root,"TOPLEFT",9,-snapArt(root,headerHeightValue()))
- root.backdrop:SetPoint("BOTTOMRIGHT",root,"BOTTOMRIGHT",-9,9)
+ local dark=ns.UIStyle.IsForever()
+ -- Host-owned backgrounds draw beneath the native trim, including at compact UI scales.
+ local materialOwner=dark and host or root
+ local materialScale=dark and scale or 1
+ local rightInset=dark and 0 or 9
+ local edgeInset=dark and 6*headerUnit/scale or 9
+ local seam=dark and 0 or snapArt(root,bronzeSize.header)
+ root.backdrop:ClearAllPoints();root.backdrop:SetPoint("TOPLEFT",root,"TOPLEFT",edgeInset,-seam)
+ root.backdrop:SetPoint("BOTTOMRIGHT",root,"BOTTOMRIGHT",-rightInset,edgeInset)
  -- Keep the supplied fine grain near native pixel scale across one shared material field.
- local seam=snapArt(root,headerHeightValue())
- local bw,bh=w-18,h-seam-9;local tileW,tileH=534,534;local tileIndex=0
+ local bw,bh=w-edgeInset-rightInset,h-seam-edgeInset;local tileW,tileH=534,534;local tileIndex=0
  local u0,u1=48/2048,1206/2048;local v0,v1=48/2048,1206/2048
+ if ns.UIStyle.IsForever()then u0,u1,v0,v1=0,1,0,1 end
  root.leatherTiles=root.leatherTiles or {}
  local workflow=ns.WindowWorkflow
  local separatePaper=N.mode=="compact" and N.sideMaterial=="parchment" and not (workflow and workflow.recipeCompact)
  for row=0,math.ceil(bh/tileH)-1 do for column=0,math.ceil(bw/tileW)-1 do
   tileIndex=tileIndex+1;local piece=root.leatherTiles[tileIndex]
-  if not piece then piece=tex(root,"Interface\\AddOns\\GrindingForever\\Media\\BaseParchment","BACKGROUND");piece:SetDrawLayer("BACKGROUND",1);root.leatherTiles[tileIndex]=piece;N.TrackBackground(piece) end
+  if not piece then piece=tex(materialOwner,"Interface\\AddOns\\GrindingForever\\Media\\BaseParchment","BACKGROUND");piece:SetDrawLayer("BACKGROUND",1);root.leatherTiles[tileIndex]=piece;N.TrackBackground(piece) end
   local width,height=math.min(tileW,bw-column*tileW),math.min(tileH,bh-row*tileH)
   local us=column%2==0 and u0 or u1;local vs=row%2==0 and v0 or v1
   local ue=us+(column%2==0 and 1 or -1)*(u1-u0)*width/tileW
   local ve=vs+(row%2==0 and 1 or -1)*(v1-v0)*height/tileH
-  piece:ClearAllPoints();piece:SetPoint("TOPLEFT",root,"TOPLEFT",9+column*tileW,-seam-row*tileH);piece:SetSize(width,height)
+  if piece:GetParent()~=materialOwner then piece:SetParent(materialOwner) end
+  piece:ClearAllPoints();piece:SetPoint("TOPLEFT",root,"TOPLEFT",(edgeInset+column*tileW)*materialScale,(-seam-row*tileH)*materialScale)
+  piece:SetSize(width*materialScale,height*materialScale)
   piece:SetTexCoord(us,ue,vs,ve);ns.UIStyle.Tint(piece,"body",.88,.76,.85,1);piece:SetShown(not separatePaper)
  end end
  for i=tileIndex+1,#root.leatherTiles do root.leatherTiles[i]:Hide() end
@@ -3349,11 +3460,11 @@ end
 function N.ScrollZones(delta)
  N.zoneStart=math.max(1,math.min((N.zoneStart or 1)+delta,#zoneNames-9));N.RefreshZoneMenu()
 end
-function N.Resync()
- session.browsing=false
- session:Resync()
+function N.Resync(background)
+ if not background then session.browsing=false end
+ session:Resync(background)
  local first=session:Visible()[1]
- if first and first.localQuestPickup then
+ if first and first.localQuestPickup and not session.browsing then
   session.index=first.id
   local workflow=ns.WindowWorkflow
   if workflow then workflow.selection='step' end
@@ -3817,6 +3928,9 @@ function N.RememberGuidePlan(state)
   if E.Public(value)and type(value)=='number'and value>=now and(not planDeadline or value<planDeadline)then planDeadline=value end
  end
  for _,value in pairs(E.db and E.db.deferred or{})do deadline(value)end
+ if E.db and E.db.journey=='Completionist'then
+  for _,value in pairs(E.CompletionistQuestDeferred)do deadline(value)end
+ end
  for _,camp in ipairs(E.camps or{})do deadline(camp.expires)end
  -- Cooldowns can become ready without an inventory or skill event. Preserve
  -- those wakeups without rebuilding the entire guide every thirty seconds.
@@ -3874,7 +3988,8 @@ professionEvents:SetScript("OnUpdate",function(_,delta)
  elapsed=elapsed+professionElapsed;professionElapsed=0
  local timed=elapsed>=30
  if professionDirty or P.dirty or N.GuidePlanTimeChanged()or timed and N.GuidePlanPositionChanged()then
-  N.RefreshGuidePlan()
+  -- The pending resync rebuilds the same plan and also refreshes camp observations.
+  if not ns.Forever.HasPendingGuideResync() then N.RefreshGuidePlan() end
  elseif timed then elapsed=0 end
 end)
 
@@ -4177,9 +4292,13 @@ function N.SnapPanel(frame)
   frame:SetPoint(point,relative or UIParent,relativePoint or point,round(x),round(y))
  end
 end
-local function tileMaterial(frame, anchor, sample, width, height, u0, u1, resizeFrame)
+local function tileMaterial(frame, anchor, sample, width, height, u0, u1)
  local tiles={}
- local function layoutTiles()
+ return function()
+  if ns.UIStyle.IsForever() then
+   for _,piece in ipairs(tiles) do piece:Hide() end
+   return
+  end
   local w,h=anchor:GetWidth(),anchor:GetHeight()
   local unit=snapArt(frame,1)
   local tw,th=width*unit,height*unit
@@ -4206,10 +4325,7 @@ local function tileMaterial(frame, anchor, sample, width, height, u0, u1, resize
   end
   for i=index+1,#tiles do tiles[i]:Hide() end
  end
- (resizeFrame or frame):HookScript("OnSizeChanged",layoutTiles)
- frame:HookScript("OnShow",layoutTiles)
- layoutTiles()
- return tiles
+
 end
 function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
  if minimumWidth then panelDefaults[frame]={width=frame:GetWidth(),height=frame:GetHeight(),resize=resize,compass=not title} end
@@ -4233,7 +4349,7 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
  end
  for _,side in ipairs({"TOP","BOTTOM","LEFT","RIGHT"})do
   local t=tex(layer,nil,"ARTWORK")
-  t.gfNativeHidden=not compass
+  t.gfNativeHidden=not compass or minimumWidth~=nil
   edges[side]=t
   if side=="TOP" then
    t:SetPoint("LEFT",hexagons[1],"CENTER");t:SetPoint("RIGHT",hexagons[2],"CENTER")
@@ -4250,7 +4366,7 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
   local segments={}
   for i=1,1 do
    segments[i]=tex(frame,NEW.."RusticCompassWood"..i,"BACKGROUND")
-   local function opacity(piece)piece:SetAlpha(ns.UIStyle.IsForever()and 1 or .2)end
+   local function opacity(piece)piece:SetAlpha(ns.UIStyle.IsForever()and .5 or .2)end
    ns.UIStyle.Bind(segments[i],opacity);opacity(segments[i])
   end
   local function cropWood()
@@ -4287,6 +4403,33 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
  frame:HookScript("OnSizeChanged",trim);frame:HookScript("OnShow",trim);trim()
  if compass then
   if not minimumWidth then return end
+  -- Repeat the horizontal bevel of the native top-left corner at window pixel scale.
+  -- Alternating the direction joins the hammered highlights without a seam.
+  local rails={TOP={},BOTTOM={}}
+  local function layoutRails()
+   local unit=snapArt(frame,1)
+   local span=math.max(0,frame:GetWidth()/unit-10)
+   local count=ns.UIStyle.IsForever() and math.ceil(span/72) or 0
+   for side,pieces in pairs(rails)do
+    local top=side=="TOP"
+    for i=1,count do
+     local piece=pieces[i]
+     if not piece then
+      piece=layer:CreateTexture(nil,"ARTWORK");piece:SetTexture(8069116);pieces[i]=piece
+     end
+     local offset=(i-1)*72
+     local width=math.min(72,span-offset)
+     local forward=i%2==1
+     local u=forward and 235 or 379
+     piece:SetTexCoord(u/1024,(u+(forward and 2 or -2)*width)/1024,(top and 25 or 41)/512,(top and 41 or 25)/512)
+     piece:ClearAllPoints();piece:SetPoint(side.."LEFT",frame,side.."LEFT",(5+offset)*unit,(top and -3 or 3)*unit)
+     piece:SetSize(width*unit,8*unit);piece:Show()
+    end
+    for i=count+1,#pieces do pieces[i]:Hide()end
+   end
+  end
+  ns.UIStyle.Bind(layer,layoutRails)
+  frame:HookScript("OnSizeChanged",layoutRails);layoutRails()
   frame:SetResizable(true)
   local unit,p,minW,minH,maxW,maxH=N.ApplySizeProfile(frame,"compass")
   frame:SetSize(math.max(minW,math.min(p[3],maxW))*unit,math.max(minH,math.min(p[4],maxH))*unit)
@@ -4301,12 +4444,10 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
 
  -- Keep the full text area on the light surface, inside the metal rails.
  local under=frame:CreateTexture(nil,"BACKGROUND",nil,1)
- under:SetPoint("TOPLEFT",snapArt(frame,10),-topInset);under:SetPoint("BOTTOMRIGHT",-snapArt(frame,10),snapArt(frame,10))
  under:Hide() -- Anchor only; the paper itself is the sole backdrop.
  local parchment=tex(frame,AS.."Parchment","BACKGROUND")
  parchment:SetDrawLayer("BACKGROUND",2)
  parchment:SetAllPoints(under)
- parchment:SetTexCoord(96/2048,1158/2048,96/2048,1158/2048)
  N.TrackBackground(parchment)
  local header=CreateFrame("Frame",nil,frame)
  local wood=tex(header,AS.."Wood","BACKGROUND")
@@ -4358,7 +4499,7 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
  frame:HookScript("OnSizeChanged",layoutHeader);frame:HookScript("OnShow",layoutHeader)
  layoutHeader()
  wood:SetAlpha(0)
- local headerTiles=tileMaterial(header,wood,AS.."Wood",380,headerHeightValue(),0,1254/2048,frame)
+ local layoutHeaderTiles=tileMaterial(header,wood,AS.."Wood",380,headerHeightValue(),0,1254/2048)
  header:EnableMouse(true);header:RegisterForDrag("LeftButton")
  frame:SetMovable(true);frame:SetResizable(true);frame:SetClampedToScreen(true)
  header:SetScript("OnDragStart",function()frame:StartMoving()end)
@@ -4388,7 +4529,17 @@ function N.PanelChrome(frame, title, minimumWidth, minimumHeight, resize)
  frame:HookScript("OnSizeChanged",sizeClose);frame:HookScript("OnShow",sizeClose);sizeClose()
  local function appearance()
   local dark=ns.UIStyle.IsForever()
-  for _,piece in ipairs(headerTiles)do piece:SetShown(not dark)end
+  under:ClearAllPoints()
+  if dark then
+   under:SetPoint("TOPLEFT",frame,"TOPLEFT",snapArt(frame,6),0)
+   under:SetPoint("BOTTOMRIGHT",frame,"BOTTOMRIGHT",0,0)
+  else
+   local inset=snapArt(frame,10)
+   under:SetPoint("TOPLEFT",frame,"TOPLEFT",inset,-snapArt(frame,bronzeSize.header))
+   under:SetPoint("BOTTOMRIGHT",frame,"BOTTOMRIGHT",-inset,inset)
+  end
+  if dark then parchment:SetTexCoord(0,1,0,1)else parchment:SetTexCoord(96/2048,1158/2048,96/2048,1158/2048)end
+  layoutHeaderTiles()
   if dark then
    for _,piece in pairs(edges)do piece:Hide()end
    for _,piece in ipairs(hexagons)do piece:Hide()end
@@ -4468,9 +4619,102 @@ function U.SetPane(value)
   if valid then N.RefreshRecipeMap();N.RefreshRecipes()elseif N.zones[1]then N.SetZone(N.zones[1])else N.root.mapLabel:SetText('No verified dungeon catalog is loaded.');N.root.mapLabel:Show();N.root.mapViewport:Hide();N.RefreshRecipes()end
  end
 end
+local function mapTile(viewport,index,fileID,x0,y0,x1,y1,u0,u1,v0,v1,project,level)
+ viewport.foreverTiles=viewport.foreverTiles or {}
+ local tile=viewport.foreverTiles[index]
+ if not tile then
+  tile=viewport:CreateTexture(nil,"BACKGROUND")
+  viewport.foreverTiles[index]=tile
+ end
+ if project then
+  x0,y0=project(x0,y0)
+  x1,y1=project(x1,y1)
+ end
+ local width,height=viewport:GetWidth(),viewport:GetHeight()
+ tile:ClearAllPoints()
+ tile:SetPoint("TOPLEFT",viewport,"TOPLEFT",x0*width,-y0*height)
+ tile:SetSize((x1-x0)*width,(y1-y0)*height)
+ if tile.gfMapLayer~=level then
+  tile:SetDrawLayer("BACKGROUND",level)
+  tile.gfMapLayer=level
+ end
+ if tile.gfMapTexture~=fileID then
+  tile:SetTexture(fileID)
+  tile.gfMapTexture=fileID
+ end
+ tile:SetTexCoord(u0,u1,v0,v1)
+ tile:Show()
+end
 local function part(viewport,index,path,x0,y0,x1,y1,uv)
- viewport.foreverTiles=viewport.foreverTiles or{};local t=viewport.foreverTiles[index];if not t then t=viewport:CreateTexture(nil,'BACKGROUND');viewport.foreverTiles[index]=t end
- local a,b=N.MapToViewport(x0,y0);local c,d=N.MapToViewport(x1,y1);t:ClearAllPoints();t:SetPoint('TOPLEFT',viewport,'TOPLEFT',a*viewport:GetWidth(),-b*viewport:GetHeight());t:SetSize((c-a)*viewport:GetWidth(),(d-b)*viewport:GetHeight());t:SetTexture(path);t:SetTexCoord(uv and uv[1]or 0,uv and uv[2]or 1,uv and uv[3]or 0,uv and uv[4]or 1);t:Show();return t
+ mapTile(viewport,index,path,x0,y0,x1,y1,uv and uv[1] or 0,uv and uv[2] or 1,
+  uv and uv[3] or 0,uv and uv[4] or 1,N.MapToViewport,0)
+end
+local function hideUnusedMapTiles(viewport,count)
+ local tiles=viewport.foreverTiles
+ if tiles then for i=count+1,#tiles do tiles[i]:Hide() end end
+end
+
+local currentBuild
+-- A client update can invalidate the baked reveal placements. Draw that client's
+-- live base tiles until the reveal metadata has been regenerated.
+local liveBaseMaps={}
+local function getLiveBaseMap(id,artID)
+ local cached=liveBaseMaps[id]
+ if cached and artID and cached.artID==artID then return cached end
+
+ local layers=call(C_Map.GetMapArtLayers,id)
+ local layer=type(layers)=="table" and layers[1]
+ if type(layer)~="table" then return end
+ local w,h,tw,th=layer.layerWidth,layer.layerHeight,layer.tileWidth,layer.tileHeight
+ if type(w)~="number" or type(h)~="number" or type(tw)~="number" or type(th)~="number"
+  or not (w>0 and h>0 and tw>0 and th>0) then return end
+ local columns,rows=math.ceil(w/tw),math.ceil(h/th)
+ local files=call(C_Map.GetMapArtLayerTextures,id,1)
+ if type(files)~="table" or #files~=columns*rows then return end
+ local tiles={}
+ for i,file in ipairs(files) do
+  if type(file)~="number" or file<=0 then return end
+  local x,y=((i-1)%columns)*tw,math.floor((i-1)/columns)*th
+  local width,height=math.min(tw,w-x),math.min(th,h-y)
+  tiles[i]={file,x/w,y/h,width/w,height/h,width/tw,height/th}
+ end
+ local art={artID=artID,baseCount=#tiles,tiles=tiles}
+ if artID then liveBaseMaps[id]=art end
+ return art
+end
+
+function ns.GetOutdoorMapArt(zone)
+ local bundled=F.maps[zone]
+ if bundled and bundled.path then return bundled end
+ local data=ns.ClientMapArt
+ local id=data and data.mapIDsByZone[zone]
+ if not id or not C_Map then return end
+ if currentBuild==nil then
+  local _,build=call(GetBuildInfo)
+  currentBuild=tonumber(build) or false
+ end
+ local artID=call(C_Map.GetMapArtID,id)
+ local art=data.mapsByID[id]
+ if currentBuild==data.build and art and art.artID==artID then return art end
+ return getLiveBaseMap(id,artID)
+end
+
+function ns.DrawOutdoorMap(viewport,zone,project)
+ local art=ns.GetOutdoorMapArt(zone)
+ local count=0
+ if art and art.tiles then
+  for i,piece in ipairs(art.tiles) do
+   local file,x,y,w,h,u,v,u0,v0,level=unpack(piece)
+   mapTile(viewport,i,file,x,y,x+w,y+h,u0 or 0,u,v0 or 0,v,project,
+    level or (i<=art.baseCount and 0 or 1))
+  end
+  count=#art.tiles
+ elseif art then
+  count=1
+  mapTile(viewport,1,art.path,0,0,1,1,0,art.u,0,art.v,project,0)
+ end
+ hideUnusedMapTiles(viewport,count)
+ return count
 end
 function ns.RenderForeverMap(_,root)
  local viewport=root.mapViewport;local d=E.dungeons[N.selectedZone];local map=d and d.map;local floor=map and map.floors and map.floors[U.floor];local outdoor=F.maps[N.selectedZone];local count=0
@@ -4478,8 +4722,8 @@ function ns.RenderForeverMap(_,root)
  elseif floor and floor.tiles then
   for x=0,3 do for y=0,2 do count=count+1;part(viewport,count,floor.tiles..(x*3+y+1),x*256/1002,y*256/668,math.min((x+1)*256/1002,1),math.min((y+1)*256/668,1),{0,math.min(256,1002-x*256)/256,0,math.min(256,668-y*256)/256})end end
   for _,patch in ipairs(floor.patches or{})do count=count+1;part(viewport,count,patch.tex,patch.x0,patch.y0,patch.x1,patch.y1)end
- elseif outdoor then count=1;part(viewport,count,outdoor.path,0,0,1,1,{0,outdoor.u,0,outdoor.v})end
- for i=count+1,#(viewport.foreverTiles or{})do viewport.foreverTiles[i]:Hide()end
+ elseif outdoor then count=ns.DrawOutdoorMap(viewport,N.selectedZone,N.MapToViewport) end
+ if floor or not outdoor then hideUnusedMapTiles(viewport,count) end
  root.mapImage:Hide();root.mapLabel:SetShown(count==0);if count==0 then root.mapLabel:SetText((N.selectedZone or'Zone')..'\nMap asset not verified.');E.issues['map:'..tostring(N.selectedZone)]='Map required'end
  -- Initial map refresh precedes browser control creation during login.
  if root.floorButton then root.floorButton:SetShown(floor and #map.floors>1 or false);root.floorButton.label:SetText('Floor '..U.floor)end
@@ -4579,11 +4823,14 @@ end)(ADDON,GF)
 local _,ns=...
 local E,F=ns.Forever,ns.ForeverFacts;local call=E.Call
 local frame=CreateFrame('Frame');local dirty=true;local waited=0;local started=false
+function E.HasPendingGuideResync()
+ return started and dirty and ns.NormalUI and ns.NormalUI.root~=nil
+end
 local function refresh()
  if not started then return end
  E.ObserveCamp();E.ReadCampPOIs()
  if ns.NormalUI and ns.NormalUI.root then
-  ns.ProfessionGuide.dirty=false;ns.NormalUI.Resync()
+  ns.NormalUI.Resync(true)
  else ns.ProfessionGuide.dirty=true end
 end
 local partyBagCheckElapsed,recipeVendorCheckElapsed=0,0
@@ -4730,8 +4977,8 @@ SlashCmdList.GRINDINGFOREVERLIVE=function(message)
   if look~='natural'and look~='forever'then ns.Print('Use /gfp look natural or /gfp look forever.')
   elseif not E.db then ns.Print('Grinding Forever has not finished loading.')
   else
-   if type(E.db.ui)~='table'then E.db.ui={}end
-   E.db.ui.look=look;ns.Print('Look saved: '..look..'. Reload the UI to apply it.')
+   ns.UIStyle.SaveLook(E.db,look)
+   ns.Print('Look saved: '..look..'. Reload the UI to apply it.')
   end
  elseif message=='recover windows'then if ns.NormalUI and ns.NormalUI.RecoverPanels then ns.NormalUI.RecoverPanels();ns.Print('GF windows recovered.')end
  elseif message=='diagnose'then
@@ -4740,6 +4987,11 @@ SlashCmdList.GRINDINGFOREVERLIVE=function(message)
   local label=E.Public(version) and type(version)=='string' and version or 'Grinding Forever'
   ns.Print(label..' | recipes '..count..' | route '..#E.route..' | journal '..tostring(E.journal~=nil))
   for key,value in pairs(E.issues)do ns.Print(tostring(key)..': '..tostring(value))end
+ elseif message=='continent' or message:match('^continent ') then
+  local planner=ns.ForeverQuestPlanner
+  if planner and planner.SetContinentPreference(message:match('^continent (%a+)$')) then
+   ns.Print('Quest continent preference: '..(planner.PreferredContinent()or'Automatic')..'.')
+  else ns.Print('Use /gfg continent auto, /gfg continent ek, or /gfg continent kalimdor.')end
  else ns.UI.Showcase.Command(message)end
 end
 E.Initialize=initialize;E.Save=save
@@ -4762,14 +5014,28 @@ for id,q in pairs(D.quests)do for _,pre in ipairs(q.prerequisites or{})do if pre
 local raceBits={Human=1,Orc=2,Dwarf=4,NightElf=8,Scourge=16,Undead=16,Tauren=32,Gnome=64,Troll=128}
 local classBits={WARRIOR=1,PALADIN=2,HUNTER=4,ROGUE=8,PRIEST=16,SHAMAN=64,MAGE=128,WARLOCK=256,DRUID=1024}
 local function mask(m,b)return not m or m==0 or b and math.floor(m/b)%2==1 end
+local unacceptedQuest={status='available',inLog=false,ready=false,rewarded=false,objectives={}}
+local rewardedQuest={inLog=false,rewarded=true}
 local function qs(id,s)
+ if E.snapshotScope and E.db and E.db.journey=='Completionist' and s.questLogAvailable and s.completedAvailable then
+  return s.quests[id] or (s.completed[id] and rewardedQuest) or unacceptedQuest
+ end
  if Q.stateOwner~=s then Q.stateOwner=s;Q.states={}end
  if not Q.states[id]then Q.states[id]=s.quests[id]or(s.completed[id]and{rewarded=true})or E.QuestState(id)or{}end
  return Q.states[id]
 end
--- Profession introductions are relevant only after learning that profession.
-Q.professionQuests={[96873]='Enchanting'} -- QuestieDB Forever v1.1.2, skill line 333 at rank 1.
-for id,q in pairs(D.quests)do local name=q.title and q.title:match('^Camping 101:%s*(.-)%s*$');if name then Q.professionQuests[id]=name end end
+-- Skill requirements come from QuestieDB Forever. Introductory quests with
+-- additional availability rules still need a visible offer.
+Q.professionQuests=D.professionRequirements or {}
+local professionIDs=ns.ForeverFacts.professionIDs
+for id,q in pairs(D.quests)do
+ local name=q.title and q.title:match('^Camping 101:%s*(.-)%s*$')
+ if name and not Q.professionQuests[id]then
+  -- Cooking 101 teaches the first rank.
+  local skillID=name~='Cooking' and professionIDs[name]
+  Q.professionQuests[id]={skillID,skillID and 1,liveOffer=true}
+ end
+end
 -- GF_SEASONAL_STEPS: catalog inclusion is never proof of holiday availability.
 Q.seasonalQuests={}
 for _,id in ipairs({
@@ -4941,6 +5207,24 @@ local function offeredNow(id,s)
  end
  return Q.offered[id]==true
 end
+function Q.ProfessionRank(s,skillID)
+ if s.professionRanks then return s.professionRanks[skillID] or 0 end
+ local namedRank
+ for name,skill in pairs(s.skills or {})do
+  if E.Public(skill.rank)and type(skill.rank)=='number'then
+   if skill.id==skillID then return skill.rank end
+   if not skill.id and professionIDs[name]==skillID then namedRank=skill.rank end
+  end
+ end
+ return namedRank or 0
+end
+function Q.ProfessionAllows(id,s)
+ local requirement=Q.professionQuests[id]
+ if not requirement then return true end
+ local skillID,rank=requirement[1],requirement[2]
+ if rank and rank>0 and Q.ProfessionRank(s,skillID)<rank then return false end
+ return not requirement.liveOffer or offeredNow(id,s) or (season.questID==id and season.questMode=='offer')
+end
 local pvpZones={ [3277]=true,[3358]=true,[2597]=true,[3820]=true,[4384]=true,[4710]=true,[5031]=true }
 local function isPvPQuest(q)
  if not q then return false end
@@ -4970,20 +5254,35 @@ function Q.CharacterAllows(id,s,ignoreLevel)
  return mask(q.classes,classBits[s.class]) and mask(q.races,questRaceBit(s))
   and (ignoreLevel or not q.min_level or q.min_level<=s.level)
 end
+function Q.GreenRange()
+ local range=E.Call(C_QuestLog and C_QuestLog.GetTrivialRange)
+ if not E.Public(range) or type(range)~='number'then range=E.Call(GetQuestGreenRange)end
+ if E.Public(range) and type(range)=='number'then return range end
+end
+local function levelRisk(level,s,greenRange)
+ if not E.Public(level) or type(level)~='number' or level<=0 then return end
+ local delta=level-s.level
+ if delta>=5 then return 'red' end
+ if delta>=3 then return 'orange' end
+ if (not E.db or E.db.journey~='Completionist') and greenRange and delta<-2 and delta<-greenRange then return 'gray' end
+end
+function Q.QuestRisk(row,s,greenRange)
+ if not row.questStep or row.kind=='turnin' or row.questStarterItem or row.localCampIntro then return end
+ local live=s.quests and s.quests[row.quest]
+ return levelRisk(live and live.level or row.level,s,greenRange)
+end
 function Q.Eligible(id,s)
  local q=D.quests[id];if not q or isPvPQuest(q) or not Q.AllowsQuest(id,s.faction) then return false end
  local live=qs(id,s);if live.rewarded==true or live.rewarded==1 or s.completed[id]then return false end
  -- Live acceptance is stronger evidence than incomplete custom-race metadata.
  if live.inLog==true then return true end
+ if not Q.ProfessionAllows(id,s)then return false end
  if Q.seasonalQuests[id] and liveSeasonal(id)=='offer' then return true end
- local profession=Q.professionQuests[id]
- if profession then
-  if not offeredNow(id,s)then return false end
-  -- Camping 101: Cooking sends the player to learn their first rank.
-  if profession~='Cooking'then
-   local skill=s.skills and s.skills[profession]
-   if not skill or not E.Public(skill.rank)or type(skill.rank)~='number'or skill.rank<=0 then return false end
-  end
+ local gates=q.eligibility
+ if E.db and E.db.journey=='Completionist' and gates then
+  if gates.maxLevel and s.level>gates.maxLevel then return false end
+  if gates.liveOfferOnly and not Q.professionQuests[id] and not offeredNow(id,s)
+    and not (season.questID==id and season.questMode=='offer')then return false end
  end
  if (id==76156 or id==76160 or id==76240) and s.class~='ROGUE' and not offeredNow(id,s) then return false end
  if not mask(q.classes,classBits[s.class])then return false end
@@ -5168,7 +5467,9 @@ function Q.Ready(live,id,s)
  if required>0 then return finished end
  return ready
 end
-local function locationScore(loc,s)
+local nativeDistance=E.Distance
+local function locationScore(loc,s,preferCurrentMap)
+ if preferCurrentMap and (not s.position or s.position.mapID~=loc.mapID)then return 1e8 end
  local distance=E.Distance(s.position,loc)
  return distance or (s.position and s.position.mapID==loc.mapID and math.sqrt((loc.x-s.position.x)^2+(loc.y-s.position.y)^2)*50) or 1e8
 end
@@ -5213,35 +5514,46 @@ function Q.AutomaticPickupAllowed(location,s,source)
  end
  return true
 end
-function Q.NearestSource(sources,s,knownPoints,automaticPickup)
+local function spawnLocation(pos,source,key)
+ return {mapID=pos.mapID,x=pos.x,y=pos.y,name=D.names[key]or'Quest source',
+  npcID=source.kind=='npc'and source.id or nil,objectID=source.kind=='object'and source.id or nil}
+end
+function Q.NearestSource(sources,s,knownPoints,automaticPickup,preferCurrentMap)
  local best,score,blocked
  for _,loc in ipairs(knownPoints or {})do
   if not automaticPickup or Q.AutomaticPickupAllowed(loc,s)then
-   local value=locationScore(loc,s)
+   local value=locationScore(loc,s,preferCurrentMap)
    if not score or value<score then best,score=loc,value end
   else blocked=true end
  end
  if best then return best end
- for _,src in ipairs(sources or{})do for _,pos in ipairs(D.spawns[src.kind..':'..src.id]or{})do
-  if not continentMaps[pos.mapID]then
-   if not automaticPickup or Q.AutomaticPickupAllowed(pos,s,src)then
-    local loc={mapID=pos.mapID,x=pos.x,y=pos.y,name=D.names[src.kind..':'..src.id]or'Quest source',npcID=src.kind=='npc'and src.id or nil,objectID=src.kind=='object'and src.id or nil}
-    local value=locationScore(loc,s)
-    if not score or value<score then best,score=loc,value end
-   else blocked=true end
+ local rawPositions=E.Distance==nativeDistance
+ local bestSource,bestKey
+ for _,src in ipairs(sources or{})do
+  local key=src.kind..':'..src.id
+  for _,pos in ipairs(D.spawns[key]or{})do
+   if not continentMaps[pos.mapID]then
+    if not automaticPickup or Q.AutomaticPickupAllowed(pos,s,src)then
+     -- The native distance routine reads coordinates only.
+     local loc=rawPositions and pos or spawnLocation(pos,src,key)
+     local value=locationScore(loc,s,preferCurrentMap)
+     if not score or value<score then best,score,bestSource,bestKey=loc,value,src,key end
+    else blocked=true end
+   end
   end
- end end
+ end
+ if rawPositions and bestSource then best=spawnLocation(best,bestSource,bestKey)end
  return best,not best and blocked or nil
 end
-local function questContact(id,kind,s,automaticPickup)
+local function questContact(id,kind,s,factionSafe,preferCurrentMap)
  local q,evidence=D.quests[id] or {},locations[id] or {}
  if kind=='accept' then
   local itemStart=itemQuestStarts[id]
   if not itemStart then
    local resolved=ns.ResolveQuestContact and ns.ResolveQuestContact(id,true)
-   if resolved and(not automaticPickup or Q.AutomaticPickupAllowed(resolved,s))then return resolved end
-   local location,blocked=Q.NearestSource(q.starts,s,evidence.startPoints,automaticPickup)
-   return location,not location and(blocked or automaticPickup and resolved~=nil) or nil
+   if resolved and(not factionSafe or Q.AutomaticPickupAllowed(resolved,s))then return resolved end
+   local location,blocked=Q.NearestSource(q.starts,s,evidence.startPoints,factionSafe,preferCurrentMap)
+   return location,not location and(blocked or factionSafe and resolved~=nil) or nil
   end
   if #itemStart.direct==0 then return end
   local points={}
@@ -5251,14 +5563,14 @@ local function questContact(id,kind,s,automaticPickup)
     points[#points+1]=loc
    end
   end
-  return Q.NearestSource(itemStart.direct,s,points,automaticPickup)
+  return Q.NearestSource(itemStart.direct,s,points,factionSafe,preferCurrentMap)
  end
  local procedures=ns.QuestProcedures
  local site=procedures and procedures.TurnInSite(id)
- if site then return site end
+ if site and (not factionSafe or Q.AutomaticPickupAllowed(site,s))then return site end
  local resolved=ns.ResolveQuestContact and ns.ResolveQuestContact(id,false)
- if resolved then return resolved end
- return Q.NearestSource(q.ends,s,evidence.endPoints)
+ if resolved and (not factionSafe or Q.AutomaticPickupAllowed(resolved,s))then return resolved end
+ return Q.NearestSource(q.ends,s,evidence.endPoints,factionSafe)
 end
 local liveKinds={monster='kill',kill='kill',item='item',object='object',event='event',explore='event',talk='talk'}
 local function objectiveEvidence(id,slot,live)
@@ -5277,7 +5589,7 @@ local function objectiveEvidence(id,slot,live)
  end
  if events==1 then return evidence.trigger end
 end
-local function objectiveLocation(id,slot,s,live)
+function Q.ObjectiveLocation(id,slot,s,live)
  local steps=ns.GroupedQuestSteps
  local fact, supplement
  if steps then fact,supplement=steps.Fact(id,slot) end
@@ -5354,6 +5666,21 @@ local function regionFor(mapID)
   mapID=info.parentMapID
  end
 end
+Q.RegionForMap=regionFor
+function Q.PreferredContinent()
+ local preference=E.db and E.db.questContinentPreference
+ if preference=='Eastern Kingdoms' or preference=='Kalimdor'then return preference end
+ return nil
+end
+function Q.SetContinentPreference(choice)
+ if not E.db or choice~='auto' and choice~='ek' and choice~='kalimdor'then return false end
+ E.db.questContinentPreference=choice=='ek' and 'Eastern Kingdoms' or choice=='kalimdor' and 'Kalimdor' or nil
+ local leg=E.db.questTravelLeg
+ if leg and not leg.explicit then Q.ClearTravelLeg()end
+ if Q.InvalidateRefreshCache then Q.InvalidateRefreshCache()end
+ if ns.NormalUI and ns.NormalUI.root then ns.NormalUI.Resync(true)end
+ return true
+end
 
 function Q.TravelLeg()
  local leg=travelEnabled() and E.db.questTravelLeg
@@ -5362,16 +5689,16 @@ end
 function Q.ClearTravelLeg()
  if E.db then E.db.questTravelLeg=nil end
 end
-local function travelDestination(row)
+local function travelDestination(row,allowRisk)
  local destination=row and row.destination
- if row and row.questStep and not row._questRisk and destination and regionFor(destination.mapID) then
+ if row and row.questStep and (allowRisk or not row._questRisk) and destination and regionFor(destination.mapID) then
   return destination.mapID
  end
 end
 function Q.SelectTravelStep(row)
  if row and row.routeGroup then row=row.routeGroup.activeRow end
  if not travelEnabled() or not row or not (row.questStep or row.groupObjectives) then return end
- local mapID=travelDestination(row)
+ local mapID=travelDestination(row,true)
  local current=E.CurrentPosition()
  if mapID and current and current.mapID~=mapID and regionFor(current.mapID) then
   E.db.questTravelLeg={mapID=mapID,stepID=row.id,explicit=true}
@@ -5381,7 +5708,7 @@ function Q.SelectTravelStep(row)
 end
 
 local ownsExcitableSlime
-local function journalHasExcitableSlime()
+function Q.JournalHasExcitableSlime()
  if ownsExcitableSlime then return true end
  local api=C_PetJournal
  if not api then return false end
@@ -5397,10 +5724,110 @@ local function journalHasExcitableSlime()
  end
  return false
 end
-function Q.Build(s)
- local anchor=Q.Anchor(s)
+local successors={}
+for id,q in pairs(D.quests)do
+ local function index(parent)
+  if parent and parent>0 then
+   successors[parent]=successors[parent] or {}
+   successors[parent][id]=true
+  end
+ end
+ for _,requirement in ipairs(q.prerequisites or {})do if not requirement.breadcrumb then index(requirement.pre)end end
+ for _,parent in ipairs(locations[id] and locations[id].requiredQuests or {})do index(parent)end
+ index(q.availableStartingWith)
+end
+local function safeSuccessor(row,s,greenRange)
+ local function rewarded(id)
+  local live=qs(id,s)
+  return s.completed[id] or live.rewarded==true or live.rewarded==1
+ end
+ local function afterTurnIn(id)return id==row.quest or rewarded(id)end
+ local function opens(id,q)
+  if q.availableStartingWith and not(afterTurnIn(q.availableStartingWith) or qs(q.availableStartingWith,s).inLog==true)then return false end
+  if q.availableUntilCompleted and afterTurnIn(q.availableUntilCompleted) or q.disabledByQuest and qs(q.disabledByQuest,s).inLog==true then return false end
+  for _,parent in ipairs(locations[id] and locations[id].requiredQuests or {})do if not afterTurnIn(parent)then return false end end
+  local any,matched=false,false
+  for _,requirement in ipairs(q.prerequisites or {})do
+   if not requirement.breadcrumb then
+    local parent=requirement.pre
+    local done=parent>0 and afterTurnIn(parent) or parent<0 and -parent~=row.quest and qs(-parent,s).inLog==true
+    if requirement.mode=='all'then
+     if not done then return false end
+    else any=true;matched=matched or done end
+   end
+  end
+  return not any or matched
+ end
+ local examined=0
+ for id in pairs(successors[row.quest] or {})do
+  examined=examined+1
+  if examined>8 then break end
+  local q=D.quests[id]
+  local procedures=ns.QuestProcedures
+  local suggested=q and ((q.type or 0)==0 or procedures and procedures.SuggestPickup(id))
+  if suggested and not q.catalogOnly and not q.repeatable and not Q.professionQuests[id] and not rewarded(id)
+   and not (s.quests[id] and s.quests[id].inLog) and Q.CharacterAllows(id,s)
+   and not levelRisk(q.level or q.min_level,s,greenRange) and opens(id,q)then
+   local target=questContact(id,'accept',s,true)
+   local distance=target and target.mapID==row.destination.mapID and E.Distance(row.destination,target)
+   if distance and distance<=750 then return true end
+  end
+ end
+ return false
+end
+function Q.FindNearbyQuestHub(candidates,s,canSuggestPickup,greenRange,minimum)
+ local position=s.position
+ -- In a snapshot scope, an unreadable player projection stays unreadable for
+ -- this build. A nearby hub needs a real distance from that position.
+ if E.snapshotScope and E.Distance==nativeDistance and E.Distance(position,position)==nil then return end
+ local sites={}
+ local level=s.level
+ local minDifficulty=level-(greenRange and math.max(2,greenRange) or 3)
+ local maxDistance=minimum==1 and 6000 or 3000
+ for id,q in pairs(D.quests)do
+  local required=q.min_level
+  local difficulty=q.level or required
+  if not candidates[id] and required and required<=level and difficulty>0 and difficulty<=level+2
+   and difficulty>=minDifficulty
+   and canSuggestPickup(id,q) and Q.Eligible(id,s)then
+   local loc=questContact(id,'accept',s,true)
+   local distance=loc and E.Distance(position,loc)
+   if distance and distance<=maxDistance then
+    local list=sites[loc.mapID] or {};sites[loc.mapID]=list
+    list[#list+1]={id=id,location=loc,distance=distance}
+   end
+  end
+ end
+ local winner,best
+ for _,list in pairs(sites)do
+  table.sort(list,function(a,b)return a.distance<b.distance or a.distance==b.distance and a.id<b.id end)
+  for i=1,math.min(3,#list)do
+   local first=list[i]
+   local members={}
+   local count=0
+   for _,site in ipairs(list)do
+    local distance=first~=site and E.Distance(first.location,site.location)
+    if first==site or distance and distance<=750 then members[site.id]=true;count=count+1 end
+   end
+   if count>=minimum and (first.distance<=3000 or count>=2)then
+    local score=math.min(count,5)*450-first.distance
+    if not best or score>best or score==best and first.id<winner.id then
+     best=score;winner={id=first.id,mapID=first.location.mapID,members=members}
+    end
+   end
+  end
+ end
+ return winner
+end
+function Q.EmitQuestCandidates(candidates,prepCandidates,emit)
+ local ids={}
+ for id in pairs(candidates)do ids[#ids+1]=id end
+ table.sort(ids)
+ for _,id in ipairs(ids)do emit(id,prepCandidates[id]~=nil)end
+end
+function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
  local current=s.position and s.position.mapID or anchor
- local leg=Q.TravelLeg()
+ local completionist=E.db and E.db.journey=='Completionist'
  local legMap=leg and leg.mapID
  local travelID,travelKind
  if leg and leg.stepID then travelID,travelKind=leg.stepID:match('^fq:(%d+):([^:]+):')end
@@ -5416,9 +5843,18 @@ function Q.Build(s)
   -- Verified starters can establish a zone for quests missing from the bundled index.
   for id in pairs(Q.zoneCandidates[mapID]or{})do candidates[id]=true end
  end
- addZone(current)
- if anchor~=current then addZone(anchor)end
- if legMap and legMap~=current and legMap~=anchor then addZone(legMap)end
+ if completionist and not remotePickups then
+  local side=s.faction=='Alliance'and 1 or s.faction=='Horde'and 2
+  local class=classBits[s.class]
+  for id,quest in pairs(D.quests)do
+   if not s.completed[id] and quest.min_level and quest.min_level<=s.level and not quest.catalogOnly
+    and (quest.side~=1 and quest.side~=2 or quest.side==side)and mask(quest.classes,class)then candidates[id]=true end
+  end
+ else
+  addZone(current)
+  if anchor~=current then addZone(anchor)end
+  if legMap and legMap~=current and legMap~=anchor then addZone(legMap)end
+ end
  for id in pairs(s.quests or{})do candidates[id]=true end
  for id in pairs(itemOffers)do candidates[id]=true end
  for id,mode in pairs(season.gossip or {})do
@@ -5428,6 +5864,7 @@ function Q.Build(s)
  if current==1458 then candidates[97583]=true end
  for id in pairs(prepCandidates)do candidates[id]=true end
  local out,keys={},{}
+ local hubMembers
  local procedures=ns.QuestProcedures
  if procedures then procedures.Sync(s) end
  local function add(id,kind,slot,loc,title,points,catalogObjective)
@@ -5452,7 +5889,9 @@ function Q.Build(s)
   end
  end
  local function addTurnIn(id,title)
-  add(id,'turnin',nil,questContact(id,'turnin',s),'Turn in '..title)
+  local destination,blocked=questContact(id,'turnin',s,completionist)
+  if blocked then return end
+  add(id,'turnin',nil,destination,'Turn in '..title)
   if procedures then
    local instruction,itemID=procedures.TurnInInstruction(id)
    if instruction then
@@ -5515,7 +5954,7 @@ function Q.Build(s)
     addProcedure(id,slot,phase)
     count=count+1
    elseif not finished and procedureStatus~='blocked' and procedureStatus~='complete' then
-    local loc,points,catalogObjective=objectiveLocation(id,slot,s,live)
+     local loc,points,catalogObjective=Q.ObjectiveLocation(id,slot,s,live)
     local liveText=goal and E.Public(goal.text) and goal.text
     add(id,'objective',slot,loc,liveText or catalogObjective and (catalogObjective.text or catalogObjective.name) or q.title,points,catalogObjective)
     count=count+1
@@ -5562,7 +6001,7 @@ function Q.Build(s)
  local function canSuggestPickup(id,q)
   if Q.seasonalQuests[id] and liveSeasonal(id)=='offer' then return true end
   return q.min_level and not q.catalogOnly and
-   (procedures and procedures.SuggestPickup(id) or
+   (completionist or procedures and procedures.SuggestPickup(id) or
     (q.type or 0)==0 and (q.level or q.min_level)<=s.level+2)
  end
  local function pickupPossible(id,q)
@@ -5596,14 +6035,16 @@ function Q.Build(s)
   end
   if not Q.Eligible(id,s)then return end
   if id==97583 then
+   if not live.inLog and current~=1458 then return end
    local complete=E.Call(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted,id)
+   if E.Public(complete)and(complete==true or complete==1)then return end
    local reward=E.Call(C_Item and C_Item.GetItemCount or GetItemCount,275682,false)
+   if E.Public(reward)and type(reward)=='number'and reward>0 then return end
    local learned=E.Call(IsPlayerSpell,1297608)
+   if E.Public(learned)and learned==true then return end
    local known=E.Call(IsSpellKnown,1297608)
-   if journalHasExcitableSlime() or E.Public(complete) and (complete==true or complete==1)
-    or E.Public(reward) and type(reward)=='number' and reward>0
-    or E.Public(learned) and learned==true or E.Public(known) and known==true then return end
-   if live.inLog or current==1458 then wriggle(live)end
+   if E.Public(known)and known==true or Q.JournalHasExcitableSlime()then return end
+   wriggle(live)
    return
   end
   if live.inLog then
@@ -5634,7 +6075,7 @@ function Q.Build(s)
       add(id,'objective',105,nil,'Right-click Sinew Thread to make Prepared Incense')
       return
      end
-     local loc=objectiveLocation(id,1,s,live)
+     local loc=Q.ObjectiveLocation(id,1,s,live)
      add(id,'objective',106,loc,"Spread the incense at the south-facing cliff of Hunter's Rise")
      return
     end
@@ -5648,40 +6089,82 @@ function Q.Build(s)
     row.itemID,row.questStarterItem=itemID,itemID
     row.body='Right-click '..E.ItemName(itemID)..' in your bags to start the quest.'
    elseif prepCandidates[id] or canSuggestPickup(id,q) then
-    local loc=questContact(id,'accept',s,true)
-    local distance=loc and E.Distance(s.position,loc)
+    local loc=questContact(id,'accept',s,true,completionist)
+    local distance=not completionist and loc and E.Distance(s.position,loc)
     local explicit=trustedTravel and loc and loc.mapID==legMap
-    local reachable=prepCandidates[id] or explicit or distance and distance<=3000
+    local reachable=completionist or prepCandidates[id] or explicit or hubMembers and hubMembers[id] or distance and distance<=3000
      or not distance and loc and loc.mapID==current
     if Q.seasonalQuests[id] and liveSeasonal(id)=='offer' then
      add(id,'accept',nil,loc and loc.mapID==current and loc or nil,'Accept '..q.title)
-    elseif loc and reachable and(remote or loc.mapID==current or loc.mapID==anchor or loc.mapID==legMap)then
+    elseif loc and reachable and(completionist or remote or loc.mapID==current or loc.mapID==anchor or loc.mapID==legMap)then
      add(id,'accept',nil,loc,'Accept '..q.title)
+     if completionist then out[#out].completionistPickup=true end
     end
    end
   end
  end
- local ids={};for id in pairs(candidates)do ids[#ids+1]=id end;table.sort(ids)
- for _,id in ipairs(ids)do emit(id,prepCandidates[id]~=nil)end
- local localWork=false
- for _,r in ipairs(out)do
-  local map=r.destination and r.destination.mapID
-  if map and (map==current or map==anchor or map==legMap) then localWork=true;break end
+ Q.EmitQuestCandidates(candidates,prepCandidates,emit)
+ if remotePickups then
+  for _,row in ipairs(remotePickups)do
+   if not keys[row.quest..':accept:0']then out[#out+1]=row end
+  end
+ elseif completionist then
+  remotePickups={}
+  for _,row in ipairs(out)do
+   if row.completionistPickup and not row.dungeonPrep and row.destination.mapID~=current then
+    remotePickups[#remotePickups+1]=row
+   end
+  end
  end
- if not localWork and s.position then
-  -- Exhaust local work before suggesting one reachable next-zone hub.
-  local nextZone,best
-  for id,q in pairs(D.quests)do if not candidates[id]and canSuggestPickup(id,q) and q.min_level<=s.level and(q.level or q.min_level)>=s.level-3 and Q.Eligible(id,s)then
-   local loc=questContact(id,'accept',s,true)
-   local d=loc and E.Distance(s.position,loc)
-   -- A fallback is a nearby next hub, not a continent-wide pickup tour.
-   -- Explicit dungeon goals and accepted quests are handled independently.
-   if d and d<=3000 and(not best or d<best)then nextZone,best=loc.mapID,d end
-  end end
-  if nextZone then
-   local visited={}
-   for _,id in ipairs(D.zoneQuests[nextZone] or {})do visited[id]=true;emit(id,true) end
-   for id in pairs(Q.zoneCandidates[nextZone] or {})do if not visited[id] then emit(id,true) end end
+ if s.position and not (leg and leg.explicit)
+  and (not prepPlan or prepPlan.phase=='Complete' or prepPlan.phase=='Unavailable')
+  and not completionist then
+  local greenRange=Q.GreenRange()
+  local safe,seen,emitted={},{},{}
+  local deferred=E.db and E.db.deferred or {}
+  local manual=E.db and E.db.manual or {}
+  local now=E.Time()
+  local clustered,closest,bestDistance,hardQuest=false,nil,nil,false
+  for _,row in ipairs(out)do
+   emitted[row.quest]=true
+   local loc=row.destination
+   local risk=Q.QuestRisk(row,s,greenRange)
+   if risk=='orange' or risk=='red'then hardQuest=true end
+   if loc and (loc.mapID==current or loc.mapID==anchor or loc.mapID==legMap)
+    and not manual[row.id] and (not deferred[row.id] or deferred[row.id]<=now)
+    and not seen[row.quest] and not risk then
+    seen[row.quest]=true
+    local distance=E.Distance(s.position,loc)
+    if not closest or distance and (not bestDistance or distance<bestDistance)then closest,bestDistance=row,distance end
+    for _,other in ipairs(safe)do
+     local separation=loc.mapID==other.mapID and E.Distance(loc,other)
+     if separation and separation<=750 then clustered=true;break end
+    end
+    if clustered then break end
+    if #safe<8 then safe[#safe+1]=loc end
+   end
+  end
+  if not clustered and (not closest or not safeSuccessor(closest,s,greenRange)) then
+   local function canStart(id,q)
+    local key='fq:'..id..':accept:0'
+    return not manual[key] and (not deferred[key] or deferred[key]<=now)
+     and not hasActiveAtGiver(q) and canSuggestPickup(id,q)
+   end
+   local hub=Q.FindNearbyQuestHub(emitted,s,canStart,greenRange,closest and 2 or 1)
+   if hub then
+    hubMembers=hub.members
+    local ordered={}
+    for id in pairs(hub.members)do ordered[#ordered+1]=id end
+    table.sort(ordered)
+    for _,id in ipairs(ordered)do emit(id,true)end
+    for _,row in ipairs(out)do
+     if row.kind=='accept' and hub.members[row.quest] then row.safeQuestHub=row.quest==hub.id and 'lead' or 'member' end
+    end
+   elseif hardQuest and not closest then
+    out[#out+1]={id='gf-quest-safety',kind='information',category='Questing',priority=1090,
+     title='Look for safer questing',body='The guide found high-level quests here. Look for a dungeon offer, group up, or gain a level before taking these on alone.',
+     questSafetyNotice=true}
+   end
   end
  end
  local grouped,byQuest={},{}
@@ -5714,7 +6197,7 @@ function Q.Build(s)
   elseif not linked[row.quest] then grouped[#grouped+1]=row end
  end
  out=grouped
- return out
+ return out,remotePickups
 end
 -- The planner reads the bundled quest catalog directly.
 function Q.AddDatabaseQuests()end
@@ -5729,6 +6212,9 @@ E.Eligible=function(row,s,levelsDescribeNPC)
   if row.questStarterItem and carriedStarterOffers()[row.quest]~=row.questStarterItem then return false end
   if(row.kind=='objective'or row.kind=='turnin')and not(s.quests and s.quests[row.quest]and s.quests[row.quest].inLog==true)then return false end
   if row.kind=='turnin'and not Q.Ready(live,row.quest,s)then return false end
+  -- Ordinary catalog pickups have only a quest ID and a faction-safe contact.
+  -- Their quest gates above are sufficient; item-start and other rows still use the general rule.
+  if row.completionistPickup then return true end
  end
  return eligible(row,s,levelsDescribeNPC)
 end
@@ -5755,13 +6241,17 @@ E.Priority=function(row,s)
  if row.questDestination then row.destination=row.questDestination;row.zone=row.destination.zone end
  local loc=row.destination
  local localZone=loc and s.position and loc.mapID==s.position.mapID
- local d=E.Distance(s.position,loc)
+ local remoteCompletionist=loc and not localZone and E.db and E.db.journey=='Completionist'
+ local d=not remoteCompletionist and E.Distance(s.position,loc) or nil
  local q=D.quests[row.quest]or{}
  row._questDistance=d
  local nearbyPickup=localZone and d and d<=250
  row._questPriority=loc and (row.kind~='accept' or nearbyPickup) and priorityQuest(q,s) or false
  row._questCluster=nil
  row.recommendationReason=nil
+ if remoteCompletionist then
+  return row.kind=='turnin' and 680 or row.kind=='objective' and 540 or 220
+ end
  local procedures=ns.QuestProcedures
  if row.kind~='accept' and localZone and d and d<=180 and procedures and procedures.IsCampIntro(row.quest)then
   row.localCampIntro=true
@@ -5858,26 +6348,14 @@ end
 -- Prefer level-appropriate work before dangerous or trivial quests. Keep the
 -- secondary choices visible and retain the existing travel ranking within each tier.
 local function rankQuestWork(rows,s)
- local greenRange=E.Call(C_QuestLog and C_QuestLog.GetTrivialRange)
- if not E.Public(greenRange) or type(greenRange)~='number' then greenRange=E.Call(GetQuestGreenRange)end
- if not E.Public(greenRange) or type(greenRange)~='number' then greenRange=nil end
- local leveling=not E.db or E.db.journey~='Completionist'
+ local greenRange=Q.GreenRange()
  local safestFloor,highestDeferred,hasGray
  for _,row in ipairs(rows)do
-  row._questRisk,row.dungeonPrerequisite=nil,nil
-  if row.questStep then
-   local live=s.quests and s.quests[row.quest]
-   local level=live and live.level or row.level
-   local delta=E.Public(level) and type(level)=='number' and level>0 and level-s.level or nil
-   local ready=row.kind=='turnin' or row.questStarterItem or row.localCampIntro
-   if not ready and delta then
-    if delta>=5 then row._questRisk='red'
-    elseif delta>=3 then row._questRisk='orange'
-    elseif leveling and greenRange and delta < -2 and delta < -greenRange then
-     row._questRisk='gray'
-     hasGray=true
-    end
-   end
+  row._questRisk,row.dungeonPrerequisite=Q.QuestRisk(row,s,greenRange),nil
+  hasGray=hasGray or row._questRisk=='gray'
+  if row.safeQuestHub=='lead' and not row._questRisk then
+   row._priority=math.max(row._priority,1170)
+   row.recommendationReason='Head to this hub for safer questing.'
   end
  end
  if hasGray then
@@ -5914,23 +6392,29 @@ local function continueOverworldTravel(rows,s)
  for _,row in ipairs(rows)do row.overworldTravel=nil end
  if not travelEnabled() then return end
  local current=s.position and s.position.mapID
+ local region=regionFor(current)
+ local preference=Q.PreferredContinent()
+ local maxDetour=preference and preference==region and 3000 or 650
  local leg=Q.TravelLeg()
  if leg then
   local at
   for i,row in ipairs(rows)do
-   if travelDestination(row)==leg.mapID then
+   if travelDestination(row,leg.explicit and row.id==leg.stepID)==leg.mapID then
     at=at or i
     if row.id==leg.stepID then at=i;break end
    end
   end
   if at then
    local row,first=rows[at],rows[1]
-   leg.stepID=row.id
-   row.overworldTravel=true
-   if at>1 and not (first.starterTurnIn or first.urgentBags or first.localCampIntro or first.kind=='train' or first.professionChoice) then
-    table.remove(rows,at);table.insert(rows,1,row)
+   local reconsider=not leg.explicit and preference==region and regionFor(leg.mapID)~=region
+   if not reconsider then
+    leg.stepID=row.id
+    row.overworldTravel=true
+    if at>1 and not (first.starterTurnIn or first.urgentBags or first.localCampIntro or first.kind=='train' or first.professionChoice) then
+     table.remove(rows,at);table.insert(rows,1,row)
+    end
+    return
    end
-   return
   end
   -- Loading and transport can briefly hide quest or map data.
   if not current or s.questLogAvailable==false then return end
@@ -5938,13 +6422,12 @@ local function continueOverworldTravel(rows,s)
  end
  local model=ns.NormalUI and ns.NormalUI.model
  if not current or continentMaps[current] or model and model.browsing then return end
- local region=regionFor(current)
  local target=travelDestination(rows[1])
  if not region or not target or target==current then return end
  if regionFor(target)~=region then
   for i,row in ipairs(rows)do
    local nearby=travelDestination(row)
-   if nearby==current or nearby and regionFor(nearby)==region and row._questDistance and row._questDistance<=650 then
+    if nearby==current or nearby and regionFor(nearby)==region and row._questDistance and row._questDistance<=maxDetour then
     table.remove(rows,i);table.insert(rows,1,row)
     target=nearby
     break
@@ -5980,9 +6463,13 @@ end
 local refresh=ns.ProfessionGuide.Refresh
 ns.ProfessionGuide.Refresh=function(...) return E.WithSnapshot(function(...)
  local s=E.Snapshot();if E.db and not E.db.questAnchor and s.position then E.db.questAnchor=s.position.mapID end;E.route=Q.Build(s);ns.ForeverData.steps=E.route
- -- Completionist uses the same eligible quest facts in the current zone plus collections.
  local collections=E.collections
- if E.db and E.db.journey=='Completionist'then local merged={};for _,r in ipairs(collections)do merged[#merged+1]=r end;for _,r in ipairs(E.route)do if r.destination and r.destination.mapID==E.db.questAnchor then merged[#merged+1]=r end end;E.collections=merged end
+ if E.db and E.db.journey=='Completionist'then
+  local merged={}
+  for _,r in ipairs(collections)do merged[#merged+1]=r end
+  for _,r in ipairs(E.route)do merged[#merged+1]=r end
+  E.collections=merged
+ end
  local out=refresh(...);E.collections=collections
  local free=0;local valid=false;for bag=0,4 do local n=E.Call(C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots,bag);if type(n)=='number'then free=free+n;valid=true end end
  if valid and free<=2 and not(E.db and E.db.deferred['urgent-bags']and E.db.deferred['urgent-bags']>E.Time())then
@@ -6110,6 +6597,16 @@ function W.Tooltip(owner,itemIDOrLink,heading,addLines)
  else t:SetPoint('BOTTOMRIGHT',owner,'TOPRIGHT',0,8)end
 end
 local function hideTip()if W.tooltip then W.tooltip:Hide()end end
+local function showStepTooltip(owner,step,item,heading)
+ local destination=W.StepDestinationText(step)
+ if item then
+  W.Tooltip(owner,item,heading,destination and function(t) t:AddLine(destination,1,.84,.52,true)end)
+ elseif destination then N.ShowInfoTooltip(owner,destination)end
+end
+local function hideStepTooltip(owner)
+ if W.tooltip and W.tooltip:GetOwner()==owner then hideTip()end
+ N.HideInfoTooltip(owner)
+end
 local function makeScrollPair(parent,up,down)
  local pair={};for i,label in ipairs({'up','down'})do
   local isTop=i==1
@@ -6162,16 +6659,12 @@ function W.Ensure()
    W.SelectMap(loc);N.Refresh(true);N.RefreshRecipes()
   end)
   row:HookScript('OnEnter',function(self)
-   local item=self.itemLink or self.itemID
-   if item then W.Tooltip(self,item,self.label:GetText())end
+   showStepTooltip(self,self.step,self.itemLink or self.itemID,self.label:GetText())
   end)
-  local function hideStepTooltip(self)
-   if W.tooltip and W.tooltip:GetOwner()==self then hideTip()end
-  end
   row:HookScript('OnLeave',hideStepTooltip)
   row:HookScript('OnHide',hideStepTooltip)
  end
- N.frame:HookScript('OnHide',hideTip)
+ N.frame:HookScript('OnHide',function(self)hideTip();N.HideInfoTooltip(self)end)
  W.ready=true
 end
 function W.ScrollState()
@@ -6207,14 +6700,19 @@ function W.Layout()
  local steps=compact and not W.recipeCompact and N.sideMaterial=='parchment'
  if steps and not r.stepsParchment then
   -- Keep the paper flush with the outer rails while controls keep their inset.
-  local paper=r:CreateTexture(nil,'BACKGROUND',nil,2)
+  local paperOwner=ns.UIStyle.IsForever() and r:GetParent() or r
+  local paper=paperOwner:CreateTexture(nil,'BACKGROUND',nil,2)
   ns.UIStyle.Asset(paper,'Interface\\AddOns\\GrindingForever\\Media\\BaseParchment')
-  paper:SetTexCoord(96/2048,1158/2048,96/2048,1158/2048)
+  if ns.UIStyle.IsForever()then paper:SetTexCoord(0,1,0,1)else paper:SetTexCoord(96/2048,1158/2048,96/2048,1158/2048) end
   paper:SetAllPoints(r.backdrop)
   N.TrackBackground(paper)
   r.stepsParchment=paper
  end
- if r.stepsParchment then r.stepsParchment:SetShown(steps)end
+ if r.stepsParchment then
+  local owner=ns.UIStyle.IsForever() and r:GetParent() or r
+  if r.stepsParchment:GetParent()~=owner then r.stepsParchment:SetParent(owner) end
+  r.stepsParchment:SetShown(steps)
+ end
  local geometry=workflowGeometry(r,compact,collapsed)
  local width,top,height,stepW,mapW,recipeW=geometry.width,geometry.top,geometry.height,geometry.stepW,geometry.mapW,geometry.recipeW
  local stepTop,stepHeight=top,height
@@ -6383,13 +6881,10 @@ local function routeActionButton(parent)
   N.Refresh()
  end)
  button:SetScript('OnEnter',function(self)
-  if self.item then W.Tooltip(self,self.item,self.label:GetText()) end
+  showStepTooltip(self,self.action and self.action.row,self.item,self.label:GetText())
  end)
- local function hideRouteTooltip(self)
-  if W.tooltip and W.tooltip:GetOwner()==self then hideTip() end
- end
- button:SetScript('OnLeave',hideRouteTooltip)
- button:SetScript('OnHide',hideRouteTooltip)
+ button:SetScript('OnLeave',hideStepTooltip)
+ button:SetScript('OnHide',hideStepTooltip)
  return button
 end
 local function layoutStepDetails(step,body,content,width)
@@ -6833,25 +7328,19 @@ local function layoutDungeonOffer(root,panel,y,width,hidden)
   local fill=card:CreateTexture(nil,'BACKGROUND');fill:SetAllPoints(card);ns.UIStyle.Fill(fill,"activeWash",.17,.38,.26,.18)
   local edge=card:CreateTexture(nil,'BORDER');edge:SetPoint('TOPLEFT');edge:SetPoint('BOTTOMLEFT');edge:SetWidth(3);ns.UIStyle.Fill(edge,"active",.11,.33,.23,.85)
   card.title=text(card,19);card.detail=text(card,14)
-  card.choose=N.WoodButton(card,'Get Quests',142,function()prep.Choose(offer.mode)end)
-  card.pickups=N.WoodButton(card,'Get Quests',112,function()prep.Choose('prep')end)
+  card.choose=N.WoodButton(card,'Get Quests',142,function()prep.Choose()end)
   card.skip=N.WoodButton(card,'Skip',60,function()prep.DismissOffer();N.Refresh(true)end)
   root.dungeonOffer=card
  end
- card.choose:SetScript('OnClick',function()prep.Choose(offer.mode)end)
+ card.choose:SetScript('OnClick',function()prep.Choose()end)
  card.title:SetText(offer.title);card.detail:SetText(offer.body)
  card.title:SetWordWrap(true);card.detail:SetWordWrap(true)
  point(card.title,card,10,7,width-20);card.title:SetHeight(0)
  local detailY=8+card.title:GetStringHeight()+3
  point(card.detail,card,10,detailY,width-20);card.detail:SetHeight(0)
  local buttonY=detailY+card.detail:GetStringHeight()+5
- card.choose.label:SetText(offer.mode=='run' and 'Show Entrance' or 'Get Quests')
- local extra=offer.mode=='run' and offer.pickups>0
- local secondary=extra and math.min(112,(width-88)/2) or 0
- local primary=math.min(142,width-76-secondary-(extra and 6 or 0))
- point(card.choose,card,10,buttonY,primary,30)
- if extra then point(card.pickups,card,16+primary,buttonY,secondary,30) end
- card.pickups:SetShown(extra)
+ card.choose.label:SetText(offer.mode=='run' and 'Start Run Plan' or offer.turnins and 'Finish Quests' or 'Get Quests')
+ point(card.choose,card,10,buttonY,math.min(142,width-76),30)
  point(card.skip,card,width-62,buttonY,54,30)
  local height=buttonY+34
  point(card,panel,28,y,width,height)
@@ -6892,11 +7381,11 @@ function N.LayoutStepRows(visible,start)
    row.itemID=step.itemID or step.procedure and step.procedure.itemID
    row.itemLink=step.itemLink or step.procedure and step.procedure.itemLink
    local active=step.id==selected
-   local headline,context,actionLine,standaloneDestination
+    local headline,context,actionLine,standaloneDestination
    if active then
     headline,context,actionLine=objectiveHeadline(step)
     local destination=W.StepDestinationText(step)
-    standaloneDestination=destination and not context and not (route or step.groupObjectives or step.materialBoard)
+     standaloneDestination=destination and not context and not (route or step.groupObjectives or step.materialBoard)
     if destination then context=context and context..'\n'..destination or destination end
    end
    row.label:SetText(headline or step.title or'');row.label:SetWidth(width-20);row.label:SetHeight(0);row.label:SetWordWrap(true);ns.UIStyle.SetFont(row.label,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',20,'');row.category:Hide()
@@ -6968,14 +7457,14 @@ function N.LayoutStepRows(visible,start)
     local preparing=dungeonRun and step.dungeonPrep and prep and prep.active~=nil and not (ns.FarmingPlanner and ns.FarmingPlanner.route)
     r.done.label:SetText('Done')
     r.skip.label:SetText(preparing and 'Stop Dungeon Prep' or dungeonRun and 'Stop Directions' or 'Skip')
-     local showDone=manual and not dungeonRun
-     r.done:SetShown(showDone);r.skip:Show()
+      local showDone=manual and not dungeonRun
+      r.done:SetShown(showDone);r.skip:Show()
      if farm and r.inlineFarm then r.inlineFarm:Show()end
      if search and r.inlineSearch then r.inlineSearch:Show()end
-     actionWidths[1]=showDone and 78 or 0
+      actionWidths[1]=showDone and 78 or 0
      actionWidths[2]=dungeonRun and 180 or 78
-     actionWidths[3]=farm and 120 or 0
-     actionWidths[4]=search and 100 or 0
+      actionWidths[3]=farm and 120 or 0
+      actionWidths[4]=search and 100 or 0
      centerStepControls(row,by,width-20,30,8,r.stepActionButtons or {r.done,r.skip},actionWidths,15)
     h=by+38
     if pinSource and r.inlinePin then
@@ -7494,7 +7983,13 @@ function F.Start(kind,item,target,targetSkill)
  for i,v in ipairs(nodes)do F.route.steps[i]={id='gf-route5:'..i,kind='farm',category='Gathering',title='Farm '..E.ItemName(item)..' - '..i..' / '..#nodes,body='Follow the farming route. Gather manually; Skip bypasses this waypoint.'..(v.evidence and '\n'..v.evidence..'.' or ''),destination={mapID=v.mapID,x=v.x,y=v.y,name=v.name,objectID=v.objectID,source=v.source,evidence=v.evidence},priority=10000}end
  refreshRouteButton();return true
 end
-function F.Stop(message)F.route=nil;refreshRouteButton();if message then ns.Print(message)end end
+function F.Stop(message)
+ F.route=nil
+ refreshRouteButton()
+ local map=ns.MapControls99
+ if map and map.routeLayout then map.DrawRoute() end
+ if message then ns.Print(message) end
+end
 function F.Advance()
  if not F.route then return false end
  if F.route.reference and F.route.reference.mode=='open' and F.route.cursor>=#F.route.steps then
@@ -9620,6 +10115,8 @@ function K.ShowRouteMap()
   if ShowUIPanel then ShowUIPanel(frame) else frame:Show() end
  end
  frame:SetMapID(mapID)
+ local world=ns.MapControls99
+ if world then world.RefreshWorldRoute(frame) end
 end
 local directions={"N","NE","E","SE","S","SW","W","NW"}
 local function compassText(frame,pixels,value)
@@ -10208,7 +10705,6 @@ end
 local function buildRouteDetail(parent,start)
  local card=farmCream(parent,"routeDetail")
  card.plot=CreateFrame("Frame",nil,card);card.plot:EnableMouse(false)
- card.map=card.plot:CreateTexture(nil,"BACKGROUND");card.map:SetAllPoints()
  card.lines={};card.dot=card.plot:CreateTexture(nil,"OVERLAY");card.dot:SetSize(6,6);card.dot:SetColorTexture(.98,.72,.36,1)
  card.description=text(card,12);card.description:SetWordWrap(true);card.description:SetJustifyH("LEFT")
  card.start=N.WoodButton(card,"Start Route",130,function()if card.choice then start(card.choice)end end)
@@ -10278,15 +10774,6 @@ function R.Open()
   B.limitLabel=text(selection,10,"Max 4 materials per route");ns.UIStyle.Text(B.limitLabel,"mutedInk",.43,.34,.22);B.limitLabel:Hide()
   B.routeSummary=text(popup,13);B.routeSummary:SetWordWrap(true);B.routeSummary:SetJustifyH("LEFT")
   B.routeStatus=text(popup,13);B.routeStatus:SetWordWrap(true);B.routeStatus:SetJustifyH("LEFT")
-  local menuHost=CreateFrame("Frame",nil,f);menuHost:SetFrameStrata("TOOLTIP");menuHost:Hide()
-  local menuDismiss=CreateFrame("Button",nil,f);menuDismiss:SetAllPoints(UIParent)
-  menuDismiss:SetFrameStrata("TOOLTIP");menuDismiss:SetFrameLevel(math.max(0,menuHost:GetFrameLevel()-1));menuDismiss:Hide()
-  menuDismiss:SetScript("OnClick",function()menuHost:Hide();hideTip()end)
-  menuHost:HookScript("OnShow",function()menuDismiss:Show()end)
-  menuHost:HookScript("OnHide",function()menuDismiss:Hide()end)
-  local menu,options,syncMenu=farmList(menuHost);menu:SetAllPoints(menuHost)
-  local menuBase=menu:CreateTexture(nil,"BACKGROUND");menuBase:SetAllPoints();ns.UIStyle.Fill(menuBase,"brownLow",.20,.11,.051,1);N.BronzeRectangle(menu)
-  local menuButtons={}
   local yieldPanel=CreateFrame("Frame",nil,f);yieldPanel:SetFrameStrata("TOOLTIP");yieldPanel:EnableMouse(true);yieldPanel:SetClampedToScreen(true);yieldPanel:Hide()
   local yieldBase=yieldPanel:CreateTexture(nil,"BACKGROUND");yieldBase:SetAllPoints();ns.UIStyle.Fill(yieldBase,"brownLow",.20,.11,.051,1);N.BronzeRectangle(yieldPanel)
   local yieldTitle=text(yieldPanel,14);ns.UIStyle.Text(yieldTitle,"text",.98,.85,.62);yieldTitle:SetJustifyH("LEFT")
@@ -10373,7 +10860,6 @@ function R.Open()
   local function drawYields(anchor)
    local list=yieldsFor(anchor.material)
    if #list==0 then B.CloseYields();return false end
-   menuHost:Hide()
    local unit=N.PixelSize(f,1);local cols=math.min(3,#list)
    local tileWidth,tileHeight=90*unit,80*unit
    local width=math.max(172*unit,tileWidth*cols+12*unit)
@@ -10454,7 +10940,7 @@ function R.Open()
    end end
   end
   local function startChoice(choice)
-   B.CloseYields();menuHost:Hide();K.confirmed=choice
+   B.CloseYields();K.confirmed=choice
    local ok,why=R.StartSelection();K.confirmed=nil
    if not ok then B.routeError=why or "Route unavailable.";B.LayoutRoutes();return end
    B.suppressRouteReturn=true;popup:Hide();B.suppressRouteReturn=nil
@@ -10466,7 +10952,7 @@ function R.Open()
    setFarmFont(B.measure,14,12,unit,B.routeFontExpansion or 0)
    B.measure:SetWidth(math.max(unit,width-36*unit));B.measure:SetText(title)
    local headerHeight=math.max(29*unit,B.measure:GetStringHeight()+12*unit)
-   local art=ns.ForeverFacts.maps[recommendation.choice.reference.zone]
+   local art=ns.GetOutdoorMapArt(recommendation.choice.reference.zone)
    local selectedPreview=not recommendation.choice.reference.compiledCircuit or B.focusedRoute==recommendation
    local mapHeight=art and selectedPreview and math.min(mapCap,(width-2*pad)*683/1024)or 0
    local mapWidth=mapHeight*1024/683
@@ -10494,9 +10980,9 @@ function R.Open()
    setFarmFont(card.header.label,14,12,unit,B.routeFontExpansion)
    farmPlace(card.header,card,0,0,entry.width,layout.headerHeight)
    if layout.mapHeight>0 then
-    local art=ns.ForeverFacts.maps[ref.zone];local w=layout.mapWidth
-     farmPlace(card.plot,card,layout.sideBySide and pad or(entry.width-w)/2,layout.headerHeight+pad,w,layout.mapHeight);card.plot:Show()
-    card.map:SetTexture(art.path);card.map:SetTexCoord(0,art.u,0,art.v)
+    local w=layout.mapWidth
+    farmPlace(card.plot,card,layout.sideBySide and pad or(entry.width-w)/2,layout.headerHeight+pad,w,layout.mapHeight);card.plot:Show()
+    ns.DrawOutdoorMap(card.plot,ref.zone)
     for _,line in ipairs(card.lines)do line:Hide()end
     card.dot:SetShown(#ref.points==1)
     if #ref.points==1 then card.dot:ClearAllPoints();card.dot:SetPoint("CENTER",card.plot,"TOPLEFT",ref.points[1][1]*w/100,-ref.points[1][2]*layout.mapHeight/100)end
@@ -10714,35 +11200,6 @@ function R.Open()
    if not B.popupSized then popup:SetSize(f:GetWidth(),f:GetHeight());B.popupSized=true end
    matches:SetVerticalScroll(0);B.presentingRoutes=true;f:Hide();popup:Show();B.presentingRoutes=nil;B.LayoutRoutes()
   end
-  local function changeContext()
-   B.CloseYields();menuHost:Hide();B.error=nil
-   resources:SetVerticalScroll(0);R.Fill()
-  end
-  local function selectFrom(anchor,entries,selectValue,preserveContext)
-   B.CloseYields()
-   if menuHost:IsShown()and menu.anchor==anchor then menuHost:Hide();return end
-   menu.anchor=anchor
-   local unit=N.PixelSize(f,1);local width=math.max(234*unit,anchor:GetWidth())
-   menuHost:ClearAllPoints();menuHost:SetPoint("TOPLEFT",anchor,"BOTTOMLEFT",0,-4*unit);menuHost:SetSize(width,math.min(#entries,8)*32*unit+8*unit)
-   options:SetSize(width,math.max(1,#entries*32*unit+8*unit))
-   for i,entry in ipairs(entries)do
-    local button=menuButtons[i]
-    if not button then button=N.PlainButton(options,"",width,nil,true);ns.UIStyle.Text(button.label,"text",.98,.85,.62);menuButtons[i]=button end
-    button.label:SetText(entry.label);ns.UIStyle.SetFont(button.label,AS.."Naowh.ttf",14*unit,"");button.label:SetJustifyH("LEFT");button.label:SetWordWrap(false)
-    button.label:ClearAllPoints();button.label:SetPoint("LEFT",button,"LEFT",8*unit,0);button.label:SetPoint("RIGHT",button,"RIGHT",-8*unit,0)
-    button:SetScript("OnClick",function()hideTip();menuHost:Hide();selectValue(entry.value);if not preserveContext then changeContext()end end)
-    farmPlace(button,options,4*unit,(4+(i-1)*32)*unit,width-24*unit,30*unit);button:Show()
-   end
-   for i=#entries+1,#menuButtons do menuButtons[i]:Hide()end
-   menuHost:Show();syncMenu(true)
-  end
-  B.menu,B.menuHost,B.menuButtons,B.menuDismiss=menu,menuHost,menuButtons,menuDismiss
-  function B.ShowProfileMenu(anchor)
-   if not ns.CompiledRoutes then return end
-   selectFrom(anchor,ns.CompiledRoutes.ProfileOptions(),function(value)
-    local ok,why=ns.CompiledRoutes.SetProfile(value);if not ok then B.error=why;R.Fill()end
-   end,true)
-  end
   function B.CloseRoutes()if ns.CompiledRoutes then ns.CompiledRoutes.ReleasePreview()end;B.focusedRoute=nil;popup:Hide()end
   function B.FocusRoute(recommendation)
    local valid=false;for _,row in ipairs(B.recommendations)do if row==recommendation then valid=true;break end end
@@ -10766,7 +11223,7 @@ function R.Open()
    if B.routing then return false end
    if B.loading or not B.index then return false end
    if sourceReady()~=B.index then refreshCatalogue();R.Fill();return false end
-   B.CloseYields();menuHost:Hide();K.confirmed=nil;B.routeError=nil;B.focusedRoute=nil
+   B.CloseYields();K.confirmed=nil;B.routeError=nil;B.focusedRoute=nil
    B.routeSelectionNames={};for _,m in ipairs(B.selected)do B.routeSelectionNames[#B.routeSelectionNames+1]=m.name end
    local p=read(ns.Retail.Client.PlayerPosition)
    if read(IsInInstance)then B.routeError='Use an outdoor farming route.';presentRoutes({},{});return true end
@@ -10897,13 +11354,7 @@ function R.Open()
    B.resourceEntries,B.resourceSpans=entries,spans;reagents:SetHeight(math.max(1,y))
    farmPlace(message,f,inset,footerTop,footerWidth,messageHeight)
    local actionTop=footerTop+messageHeight+7*unit
-   if B.profileButton then
-    local profileWidth=math.min(170*unit,footerWidth*.46)
-    farmPlace(B.profileButton,f,inset,actionTop,profileWidth,29*unit);B.profileButton:Show()
-    setFarmFont(B.profileButton.label,13,12,unit,B.fontExpansion)
-    B.profileButton.label:SetText(ns.CompiledRoutes.ProfileLabel())
-    farmPlace(B.action,f,inset+profileWidth+8*unit,actionTop,footerWidth-profileWidth-8*unit,29*unit)
-   else farmPlace(B.action,f,inset,actionTop,footerWidth,29*unit)end
+   farmPlace(B.action,f,inset,actionTop,footerWidth,29*unit)
    B.action:Show()
    local findReady=#B.selected>0 and #B.selected<=4 and not B.routing and(ns.CompiledRoutes~=nil or B.index~=nil and not B.loading)
    if B.action.SetEnabled then B.action:SetEnabled(findReady)end
@@ -10924,9 +11375,9 @@ function R.Open()
   f:HookScript("OnHide",function()
    cancelRoutePreparation()
    if not(B.presentingRoutes or popup:IsShown()or F.route)then cancelSourcePreparation()end
-   B.CloseYields();menuHost:Hide();hideTip();K.confirmed=nil
+   B.CloseYields();hideTip();K.confirmed=nil
   end)
-  f:HookScript("OnMouseDown",function()B.CloseYields();menuHost:Hide()end)
+  f:HookScript("OnMouseDown",B.CloseYields)
   popup:HookScript("OnHide",function()
    if ns.CompiledRoutes then ns.CompiledRoutes.ReleasePreview()end
    hideTip();K.confirmed=nil
@@ -11093,6 +11544,31 @@ function V.DrawQuestPoints(canvas,map,locations)
  end
  for i=count+1,#pins do pins[i]:Hide()end
 end
+function V.WorldMapCanvas(frame)
+ local scroll=frame.ScrollContainer
+ return read(frame.GetCanvas,frame) or (scroll and (read(scroll.GetScrollChild,scroll) or scroll.Child)) or WorldMapDetailFrame
+end
+function V.WorldRouteLevel(canvas,frame)
+ local level=canvas:GetFrameLevel()+4
+ local manager=frame and read(frame.GetPinFrameLevelsManager,frame)
+ local highlight=manager and read(manager.GetValidFrameLevel,manager,'PIN_FRAME_LEVEL_MAP_HIGHLIGHT')
+ -- Native exploration and highlight pins use absolute levels above the canvas.
+ return type(highlight)=='number' and math.max(level,highlight+1) or level
+end
+function V.RefreshWorldRoute(frame)
+ if frame and frame~=V.routeHookedFrame then
+  V.routeHookedFrame=frame
+  local method=type(frame.OnMapChanged)=='function' and 'OnMapChanged' or 'SetMapID'
+  if hooksecurefunc and type(frame[method])=='function' then
+   hooksecurefunc(frame,method,V.RefreshWorldRoute)
+  end
+  frame:HookScript('OnShow',V.RefreshWorldRoute)
+  frame:HookScript('OnHide',function() V.DrawRoute() end)
+ end
+ if frame and frame:IsShown() and F.route then
+  V.DrawRoute(V.WorldMapCanvas(frame),read(frame.GetMapID,frame),frame)
+ else V.DrawRoute() end
+end
 function V.ShowStepPoint(loc)
  local frame=WorldMapFrame
  if not (loc and frame and frame.SetMapID) or read(InCombatLockdown) then return false end
@@ -11111,10 +11587,10 @@ function V.UpdateWorld(elapsed)
  local canvas,map
  local questPoints=frame and frame:IsShown() and activeQuestPoints() or {}
  if frame and frame:IsShown()and(nodesEnabled or routeEnabled or #questPoints>0)then
-  canvas=read(frame.GetCanvas,frame)or(frame.ScrollContainer and(read(frame.ScrollContainer.GetScrollChild,frame.ScrollContainer)or frame.ScrollContainer.Child))or WorldMapDetailFrame
+  canvas=V.WorldMapCanvas(frame)
   map=read(frame.GetMapID,frame)
  end
- V.DrawRoute(canvas,map)
+ V.DrawRoute(canvas,map,frame)
  V.DrawQuestPoints(canvas,map,questPoints)
  if not nodesEnabled or not canvas or not map then V.pending=nil;for _,p in ipairs(V.pins)do p:Hide()end;return end
  local skills='';for _,kind in ipairs({'Mining','Herbalism','Fishing'})do local rank=F.Skill(kind);skills=skills..kind..':'..tostring(rank or 0)..';'end
@@ -11156,12 +11632,14 @@ function V.RenderBatch()
 end
 local worker=CreateFrame('Frame');V.worker=worker
 worker:SetScript('OnUpdate',function(_,dt)
- local visible=WorldMapFrame and WorldMapFrame:IsShown()
+ local frame=WorldMapFrame
+ local visible=frame and frame:IsShown()
  if not visible then
   if V.wasVisible then V.wasVisible=nil;V.UpdateWorld(.5)end
   return
  end
  V.wasVisible=true
+ if F.route and frame~=V.routeHookedFrame then V.RefreshWorldRoute(frame) end
  V.UpdateWorld(dt)
  if V.pending then V.RenderBatch() end
 end)
@@ -11449,14 +11927,17 @@ if aspect then N.MapAspect=function(...)local f=floor();if f then return f.aspec
 local render=ns.RenderForeverMap
 local function draw(a,root)
  local f,floors=floor();local t=root.gfDungeonTexture
- if not f then if t then t:Hide()end;return render(a,root)end
+ if not f then
+  if t then t:Hide();ns.ClearClientDungeonMap(root.mapViewport)end
+  return render(a,root)
+ end
  for _,set in ipairs({root.instanceTiles or{},root.mapViewport.foreverTiles or{}})do for _,v in ipairs(set)do v:Hide()end end
  root.mapImage:Hide();root.mapLabel:Hide();if root.recipePin then root.recipePin:Hide()end
  for _,pin in ipairs(root.bossPins or{})do pin:Hide()end
  if not t then t=root.mapViewport:CreateTexture(nil,'BACKGROUND');root.gfDungeonTexture=t end
  local x,y=N.MapToViewport(0,0);local r,b=N.MapToViewport(1,1);local v=root.mapViewport
  t:ClearAllPoints();t:SetPoint('TOPLEFT',v,'TOPLEFT',x*v:GetWidth(),-y*v:GetHeight());t:SetSize((r-x)*v:GetWidth(),(b-y)*v:GetHeight())
- t:SetTexture('Interface\\AddOns\\GrindingForever\\Media\\DungeonMap'..f.file);t:SetTexCoord(f.u0,f.u1,f.v0,f.v1);t:Show()
+ ns.DrawDungeonFloorArt(v,t,f)
  if root.floorButton then root.floorButton:SetShown(#floors>1);root.floorButton.label:SetText('Floor '..tostring(U.floor or 1))end;return true
 end
 ns.RenderForeverMap=draw
@@ -11617,8 +12098,31 @@ local function better(a,b)
  if a.ready~=b.ready then return a.ready end
  if a.buyable~=b.buyable then return a.buyable end
  if a.priced~=b.priced then return a.priced end
+ if a.priced and a.pointCost~=b.pointCost then return a.pointCost<b.pointCost end
+ if a.chance~=b.chance then return a.chance>b.chance end
+ if a.guided~=b.guided then return a.guided end
  if a.cost~=b.cost then return a.cost<b.cost end
  return tostring(a.recipe.id)<tostring(b.recipe.id)
+end
+local function chances(recipe,state,rank)
+ local progression=ns.ProfessionProgression
+ local bands=progression and progression.Thresholds(recipe,state)
+ if bands then
+  local chance=progression.SkillChance(bands,rank)
+  return chance and chance*100,bands.yellow
+ end
+ if recipe.orange then return 100,recipe.orangeUntil end
+end
+local function guidedRecipes(profession,rank)
+ local data=ns.ProfessionLevelingData
+ local choices={}
+ for _,band in ipairs(data and data.Crafts[profession] or {})do
+  if rank<band[1]then
+   for index=2,#band do choices[band[index]]=true end
+   break
+  end
+ end
+ return choices
 end
 -- One bounded batch per profession, sharing an inventory ledger. Exact conversion
 -- output/inputs must come from a learned recipe, not a presumed cross-client rule.
@@ -11626,11 +12130,32 @@ function Q.Plan(state)
  state.rare=state.rare or {};state.vendorStock=state.vendorStock or {};state.prices=state.prices or {}
  local stock, surplus=copy(state.inventory),{}
  local plans, needs, materials={},{},{}
- local conversions={}
+ local conversions,craftsByProfession={},{}
+ local skills=state.skills or {}
  for _,r in ipairs(state.recipes or {})do
-  if ns.Availability.IsRecipeAvailable(r)and r.known and r.conversion and r.product and r.output and r.output>0 then
-   conversions[r.product]=conversions[r.product]or{}; table.insert(conversions[r.product],r)
+  if r.known then
+   local skill=r.profession and skills[r.profession]
+   local canConvert=r.conversion and r.product and r.output and r.output>0
+   local canCraft=skill and type(skill.rank)=='number'and type(skill.cap)=='number'and skill.rank<skill.cap
+    and r.bookRank==skill.rank and r.reagents and next(r.reagents)
+   if (canConvert or canCraft)and ns.Availability.IsRecipeAvailable(r)then
+    if canConvert then
+     conversions[r.product]=conversions[r.product]or{};table.insert(conversions[r.product],r)
+    end
+    if canCraft then
+     local chance,yellow=chances(r,state,skill.rank)
+     if chance and chance>0 then
+      craftsByProfession[r.profession]=craftsByProfession[r.profession]or{}
+      table.insert(craftsByProfession[r.profession],{recipe=r,chance=chance,yellow=yellow})
+     end
+    end
+   end
   end
+ end
+ local function applyLedger(base,changes)
+  local result=copy(base)
+  for id,amount in pairs(changes)do result[id]=amount end
+  return result
  end
  local function take(ledger,id,amount)
   local available=ledger[id] or 0
@@ -11651,10 +12176,9 @@ function Q.Plan(state)
   if amount<=0 then return end
   if not path[id] and conversions[id] and #conversions[id]==1 then
    local r=conversions[id][1]; local inputs=keys(r.reagents)
-   -- Only single-input material conversions are unambiguous; cycles fall back.
-   if #inputs==1 and (r.reagents[inputs[1]]or 0)>0 then
+   if #inputs>0 then
     path[id]=true; local crafts=math.ceil(amount/r.output)
-    consume(inputs[1],crafts*r.reagents[inputs[1]],candidate,path)
+    for _,input in ipairs(inputs)do consume(input,crafts*r.reagents[input],candidate,path)end
     candidate.conversions[#candidate.conversions+1]={recipe=r,count=crafts}
     produce(candidate.freshOutput,id,crafts*r.output-amount)
     path[id]=nil;return
@@ -11662,48 +12186,54 @@ function Q.Plan(state)
   end
   produce(candidate.missing,id,amount)
  end
- for _,profession in ipairs(keys(state.skills))do
-  local skill=state.skills[profession]; local best
-  for _,r in ipairs(state.recipes or {})do
-   if ns.Availability.IsRecipeAvailable(r)and type(skill.rank)=='number'and type(skill.cap)=='number'and r.profession==profession and r.known and r.bookRank==skill.rank and next(r.reagents or {}) then
-    local count
-    if r.orange then
-     local guaranteed=r.orangeUntil and r.orangeUntil-skill.rank or 1
-     count=math.min(secondary[profession] and 10 or 5,skill.cap-skill.rank,guaranteed)
-     local available=math.huge
-     for id,quantity in pairs(r.reagents)do
-      if type(quantity)=='number'and quantity>0 then available=math.min(available,math.floor((stock[id]or 0)/quantity))end
-     end
-     if available>0 then count=math.min(count,available)end
+ for _,profession in ipairs(keys(craftsByProfession))do
+  local skill=skills[profession];local best
+  local guided=guidedRecipes(profession,skill.rank)
+  local stockReader={__index=stock}
+  local surplusReader={__index=surplus}
+  for _,option in ipairs(craftsByProfession[profession])do
+   local r=option.recipe
+   local guaranteed=option.chance==100 and option.yellow and math.max(1,option.yellow-skill.rank+1)or 1
+   local limit=state.previewTarget and math.min(40,state.previewTarget-skill.rank) or (secondary[profession] and 10 or 5)
+   local count=math.min(limit,skill.cap-skill.rank,guaranteed)
+   local valid,available=true,math.huge
+   for id,quantity in pairs(r.reagents)do
+    if type(quantity)~='number'or quantity<=0 then valid=false;break end
+    if quantity>0 then available=math.min(available,math.floor((stock[id]or 0)/quantity))end
+   end
+   if available>0 then count=math.min(count,available)end
+   if valid and count>0 and count<=40 then
+    -- Most craft candidates lose. Copy the whole ledger only for the winner.
+    local candidate={recipe=r,count=count,chance=option.chance,guided=guided[r.id]==true,ledger=setmetatable({},stockReader),remainingOutput=setmetatable({},surplusReader),
+     freshOutput={},used={},missing={},conversions={}}
+    local path={}
+    for _,id in ipairs(keys(r.reagents))do consume(id,r.reagents[id]*count,candidate,path)end
+    local rareMissing,cost,priced=0,0,true
+    local buyable=not candidate.dependent
+    for id,amount in pairs(candidate.missing)do
+     if state.rare[id]then rareMissing=rareMissing+amount end
+     if not(state.vendorAccess and state.vendorStock[id] and state.vendorStock[id]>=amount)then buyable=false end
     end
-    local valid=true;for _,quantity in pairs(r.reagents)do if type(quantity)~='number'or quantity<=0 then valid=false end end
-    if valid and count and count>0 and count<=40 then
-     local candidate={recipe=r,count=count,ledger=copy(stock),remainingOutput=copy(surplus),
-      freshOutput={},used={},missing={},conversions={}}
-     local path={}
-     for _,id in ipairs(keys(r.reagents))do consume(id,r.reagents[id]*count,candidate,path)end
-     local rareMissing,cost,priced=0,0,true
-     local buyable=not candidate.dependent
-     for id,amount in pairs(candidate.missing)do
-      if state.rare[id]then rareMissing=rareMissing+amount end
-      if not(state.vendorAccess and state.vendorStock[id] and state.vendorStock[id]>=amount)then buyable=false end
+    for id,amount in pairs(r.reagents)do if state.prices[id]then cost=cost+state.prices[id]*amount*count else priced=false;cost=cost+amount*count end end
+    candidate.rareMissing,candidate.cost,candidate.priced=rareMissing,cost/count,priced
+    candidate.pointCost=candidate.cost*100/option.chance
+    candidate.ready=not candidate.dependent and not next(candidate.missing)
+    candidate.buyable=buyable
+    local localMissing,remoteMissing=false,false
+    if state.localMaterials then
+     for id in pairs(candidate.missing)do
+      if state.localMaterials[id]then localMissing=true else remoteMissing=true end
      end
-     for id,amount in pairs(r.reagents)do if state.prices[id]then cost=cost+state.prices[id]*amount*count else priced=false;cost=cost+amount*count end end
-     candidate.rareMissing,candidate.cost,candidate.priced=rareMissing,cost/count,priced
-     candidate.ready=not candidate.dependent and not next(candidate.missing)
-     candidate.buyable=buyable
-     local allowed=true
-     if state.localMaterials then
-      for id in pairs(candidate.missing)do
-       if not state.localMaterials[id]then allowed=false;break end
-      end
-     end
-     if allowed and better(candidate,best)then best=candidate end
     end
+    candidate.localMissing=localMissing
+    local allowed=localMissing or not remoteMissing or state.allowNonlocalMaterials
+    if allowed and better(candidate,best)then best=candidate end
    end
   end
   if best then
    for id,used in pairs(best.used)do produce(materials,id,used)end
+   best.ledger=applyLedger(stock,best.ledger)
+   best.remainingOutput=applyLedger(surplus,best.remainingOutput)
    stock=best.ledger; plans[#plans+1]=best
    -- Publish planned output separately from bags. It can reduce later shopping
    -- quantities after this work is done without making another craft ready now.
@@ -11723,17 +12253,79 @@ function Q.Plan(state)
  end
  return {plans=plans,needs=needs,materials=materials,inventory=state.inventory}
 end
+function Q.LevelingPreview(state,profession,target,first)
+ local skill=state.skills[profession]
+ if not skill then return end
+ local rank=skill.rank
+ target=math.min(target,skill.cap)
+ if target<=rank then return end
+ local stock,steps,shortfall=copy(state.inventory),{},{}
+ local preview=copy(state)
+ preview.skills={[profession]={rank=rank,cap=skill.cap}}
+ preview.previewTarget=target
+ preview.localMaterials=nil
+ local progression=ns.ProfessionProgression
+ for _=1,4 do
+  local suggested=guidedRecipes(profession,rank)
+  preview.inventory,preview.recipes=stock,{}
+  preview.skills[profession].rank=rank
+  for _,base in ipairs(state.recipes)do
+   if base.conversion or base.profession==profession and (suggested[base.id] or first==base.id)then
+    local recipe=copy(base)
+    recipe.bookRank,recipe.orange=rank,base.bookRank==rank and base.orange
+    preview.recipes[#preview.recipes+1]=recipe
+   end
+  end
+  local nextBatch=Q.Plan(preview).plans[1]
+  if not nextBatch then break end
+  local recipe=nextBatch.recipe
+  local bands=progression and progression.Thresholds(recipe)
+  local gains=bands and bands.skillUps or 1
+  local after=nextBatch.chance==100 and math.min(target,rank+gains*nextBatch.count)or nil
+  local previous=steps[#steps]
+  if previous and previous.recipe.id==recipe.id and previous.after and after then
+   previous.after,previous.count=after,previous.count+nextBatch.count
+  else
+   steps[#steps+1]={recipe=recipe,from=rank,after=after,count=nextBatch.count,chance=nextBatch.chance}
+  end
+  for id,amount in pairs(nextBatch.missing)do shortfall[id]=(shortfall[id]or 0)+amount end
+  if not after or after>=target then break end
+  stock=nextBatch.ledger
+  if recipe.product and recipe.output then stock[recipe.product]=(stock[recipe.product]or 0)+recipe.output*nextBatch.count end
+  rank=after
+ end
+ if #steps>0 then return steps,shortfall,target end
+end
+local function questMobs(row)
+ local mobs={}
+ for _,objective in ipairs(row.objectives or {row})do
+  local procedure=objective.procedure
+  local evidence=objective.objectiveEvidence
+  if procedure and procedure.action=='kill' or not procedure and (not evidence or evidence.kind=='kill' or evidence.kind=='item')then
+   for _,id in ipairs(objective.mobIDs or {})do mobs[id]=true end
+   if objective.targetID and tostring(objective.targetKind):lower()=='npc'then mobs[objective.targetID]=true end
+  end
+ end
+ return mobs
+end
+Q.QuestMobs=questMobs
 function Q.Counters(plan,row,sources,names)
  local out={}; if row.kind~='objective'or row.complete then return out end
- local mobs={};for _,id in ipairs(row.mobIDs or {})do mobs[id]=true end
- if row.targetID and tostring(row.targetKind):lower()=='npc'then mobs[row.targetID]=true end
+ local mobs=questMobs(row)
  for _,id in ipairs(keys(plan.needs))do
-  local need=plan.needs[id]; local relevant,fishing=false,false
+  local need=plan.needs[id]; local relevant,fishing,skinning=false,false,false
   if not need.purchase then for _,source in ipairs(sources[id]or {})do
-   if source.mobID and mobs[source.mobID]then relevant=true end
-   if source.nearby and source.distance and source.distance<=100 and source.learned and source.eligible then relevant=true;fishing=fishing or source.fishing==true and need.professions.Cooking==true end
+   if source.mobID and mobs[source.mobID]then
+    relevant=true;skinning=skinning or source.kind=='Skinning'
+   end
+   if source.nearby and source.distance and source.distance<=100 and source.learned and source.eligible then
+    relevant=true;fishing=fishing or source.fishing==true and need.professions and need.professions.Cooking==true
+   end
   end end
-  if relevant then out[#out+1]={itemID=id,have=need.have,target=need.target,text=(names[id]or('Item '..id))..': '..need.have..'/'..need.target..(fishing and ' · Fishing + Cooking' or '')}end
+  if relevant then
+   local suffix=fishing and ' · Fishing + Cooking' or skinning and ' · Skin eligible beasts' or ''
+   out[#out+1]={itemID=id,have=need.have,target=need.target,text=(names[id]or('Item '..id))..': '..need.have..'/'..need.target..suffix}
+  end
   if #out>=3 then break end
  end
  return out
@@ -11810,9 +12402,10 @@ function Q.Rewrite(rows,plan,options)
     local lines={};for line in n.questGatheringOriginal:gmatch('[^\r\n]+')do
      if not line:match('^Source step ')and not line:match('^Quest ID:')and not line:match('^Location:')and not line:match('^Draenei shared starter route')and not line:match('^Faction quest route')then lines[#lines+1]=line end
     end
-    n.body=table.concat(lines,'\n');if n.recommendationReason then n.body=n.body=='' and n.recommendationReason or n.body..'\n'..n.recommendationReason end;n.resourceCounters=Q.Counters(plan,n,options.sources,options.names)
+    n.body=table.concat(lines,'\n');if n.recommendationReason then n.body=n.body=='' and n.recommendationReason or n.body..'\n'..n.recommendationReason end
+    n.resourceCounters=row==options.focus and Q.Counters(plan,n,options.sources,options.names) or nil
     n.craftingShopping,n.craftingSections,n.craftingBody=nil,nil,nil
-    if options.shopping and options.shopping~='' then
+    if n.resourceCounters and #n.resourceCounters>0 and options.shopping and options.shopping~='' then
      if n.kind=='objective' and n.body~='' then n.body='Quest Objectives\n'..n.body end
      n.craftingShopping,n.craftingSections=options.shopping,options.shoppingView
      local questBody={n.body}
@@ -11845,6 +12438,7 @@ local E=ns.Forever or ns.SharedExplorer
 if not Q or not P or not E then return end
 local R={books={},deferred={},epoch=0};Q.Runtime=R
 function R.SaveBook(profession,rank,rows)
+ local previous=R.books[profession] or E.db and E.db.craftingBooks and E.db.craftingBooks[profession]
  local book={rank=rank,rows=rows}
  R.books[profession]=book
  if E.db and #rows>0 then
@@ -11852,6 +12446,8 @@ function R.SaveBook(profession,rank,rows)
   E.db.craftingBooks[profession]=book
  end
  R.epoch=R.epoch+1
+ R.recipeCache=nil
+ if not previous or type(previous.rows)~='table'or previous.rank~=rank or #previous.rows~=#rows then P.dirty=true end
 end
 local F,L=ns.FarmingPlanner,ns.BlendedProfessions
 local skills
@@ -11894,7 +12490,6 @@ local function captureForeverBook()
  for _,id in ipairs(ids)do
   local recipe=read(api.GetRecipeInfo,id)
   if E.Public(recipe) and type(recipe)=='table' and E.Public(recipe.learned) and recipe.learned==true
-   and E.Public(recipe.relativeDifficulty) and recipe.relativeDifficulty==optimal
    and E.Public(recipe.name) and type(recipe.name)=='string' then
    local schematic=read(api.GetRecipeSchematic,id,false)
    local slots=E.Public(schematic) and type(schematic)=='table' and schematic.reagentSlotSchematics
@@ -11912,7 +12507,8 @@ local function captureForeverBook()
     end
     if complete and next(reagents)then
      rows[#rows+1]={id=id,name=recipe.name,profession=profession,known=true,bookRank=rank,
-      orange=true,reagents=reagents,product=schematic.outputItemID,output=schematic.quantityMin,foreverBook=true}
+      orange=E.Public(recipe.relativeDifficulty) and recipe.relativeDifficulty==optimal,
+      reagents=reagents,product=schematic.outputItemID,output=schematic.quantityMin,foreverBook=true}
     end
    end
   end
@@ -11983,10 +12579,72 @@ skills=function()
  if ns.Forever then return E.state and E.state.skills or P.skills or{} end
  return P.skills or{}
 end
+local function capturedBook(profession,skill)
+ local book=R.books[profession] or (E.db and E.db.craftingBooks and E.db.craftingBooks[profession])
+ if book and type(book.rank)=='number'and type(book.rows)=='table'and book.rank<=skill.rank then return book end
+end
+local function nextMilestone(state,profession)
+ local skill=state.skills[profession]
+ if not skill or type(skill.rank)~='number'or type(skill.cap)~='number'then return end
+ local skillID=ns.ForeverFacts.professionIDs[profession]
+ local rank=state.professionRanks and state.professionRanks[skillID] or skill.rank
+ if rank>=skill.cap then return end
+ local goals=E.db and E.db.professionGoals
+ local goal=goals and goals[profession]
+ if type(goal)~='number'or goal<=rank then goal=(math.floor(rank/25)+1)*25 end
+ return math.min(goal,skill.cap),rank
+end
+local milestoneFacts, milestoneRecipes
+local function bundledMilestoneRecipes(profession)
+ local data=ns.RecipeSourceFacts
+ if not data or not data.ingredients then return end
+ if milestoneFacts~=data then milestoneFacts,milestoneRecipes=data,{} end
+ if not milestoneRecipes[profession]then
+  local rows={}
+  for _,fact in ipairs(data.recipes)do
+   local id=fact[2]
+   if data.professions[fact[1]]==profession and data.ingredients[id]then rows[#rows+1]=fact end
+  end
+  milestoneRecipes[profession]=rows
+ end
+ return milestoneRecipes[profession],data.ingredients
+end
+function R.HasMilestoneCraft(profession,state)
+ local progression=ns.ProfessionProgression
+ local goal,rank=nextMilestone(state,profession)
+ if not progression or not goal then return false end
+ local context,seen={},{}
+ local book=capturedBook(profession,state.skills[profession])
+ for _,recipe in ipairs(book and book.rows or {})do
+  local id=recipe.id or recipe.spellID
+  if id then seen[id]=true end
+  if ns.Availability.IsRecipeAvailable(recipe) and progression.CanReachMilestone(recipe,state,goal,context)then return true end
+ end
+ local rows,ingredients=bundledMilestoneRecipes(profession)
+ for _,fact in ipairs(rows or {})do
+  local id,required=fact[2],fact[4]
+  if not seen[id] and type(required)=='number'and required<=rank then
+   local reagents={}
+   for _,input in ipairs(ingredients[id])do reagents[input[1]]=input[2] end
+   local recipe={spellID=id,profession=profession,requiredSkill=required,known=true,reagents=reagents,
+    learnableItemID=fact[5],productID=fact[6]}
+   if ns.Availability.IsRecipeAvailable(recipe) and progression.CanReachMilestone(recipe,state,goal,context)
+    and E.Known(E.recipes[id] or recipe)==true then return true end
+  end
+ end
+ return false
+end
 local function recipes()
- local out={}
- for profession,skill in pairs(skills())do
-  local book=R.books[profession] or (E.db and E.db.craftingBooks and E.db.craftingBooks[profession])
+ local out,signature={},{}
+ local learned=skills()
+ for index,profession in ipairs(ns.ForeverFacts.professions)do
+  local skill=learned[profession]
+  signature[index]=skill and skill.rank or 0
+ end
+ local key=table.concat(signature,',')
+ if R.recipeCache and R.recipeCache.key==key then return R.recipeCache.rows end
+ for profession,skill in pairs(learned)do
+  local book=capturedBook(profession,skill)
   if book then
    for _,base in ipairs(book.rows)do if ns.Availability.IsRecipeAvailable(base)then
     local r=copy(base)
@@ -12013,13 +12671,15 @@ local function recipes()
  local inputs={};for _,r in ipairs(out)do for id in pairs(r.reagents)do inputs[id]=true end end
  for _,r in ipairs(out)do
   local n=0;for _ in pairs(r.reagents)do n=n+1 end
-  if inputs[r.product]and n==1 and r.output and r.output>0 then r.conversion=true end
+  if inputs[r.product]and (n==1 or r.id==3569)and r.output and r.output>0 then r.conversion=true end
  end
- table.sort(out,function(a,b)return a.id<b.id end);return out
+ table.sort(out,function(a,b)return a.id<b.id end)
+ R.recipeCache={key=key,rows=out}
+ return out
 end
 function R.Snapshot()
  if R.snapshotEpoch==R.epoch and R.snapshotCache then return R.snapshotCache end
- local s={skills=skills(),recipes=recipes(),inventory={},rare={},prices={},vendorStock={}}
+ local s={skills=skills(),professionRanks=E.state and E.state.professionRanks,recipes=recipes(),inventory={},rare={},prices={},vendorStock={}}
  local inspected={}
  for _,r in ipairs(s.recipes)do
   if r.product then s.inventory[r.product]=count(r.product)end
@@ -12027,8 +12687,8 @@ function R.Snapshot()
    s.inventory[id]=count(id)
    local policy=ns.MaterialAcquisitionPolicy
    s.rare[id]=policy and read(policy.ChanceMaterial,{id=id,name=name(id)})or false
-   local prices=ns.CraftingEvaluation
-   s.prices[id]=prices and read(prices.Price,id)
+   local progression=ns.ProfessionProgression
+   s.prices[id]=progression and progression.UnitPrice(id,s)
   end end
  end
  R.snapshotEpoch=R.epoch;R.snapshotCache=s
@@ -12071,28 +12731,58 @@ function R.ZoneNodes(pos)
  end
  R.nodes,R.nodeMap,R.nodeEpoch=nodes,pos.mapID,R.epoch;return nodes
 end
+local catalogCreatureSources={}
+local function creatureSources(itemID)
+ local entry=catalogCreatureSources[itemID]
+ if entry then return entry end
+ entry={drops={},skins={}};catalogCreatureSources[itemID]=entry
+ local data=ns.ForeverQuestData
+ for _,source in ipairs(data and data.itemSources[itemID]or{})do
+  if source.kind=='npc'then entry.drops[source.id]=true end
+ end
+ local catalog=ns.ForeverCatalog
+ local material=catalog and catalog.reagents[itemID]
+ for _,source in ipairs(material and material.sources or {})do
+  local mob=source.npcID
+  if mob and source.kind=='drop'then
+   entry.drops[mob]=true
+  elseif mob and source.kind=='skin'then
+   local required=tonumber(source.requiredSkill or source.skill)
+   local level=tonumber(source.maxLevel or source.minLevel)
+   -- Use the recorded rank when present, otherwise a conservative level-based floor.
+   if not required and level then required=level<=10 and 1 or level*5 end
+   if required then entry.skins[mob]=math.max(required,entry.skins[mob]or 0)end
+  end
+ end
+ return entry
+end
 function R.Sources(plan,pos,rows)
  local sources={}
  local mobs={}
  for _,row in ipairs(rows or{})do
-  for _,id in ipairs(row.mobIDs or{})do mobs[id]=true end
-  if row.targetID and row.targetKind=='npc'then mobs[row.targetID]=true end
+  for id in pairs(Q.QuestMobs(row))do mobs[id]=true end
  end
+ local learned=skills()
+ local skin=learned.Skinning
+ local knife=skin and count(7005)>0
+ local hasMobs=next(mobs)~=nil
  for id in pairs(plan.needs)do
   local list={};sources[id]=list
-  if F then
-   for _,mob in ipairs(F.clothSources and F.clothSources[id]or{})do list[#list+1]={mobID=mob}end
-   if skills().Skinning and count(7005)>0 then for _,mob in ipairs(F.skinSources and F.skinSources[id]or{})do list[#list+1]={mobID=mob}end end
-  end
-  for mob in pairs(mobs)do
-   local items=ns.Forever and E.mobDrops and E.mobDrops[mob]
-   if items and items[id]then list[#list+1]={mobID=mob}end
-   for _,item in ipairs(ns.Adaptive and ns.Adaptive.dropIndex and ns.Adaptive.dropIndex[mob]or{})do if item==id then list[#list+1]={mobID=mob}end end
+  if hasMobs then
+   local facts=creatureSources(id)
+   for mob in pairs(mobs)do
+    local observed=E.mobDrops and E.mobDrops[mob]
+    local minimum=facts.skins[mob]
+    if facts.drops[mob] or not minimum and observed and observed[id] then
+     list[#list+1]={mobID=mob}
+    elseif minimum and knife and skin.rank>=minimum then
+     list[#list+1]={mobID=mob,kind='Skinning'}
+    end
+   end
   end
  end
  if not next(sources) then return sources end
- local learned=skills()
- local tools={Mining=not learned.Mining or count(2901)>0,Skinning=not learned.Skinning or count(7005)>0}
+ local tools={Mining=not learned.Mining or count(2901)>0,Skinning=not skin or knife}
  local token=E.snapshotScope and E.snapshotToken
  local keys={};for id in pairs(plan.needs)do keys[#keys+1]=id end;table.sort(keys)
  local parts={table.concat(keys,','),tostring(tools.Mining),tostring(tools.Skinning)}
@@ -12164,31 +12854,199 @@ function R.Stop(profession,recipe)
  return L and ns.CraftingSessions and read(ns.CraftingSessions.AtService,profession,L.Context())==true
 end
 local function isDeferred(id)return(R.deferred[id]or 0)>now()end
-function R.CraftRows(plan)
+local function coinLabel(amount)
+ local copper=math.ceil(amount)
+ local gold=math.floor(copper/10000)
+ local silver=math.floor(copper%10000/100)
+ return (gold>0 and gold..'g 'or'')..(silver>0 and silver..'s 'or'')..(copper%100)..'c'
+end
+local function craftEstimate(work,state,skill)
+ local progression=ns.ProfessionProgression
+ if not progression then return end
+ return progression.Describe(work.recipe,state,skill and math.min(skill.cap,skill.rank+work.count),work.count)
+end
+local function percentLabel(percent)
+ return (string.format('%.1f',percent):gsub('%.0$',''))..'%'
+end
+local function costLabel(estimate)
+ local amount=estimate.costCopper or estimate.partialCostCopper
+ if not amount or not estimate.costCopper and amount==0 then return end
+ local unpriced=estimate.unpricedReagents or 0
+ return coinLabel(amount/estimate.quantity)..(unpriced>0 and (' known · '..unpriced..' unpriced')or'')
+end
+local function planSections(sections,batch,state)
+ local profession=batch.recipe.profession
+ local skill=state.skills[profession]
+ if not skill then return end
+ local goal=nextMilestone(state,profession)
+ if not goal then return end
+ if batch.previewGoal~=goal then
+  batch.preview,batch.shortfall,batch.previewTarget=Q.LevelingPreview(state,profession,goal,batch.recipe.id)
+  batch.previewGoal=goal
+ end
+ if not batch.preview then return end
+ local stages={}
+ for _,step in ipairs(batch.preview)do
+  local ranks=step.after and (step.from..'–'..step.after)or (step.from..' · recheck after a skill-up')
+  stages[#stages+1]={text=ranks..' · '..step.count..' × '..step.recipe.name}
+ end
+ sections[#sections+1]={title=profession..' toward '..batch.previewTarget,lines=stages}
+ local needs={}
+ for id,amount in pairs(batch.shortfall)do
+  local label=materialLabel(id)or('Item '..id)
+  needs[#needs+1]={text=amount..' × '..label,itemID=id}
+ end
+ if #needs>0 then
+  table.sort(needs,function(a,b)return a.text<b.text end)
+  sections[#sections+1]={title='Still needed for these stages',lines=needs}
+ end
+ local facts=ns.ProfessionLevelingData
+ local comparison={}
+ for _,band in ipairs(facts and facts.Crafts[profession] or {})do
+  if skill.rank<band[1]then
+   for i=2,#band do comparison[band[i]]=true end
+   break
+  end
+ end
+ local alternatives,known={},{}
+ for _,recipe in ipairs(state.recipes)do
+  if recipe.known then known[recipe.id]=true end
+  if recipe.id~=batch.recipe.id and known[recipe.id] and comparison[recipe.id]then
+   local estimate=craftEstimate({recipe=recipe,count=1},state,skill)
+   if estimate and estimate.chancePercent and estimate.chancePercent>0 then
+    alternatives[#alternatives+1]={text=recipe.name..' · '..percentLabel(estimate.chancePercent)..' · '..(costLabel(estimate)or'cost unavailable'),itemID=recipe.product}
+   end
+  end
+ end
+ if #alternatives>0 then sections[#sections+1]={title='Other learned recipes',lines=alternatives}end
+ local training={}
+ for id in pairs(comparison)do
+  local recipe=not known[id] and E.recipes and E.recipes[id]
+  if recipe and type(recipe.requiredSkill)=='number'and recipe.requiredSkill<=skill.rank
+   and E.Known(recipe)==false and ns.Availability.IsRecipeAvailable(recipe)then
+   local canTrain=false
+   for _,source in ipairs(recipe.sources or {})do if source=='Trainer'then canTrain=true;break end end
+   local estimate=canTrain and craftEstimate({recipe=recipe,count=1},state,skill)
+   if estimate and estimate.chancePercent and estimate.chancePercent>0 and estimate.missingCostCopper==0 then
+    training[#training+1]={text=recipe.name..' · '..percentLabel(estimate.chancePercent)..' · reagents on hand',itemID=recipe.productID}
+   end
+  end
+ end
+ if #training>0 then
+  table.sort(training,function(a,b)return a.text<b.text end)
+  sections[#sections+1]={title='Recipes to learn at a trainer',lines=training}
+ end
+end
+local rankTitles={[75]='Journeyman',[150]='Expert',[225]='Artisan'}
+local function rankSteps(out,state)
+ local facts=ns.ProfessionLevelingData
+ local training=facts and facts.Training or {}
+ local player=E.state or {}
+ for _,profession in ipairs(ns.ForeverFacts.professions)do
+  local skill=state.skills[profession]
+  local rank=skill and skill.rank>=skill.cap and rankTitles[skill.cap]
+  if rank then
+   local id='interleave:train:'..profession..':'..skill.cap
+   if not isDeferred(id)then
+    local special=training[profession] and training[profession][skill.cap]
+    local questID=special and special.questID
+    if type(questID)=='table'then questID=questID[player.faction]end
+    local trainerID=special and special.npcID
+    if type(trainerID)=='table'then trainerID=trainerID[player.faction] or trainerID.Both end
+    local skillID=ns.ForeverFacts.professionIDs[profession]
+    local destination
+    local planner=ns.ForeverQuestPlanner
+    if questID and planner and player.position then
+     local quest=ns.ForeverQuestData.quests[questID]
+     if quest then destination=planner.NearestSource(quest.starts,player,nil,true)end
+    elseif special and special.itemID and trainerID then
+     local catalog=ns.ForeverCatalog
+     local locations={}
+     for _,site in ipairs(catalog and catalog.byItem[special.itemID] or {})do
+      if site.npcID==trainerID and (not site.faction or site.faction==player.faction or site.faction=='Both')then
+       locations[#locations+1]=site
+      end
+     end
+     destination=E.Nearest(locations,player)
+    elseif trainerID then
+     for _,site in ipairs(ns.ProfessionOnboardingTrainers and ns.ProfessionOnboardingTrainers[skillID] or {})do
+      if site.npcID==trainerID and (site.faction==player.faction or site.faction=='Both')then destination=site;break end
+     end
+    end
+    local title='Unlock '..rank..' '..profession
+    local requirement=special and special.title
+    if type(requirement)=='table'then requirement=requirement[player.faction]end
+    local body='You are at '..skill.rank..'/'..skill.cap..'. Raise the cap before making more crafts or gathering for skill.'
+    if special and special.level and player.level and player.level<special.level then
+     body=body..' Return at level '..special.level..'.';destination=nil
+    elseif special and special.itemID then
+     local book=requirement or name(special.itemID)
+     if count(special.itemID)>0 then
+      body=body..' Use '..book..' from your bags.';destination=nil
+     elseif destination then body=body..' Buy '..book..' from '..destination.name..' in '..destination.zone..', then use it.'
+     else body=body..' Obtain and use '..book..'.'end
+    elseif questID then
+     body=body..' Complete '..(requirement or ('quest '..questID))..' to unlock the next rank.'
+    elseif destination then
+     body=body..' Train with '..destination.name..' in '..destination.zone..'.'
+    else body=body..' Visit a trainer who teaches '..rank..' '..profession..'.'end
+    out[#out+1]={id=id,kind='profession',integratedProfession=true,profession=profession,category='Crafting',
+     title=title,body=body,itemID=special and special.itemID,destination=destination,professionTrainingQuestID=questID}
+   end
+  end
+ end
+end
+function R.CraftRows(plan,state)
+ state=state or R.Snapshot()
  local out={}
  for _,p in ipairs(plan.plans)do
   local r=p.recipe;local id='interleave:craft:'..r.id
   local work=p.conversions[1]or{recipe=r,count=p.count};local action=work.recipe
-  if p.ready and R.Stop(action.profession,action)and not isDeferred(id)then
+  if not unsafe()and not isDeferred(id)then
+   local ready=p.ready and R.Stop(action.profession,action)
    local materials={}
    for itemID,amount in pairs(action.reagents or {})do
     local label=materialLabel(itemID)or('Item '..itemID)
-    materials[#materials+1]={text=(amount*work.count)..' × '..label,itemID=itemID}
+    local need=amount*work.count
+    local have=state.inventory[itemID]or 0
+    materials[#materials+1]={text=(ready and need..' × 'or math.min(have,need)..'/'..need..' ')..label,itemID=itemID}
    end
    table.sort(materials,function(a,b)return a.text<b.text end)
    local instructions={}
+   local skill=state.skills[action.profession]
+   local estimate=craftEstimate(work,state,skill)
+   if estimate then
+    local chance=estimate.chancePercent
+    if chance then instructions[#instructions+1]=percentLabel(chance)..' skill-up chance now.' end
+    local cost=costLabel(estimate)
+    if cost then
+     instructions[#instructions+1]='Per craft '..cost
+     if estimate.costPerSkillCopper then instructions[#instructions+1]='Estimated per point '..coinLabel(estimate.costPerSkillCopper)end
+    else instructions[#instructions+1]='Craft cost unavailable.' end
+    if estimate.missingCostCopper and estimate.missingCostCopper>0 then
+     instructions[#instructions+1]='Missing reagents '..coinLabel(estimate.missingCostCopper)..' for this batch.'
+    end
+   end
    if p.conversions[1] then instructions[#instructions+1]='Prepare these materials before crafting '..r.name..'.' end
-   if action.product and type(action.output)=='number'and action.output>0 then
+   if not p.ready then
+    instructions[#instructions+1]='Collect the missing reagents, then craft manually.'
+   elseif not ready then
+    local station=({Blacksmithing='an anvil',Engineering='the recipe’s required tools or station',Cooking='a cooking fire',Mining='a forge'})[action.profession]
+    instructions[#instructions+1]=station and ('Use '..station..' when you stop to craft.')or'Craft manually at your next stop.'
+   elseif action.product and type(action.output)=='number'and action.output>0 then
     local label=materialLabel(action.product)or action.name
     instructions[#instructions+1]='Makes '..(action.output*work.count)..' × '..label..'.'
    end
    local detail=table.concat(instructions,'\n')
+   local sections={{title='Materials for this craft',lines=materials}}
+   planSections(sections,p,state)
    out[#out+1]={id=id,kind='profession',integratedProfession=true,profession=action.profession,category='Crafting',
-    title='Craft '..work.count..' × '..action.name,body=detail,craftingBody=detail,
-    craftingSections={{title='Materials for this craft',lines=materials}},
-    itemID=action.product,recipe={name=action.name,spellID=action.id},craftReady=true}
+    title=(ready and 'Craft 'or 'Prepare ')..work.count..' × '..action.name,body=detail,craftingBody=detail,
+    craftingSections=sections,
+    itemID=action.product,recipe={name=action.name,spellID=action.id},craftReady=ready or nil,craftEstimate=estimate}
   end
  end
+ if not unsafe()then rankSteps(out,state)end
  return out
 end
 function R.FarmRow(plan,sources)
@@ -12211,38 +13069,36 @@ function R.FarmRow(plan,sources)
  return best
 end
 function R.Apply(rows)
- if not mode()or manual()then return rows end
+ local workflow=mode()
+ if not workflow or manual()then return rows end
  local snapshot=R.Snapshot();local plan=R.plan
  local here=position()
- local active
+ local model=ns.NormalUI and ns.NormalUI.model
+ local selected=model and model.browsing and (model:Current() or P.selected)
+ if selected and selected.routeGroup then selected=selected.routeGroup.activeRow end
+ local pending,active
  for _,row in ipairs(rows)do
   if row.quest and not row.complete then
-   local loc=row.destination
-   if row.kind=='objective' and here and loc and here.mapID==loc.mapID
-    and (distance(here,loc) or math.huge)<=150 then active=row end
-   break
+   pending=pending or row
+   if selected and (row.id==selected.id or selected.kind=='objective' and row.kind=='objective' and row.quest==selected.quest)then
+    active=row;break
+   elseif not selected then break end
   end
  end
+ active=active or pending
+ local objective=active and active.kind=='objective' and not active.overworldTravel and active.destination
+ if not (here and objective and here.mapID==objective.mapID and (distance(here,objective) or math.huge)<=150)then active=nil end
  local probe={needs={}}
  for id in pairs(snapshot.inventory)do probe.needs[id]=true end
  local sources=R.Sources(probe,here,active and {active} or {})
- local mobs={}
- if active then
-  for _,id in ipairs(active.mobIDs or {})do mobs[id]=true end
-  if active.targetID and tostring(active.targetKind):lower()=='npc'then mobs[active.targetID]=true end
- end
  local allowed,ids={},{}
  for id,list in pairs(sources)do
-  for _,source in ipairs(list)do
-   if source.location or source.mobID and mobs[source.mobID]then
-    allowed[id]=true;ids[#ids+1]=id;break
-   end
-  end
+  if #list>0 then allowed[id]=true;ids[#ids+1]=id end
  end
  table.sort(ids)
- local signature=table.concat(ids,',')
+ local signature=workflow..':'..table.concat(ids,',')
  if not plan or R.planEpoch~=R.epoch or R.planLocalMaterials~=signature then
-  local state=copy(snapshot);state.localMaterials=allowed;state.vendorStock={}
+  local state=copy(snapshot);state.localMaterials=allowed;state.vendorStock={};state.allowNonlocalMaterials=workflow=='Farming'
   plan=Q.Plan(state)
   R.plan=plan;R.planEpoch=R.epoch;R.planLocalMaterials=signature
  end
@@ -12257,12 +13113,19 @@ function R.Apply(rows)
  end
  local base={};for _,row in ipairs(rows)do if not row.integratedProfession then base[#base+1]=row end end
  local names={};for id in pairs(plan.needs)do names[id]=name(id)end
- local out=Q.Rewrite(base,plan,{sources=sources,names=names,shopping=plan.shopping,shoppingView=plan.shoppingView})
- local additions=R.CraftRows(plan)
- if mode()=='Farming'and #additions==0 then local farm=R.FarmRow(plan,sources);if farm then additions[1]=farm end end
+ local out=Q.Rewrite(base,plan,{focus=active,sources=sources,names=names,shopping=plan.shopping,shoppingView=plan.shoppingView})
+ local additions=R.CraftRows(plan,snapshot)
+ if workflow=='Farming'and #additions==0 then local farm=R.FarmRow(plan,sources);if farm then additions[1]=farm end end
  -- Preserve urgent services, training and immediately available hub turn-ins.
  local at=1
- while out[at]and(out[at].urgentBags or out[at].starterTurnIn or out[at].overworldTravel or out[at].localQuestPickup or out[at].nearbyRecipeVendor or out[at].adaptiveVendor or out[at].kind=='sell'or out[at].kind=='train'or out[at].trainingRequired or out[at].professionChoice or out[at].kind=='turnin'and(distance(position(),out[at].destination)or math.huge)<=150)do at=at+1 end
+  while out[at]and(out[at].urgentBags or out[at].starterTurnIn or out[at].overworldTravel or out[at].localQuestPickup
+   or out[at].dungeonPrep and out[at].kind=='dungeonRun' or out[at].nearbyRecipeVendor or out[at].adaptiveVendor
+   or out[at].kind=='sell'or out[at].kind=='train'or out[at].trainingRequired or out[at].professionChoice
+   or out[at].kind=='turnin'and(distance(position(),out[at].destination)or math.huge)<=150)do at=at+1 end
+ if workflow=='Questing'and (active or pending)then
+  local focus=active or pending
+  for index,row in ipairs(out)do if row.id==focus.id then at=math.max(at,index+1);break end end
+ end
  for i=#additions,1,-1 do table.insert(out,at,additions[i])end
  return out
 end
@@ -12356,6 +13219,7 @@ worker:SetScript('OnEvent',function(_,event,...)
   return
  end
  R.epoch=R.epoch+1
+ if event=='PLAYER_EQUIPMENT_CHANGED'or event=='PLAYER_ENTERING_WORLD'then R.recipeCache=nil end
  if event=='TRADE_SKILL_SHOW'or event=='TRADE_SKILL_UPDATE'or event=='TRADE_SKILL_LIST_UPDATE'or event=='TRADE_SKILL_DATA_SOURCE_CHANGED'or event=='SKILL_LINES_CHANGED'then R.bookDirty=true;queueBook()end
  if event=='CRAFT_SHOW'or event=='CRAFT_UPDATE'then R.craftDirty=true;queueBook()end
 end)
@@ -12382,15 +13246,15 @@ end)(ADDON,GF)
 ;(function(_,ns)
  local E,Q=ns.Forever,ns.ForeverQuestPlanner
  if not E or not Q then return end
- local revision=0;local cached;local build=Q.Build
+ local revision=0;local cached,remote
  local events=CreateFrame('Frame')
  for _,event in ipairs({'QUEST_ACCEPTED','QUEST_TURNED_IN','QUEST_REMOVED','GOSSIP_SHOW','GOSSIP_CLOSED','QUEST_DETAIL','PLAYER_LEVEL_UP','SKILL_LINES_CHANGED','PLAYER_ENTERING_WORLD','ZONE_CHANGED_NEW_AREA','ZONE_CHANGED','UPDATE_FACTION','BAG_UPDATE_DELAYED'})do events:RegisterEvent(event)end
  events:SetScript('OnEvent',function(_,event)
   if event=='BAG_UPDATE_DELAYED' and not Q.RefreshStarterOffers() then return end
   if event=='PLAYER_ENTERING_WORLD'then Q.RefreshStarterOffers()end
-  revision=revision+1;cached=nil
+  revision=revision+1;cached=nil;remote=nil
  end)
- local function questShape(s)
+ function Q.BuildCacheShape(s)
   if not s.questLogAvailable then return end
   local ids={}
   for id in pairs(s.quests)do ids[#ids+1]=id end
@@ -12410,22 +13274,46 @@ end)(ADDON,GF)
     if procedures and procedures.Has(id)then shape=shape..':'..procedures.Signature(id,live,s) end
     parts[#parts+1]=shape
   end
-  return table.concat(parts,';')
+  return table.concat(parts,';'),table.concat(ids,',')
+ end
+ local function sameCompleted(a,b)
+  if a==b then return true end
+  for id in pairs(a)do if not b[id]then return false end end
+  for id in pairs(b)do if not a[id]then return false end end
+  return true
  end
  Q.Build=function(s)
   local anchor=Q.Anchor(s);local t=E.Time();local p=s.position
   local leg=Q.TravelLeg()
   local legMap,legStep=leg and leg.mapID,leg and leg.stepID
-  local signature=tostring(s.level)..':'..tostring(s.class)..':'..tostring(s.race)..':'..tostring(s.faction)..':'..tostring(E.db and E.db.journey)..':'..tostring(E.db and E.db.pace)
-  local shape=questShape(s)
-  local moved=cached and E.Distance(p,cached.position)
-  if shape and cached and cached.shape==shape and cached.revision==revision and cached.anchor==anchor and cached.legMap==legMap and cached.legStep==legStep and cached.signature==signature and t-cached.time<10 and moved and moved<100 and p.mapID==cached.position.mapID then return cached.rows end
-  local rows=build(s);cached={rows=rows,shape=shape,revision=revision,anchor=anchor,legMap=legMap,legStep=legStep,signature=signature,time=t,position=p}
+  local ranks={}
+  for i,name in ipairs(ns.ForeverFacts.professions)do ranks[i]=Q.ProfessionRank(s,ns.ForeverFacts.professionIDs[name])end
+  local signature=tostring(s.level)..':'..tostring(s.class)..':'..tostring(s.race)..':'..tostring(s.faction)..':'..tostring(E.db and E.db.journey)..':'..tostring(E.db and E.db.pace)..':'..tostring(Q.PreferredContinent())..':'..tostring(leg and leg.explicit)..':'..table.concat(ranks,',')
+  local completionist=E.db and E.db.journey=='Completionist'
+  local shape,logIDs
+  if p then shape,logIDs=Q.BuildCacheShape(s)end
+  local sameRewards=not completionist or cached and sameCompleted(cached.completed,s.completed)
+  if shape and cached and cached.shape==shape and cached.revision==revision and cached.anchor==anchor
+   and cached.legMap==legMap and cached.legStep==legStep and cached.signature==signature
+   and sameRewards and t-cached.time<10 and cached.position and p.mapID==cached.position.mapID then
+   local moved=E.Distance(p,cached.position)
+   if moved and moved<100 then return cached.rows end
+  end
+  -- Remote NPC pickups use verified contacts on other maps, so movement and objective counts
+  -- do not require scanning the world catalog again. The live log, rewards, and offer events do.
+  local reuse=completionist and logIDs and s.completedAvailable and remote and remote.mapID==p.mapID
+   and remote.anchor==anchor and remote.signature==signature and remote.logIDs==logIDs and t-remote.time<60
+   and sameCompleted(remote.completed,s.completed)
+  local rows,pickups=Q.RebuildQuestSteps(s,anchor,leg,reuse and remote.rows or nil)
+  if completionist and logIDs and s.completedAvailable and not reuse then
+   remote={rows=pickups,mapID=p.mapID,anchor=anchor,signature=signature,logIDs=logIDs,completed=s.completed,time=t}
+  end
+  cached={rows=rows,shape=shape,revision=revision,anchor=anchor,legMap=legMap,legStep=legStep,signature=signature,time=t,position=p,completed=s.completed}
   return rows
  end
  local fresh=Q.Fresh
- Q.Fresh=function(...)cached=nil;revision=revision+1;return fresh(...)end
- Q.InvalidateRefreshCache=function()cached=nil;revision=revision+1;Q.stateOwner=nil;Q.states={} end
+ Q.Fresh=function(...)cached=nil;remote=nil;revision=revision+1;return fresh(...)end
+ Q.InvalidateRefreshCache=function()cached=nil;remote=nil;revision=revision+1;Q.stateOwner=nil;Q.states={} end
 end)(ADDON,GF)
 
 -- GF_QUEST_SHARED_SPACE_25: live objectives own completion; resources are optional.
@@ -12434,35 +13322,28 @@ end)(ADDON,GF)
  if not E or not Q or not Q.Runtime or not N then return end
  local R=Q.Runtime
  local function clone(t)local r={};for k,v in pairs(t or{})do r[k]=v end;return r end
- -- Gathering professions must work even before a crafting book is inspected.
- -- These are soft inventory reserves, never required quest objectives.
- local seeds={Mining={{1,2770},{65,2771},{125,2772},{175,3858},{245,10620}},
-  Skinning={{1,2318},{100,2319},{150,4234},{200,4304},{250,8170}},
-  ['First Aid']={{1,2589},{80,2592},{150,4306},{210,4338},{260,14047}}}
+ local seeds={['First Aid']={{1,2589},{80,2592},{150,4306},{210,4338},{260,14047}}}
+ for profession,tiers in pairs(ns.ProfessionLevelingData and ns.ProfessionLevelingData.Gathering or {})do seeds[profession]=tiers end
  local snapshot=R.Snapshot
  function R.Snapshot()
   local s=snapshot()
   if s.sharedReserves then return s end
   s.sharedReserves={}
   for profession,tiers in pairs(seeds)do
-   local skill=s.skills[profession];local id
-   if skill and type(skill.rank)=='number'then
-    for _,tier in ipairs(tiers)do if skill.rank>=tier[1]then id=tier[2]end end
-   end
-   if id then
-    local have=E.Call(C_Item and C_Item.GetItemCount or GetItemCount,id,false)
-    if (not E.Public or E.Public(have))and type(have)=='number'then
-     s.inventory[id]=have;s.sharedReserves[id]=20
-    end
-   end
-  end
-  local herb=s.skills.Herbalism
-  if herb and type(herb.rank)=='number'then
-   local F=ns.FarmingPlanner
-   for _,meta in pairs(F and F.meta or{})do
-    if meta.kind=='Herbalism'and meta.item and type(meta.skill)=='number'and meta.skill<=herb.rank and meta.skill>=math.max(0,herb.rank-75)then
-     local have=E.Call(C_Item and C_Item.GetItemCount or GetItemCount,meta.item,false)
-     if (not E.Public or E.Public(have))and type(have)=='number'then s.inventory[meta.item]=have;s.sharedReserves[meta.item]=20 end
+   local skill=s.skills[profession]
+   if skill and type(skill.rank)=='number'and skill.rank<skill.cap then
+    local seen=0
+    for index=#tiers,1,-1 do
+     local tier=tiers[index]
+     if skill.rank>=tier[1]then
+      for i=2,#tier do
+       local id=tier[i]
+       local have=s.inventory[id] or E.Call(C_Item and C_Item.GetItemCount or GetItemCount,id,false)
+       if E.Public(have)and type(have)=='number'then s.inventory[id]=have;s.sharedReserves[id]=20 end
+      end
+      seen=seen+1
+      if seen>=2 then break end
+     end
     end
    end
   end
@@ -12535,13 +13416,62 @@ end)(ADDON,GF)
 ;(function(_,ns)
 local N,K,W,M,V=ns.NormalUI,ns.NavigationCompass,ns.WindowWorkflow,ns.KnownNodePins,ns.MapControls99
 if not N or not K or not W or not M or not V then return end
+local function layoutAppearance(frame,unit)
+ local S=ns.UIStyle
+ local appearance=frame.gfAppearance
+ if not appearance then
+  appearance={title=N.MakeText(frame,15,'Appearance',false),options={}}
+  frame.gfAppearance=appearance
+  ns.UIStyle.Text(appearance.title,'text',.94,.82,.55)
+  local function update()
+   local selected=appearance.pending or S.ReadLook(ns.Forever.db)
+   for look,button in pairs(appearance.options)do button:SetCheckedVisual(look==selected)end
+   local changed=selected~=S.look
+   appearance.apply:SetEnabled(changed)
+   appearance.apply.label:SetAlpha(changed and 1 or .5)
+  end
+  for _,look in ipairs({'natural','forever'})do
+   local key=look
+   local label=key=='natural' and 'Natural' or 'Forever'
+   appearance.options[key]=N.MakeCheckbox(N.MakeButton(frame,label,100,function()
+    appearance.pending=key
+    update()
+   end),false)
+  end
+  appearance.apply=N.WoodButton(frame,'Apply & Reload',160,function()
+   local db=ns.Forever.db
+   local selected=appearance.pending or S.ReadLook(db)
+   if selected~=S.look and S.SaveLook(db,selected) then
+    appearance.pending=nil
+    update()
+    if type(ReloadUI)=='function'then ReloadUI()
+    else ns.Print('Look saved: '..selected..'. Reload the UI to apply it.')end
+   end
+  end)
+  appearance.update=update
+  frame:HookScript('OnHide',function()appearance.pending=nil end)
+ end
+ local width=frame:GetWidth()-36*unit
+ appearance.title:ClearAllPoints()
+ appearance.title:SetPoint('TOPLEFT',frame,'TOPLEFT',18*unit,-379*unit)
+ local optionWidth=(width-8*unit)/2
+ for index,look in ipairs({'natural','forever'})do
+  local button=appearance.options[look]
+  button:ClearAllPoints()
+  button:SetPoint('TOPLEFT',frame,'TOPLEFT',18*unit+(index-1)*(optionWidth+8*unit),-398*unit)
+  button:SetSize(optionWidth,30*unit)
+ end
+ appearance.apply:ClearAllPoints()
+ appearance.apply:SetPoint('TOPLEFT',frame,'TOPLEFT',18*unit,-432*unit)
+ appearance.apply:SetSize(width,30*unit)
+ appearance.update()
+end
 local function sync()
  local f=N.settingsFrame;if not f then return end
  local slider = f.backgroundOpacitySlider
  if not slider then
   slider = CreateFrame("Slider", nil, f)
   f.backgroundOpacitySlider = slider
-  slider:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -207)
   slider:SetSize(294, 20)
   slider:EnableMouse(true)
   slider:SetOrientation("HORIZONTAL")
@@ -12577,14 +13507,14 @@ local function sync()
   slider.syncing = false
  end
  slider.valueLabel:SetText(opacity .. "%")
- slider:SetWidth(f:GetWidth()-36*N.PixelSize(f,1))
+ local unit=N.PixelSize(f,1)
+ slider:ClearAllPoints();slider:SetPoint("TOPLEFT",f,"TOPLEFT",18*unit,-207*unit);slider:SetSize(f:GetWidth()-36*unit,20*unit)
 
  local toggle=K.worldNodesCheck
  if not toggle then
   toggle=N.MakeButton(f,'World Map Nodes',294)
   N.MakeCheckbox(toggle,false)
   K.worldNodesCheck=toggle
-  toggle:SetPoint('TOPLEFT',f,'TOPLEFT',18,-245)
   toggle:SetSize(294,32)
   toggle:SetScript('OnClick',function()
    V.SetMode(V.Mode()=='Off' and 'World Map' or 'Off')
@@ -12592,7 +13522,8 @@ local function sync()
   end)
  end
  toggle:SetCheckedVisual(V.Mode()=='World Map')
- toggle:SetWidth(f:GetWidth()-36*N.PixelSize(f,1))
+ toggle:ClearAllPoints();toggle:SetPoint("TOPLEFT",f,"TOPLEFT",18*unit,-245*unit);toggle:SetSize(f:GetWidth()-36*unit,32*unit)
+ layoutAppearance(f,unit)
  if M.button then M.button:Hide()end
 end
 local settings=K.Settings
@@ -13019,8 +13950,13 @@ function prep.Plan(s,instance)
     plan.frontier[id]=true
    else plan.frontier[id]=true;if stages[id]=='During'then plan.runPending[id]=true end end
   elseif startsInside(id,ref) and not hasStarter(id,ref)then
-   stages[id]='During';plan.runPending[id]=true
-   if inside(instance) and #itemStarter(id)==0 then plan.frontier[id]=true end
+   local planner=ns.ForeverQuestPlanner
+   if planner and not planner.ProfessionAllows(id,s)then
+    plan.blocked[id]='Profession requirements are not confirmed yet.'
+   else
+    stages[id]='During';plan.runPending[id]=true
+    if inside(instance) and #itemStarter(id)==0 then plan.frontier[id]=true end
+   end
   else
    local planner=ns.ForeverQuestPlanner
    local _,blockedContact=sourceLocation(id,s,ref)
@@ -13054,7 +13990,6 @@ function prep.Plan(s,instance)
   plan.availability='blocked';plan.message='The recorded quests need a prerequisite or character requirement before preparation can continue.'
  end
  if not g or override then return plan end
- if g.mode=='run' and not g.seenInside and next(plan.runPending)then plan.phase='During'end
  prep.planState,prep.planGoal,prep.plan=s,g,plan
  if plan.phase=='Complete' or plan.phase=='Unavailable'then prep.active=nil end
  return plan
@@ -13113,39 +14048,102 @@ function prep.Status(value)
   phase=plan.phase,done=plan.done,total=plan.total,message=plan.message,availability=plan.availability,matches=not value or key(type(value)=='table' and value.name or value)==key(instance.name)}
 end
 local function canOffer()
- return N.model and N.model.goals.Dungeons and not goal() and not E.Call(IsInInstance)
+ local g=goal()
+ local finished=g and not g.paused and prep.planGoal==g and prep.plan and prep.plan.phase=='Complete'
+ return N.model and N.model.goals.Dungeons and (not g or finished) and not E.Call(IsInInstance)
   and not (ns.FarmingPlanner and ns.FarmingPlanner.route)
   and (N.model.view=='All' or N.model.view=='Questing' or N.model.view=='Dungeons')
 end
 function prep.VisibleOffer()if canOffer()then return prep.offer end end
+local function offerSignature(offer)
+ return offer and table.concat({offer.key,offer.mode,offer.pickups,offer.runCount,offer.body},'|')
+end
+local function questCount(count)
+ return count..(count==1 and ' quest' or ' quests')
+end
+local function hasHigherPriority(offer,current)
+ if not current then return true end
+ if offer.priority~=current.priority then return offer.priority>current.priority end
+ if offer.preferred~=current.preferred then return offer.preferred end
+ if offer.deadline~=current.deadline then return offer.deadline<current.deadline end
+ if offer.distance~=current.distance then return offer.distance<current.distance end
+ return offer.key<current.key
+end
+local earlyDungeons={}
+for name,levels in pairs({
+ ['Ragefire Chasm']={13,18},['Ruins of Lordaeron']={15,22},['Wailing Caverns']={15,24},
+ ['Shadowfang Keep']={20,30},['Blackfathom Deeps']={24,32},['Excavation Site: Wetlands']={26,33},
+})do earlyDungeons[key(name)]=levels end
+function prep.ProgressionTravel(s,instance,entrance,distance,deadline)
+ if not (earlyDungeons[key(instance.name)] and E.db and E.db.journey=='Leveling' and s.level<=30 and s.position)then return end
+ local planner=ns.ForeverQuestPlanner
+ local current=planner.RegionForMap(s.position.mapID)
+ local target=planner.RegionForMap(entrance.mapID)
+ if not target then return end
+ local zone=ns.ForeverCatalog and ns.ForeverCatalog.zones and ns.ForeverCatalog.zones[entrance.mapID]
+ local place=entrance.zone or zone and zone.name or instance.name
+ local remaining=deadline-s.level
+ if distance and distance<=6500 and remaining<=5 then
+  return {priority=2,hint='Head to '..place..' for the run.'}
+ end
+ if remaining<=2 and current then
+  return {priority=4,hint='Plan a trip to '..(current~=target and target or place)..' while this dungeon is in range.'}
+ end
+end
 function prep.UpdateOffer(force,level)
- local previous=prep.offer and prep.offer.key..':'..prep.offer.mode
+ local previous=offerSignature(prep.offer)
  if not canOffer()then prep.offer=nil;return previous~=nil end
  local now=E.Time();if not force and prep.checked and now-prep.checked<5 then return false end
  prep.checked=now;prep.offer=nil
  local s=E.Snapshot();s.level=level or s.level or 1
+ local planner=ns.ForeverQuestPlanner
+ local preferred=planner and (planner.PreferredContinent() or s.position and planner.RegionForMap(s.position.mapID))
  for name,instance in pairs(E.dungeons)do
-  if instance.minimum and instance.maximum and s.level>=instance.minimum and s.level<=instance.maximum then
-   local entrance=ns.DungeonEntrance(instance);local distance=entrance and E.Distance(s.position,entrance)
-   if distance and distance<=3000 then
-    local plan=prep.Plan(s,instance);local pickups=0
-    for id in pairs(plan.frontier)do if plan.stages[id]=='Before'then pickups=pickups+1 end end
-    local mode=next(plan.runPending) and 'run' or 'prep';local k=key(name)
-    if (pickups>0 or mode=='run') and not prep.dismissed[mode][k]
-     and (not prep.offer or distance<prep.offer.distance)then
-     prep.offer={instance=instance,entrance=entrance,key=k,mode=mode,distance=distance,pickups=pickups,
-      title=(mode=='run' and 'Run ' or 'Get Quests for ')..name,body=mode=='run' and 'Dungeon quests are ready for the run.' or 'Follow the quest prerequisites before your run.'}
+  local k=key(name)
+  local window=earlyDungeons[k]
+  local minimum=instance.minimum or window and window[1]
+  local maximum=instance.maximum or window and window[2]
+  if minimum and maximum and s.level>=minimum and s.level<=maximum then
+   local entrance=ns.DungeonEntrance(instance)
+   if entrance and planner and not planner.AutomaticPickupAllowed(entrance,s)then entrance=nil end
+   local distance=entrance and E.Distance(s.position,entrance)
+   local nearby=distance and distance<=3000
+   local deadline=window and math.min(maximum,30) or maximum
+   local travel=not nearby and entrance and planner and prep.ProgressionTravel(s,instance,entrance,distance,deadline)
+   if nearby or travel then
+    local plan=prep.Plan(s,instance)
+    local pickups,runCount,turnins=0,0,0
+    for id in pairs(plan.frontier)do
+     if plan.stages[id]=='Before'then pickups=pickups+1
+     elseif plan.stages[id]=='After'then turnins=turnins+1 end
+    end
+    for _ in pairs(plan.runPending)do runCount=runCount+1 end
+    local finish=pickups==0 and runCount==0 and turnins>0
+    local mode=pickups>0 and 'prep' or runCount>0 and 'run' or finish and 'prep' or nil
+    if mode and not prep.dismissed[mode][k]then
+     local body,title
+     if finish then
+      title,body='Finish Quests for '..name,'Turn in '..questCount(turnins)..' to finish this dungeon plan.'
+     elseif mode=='run'then
+      title,body='Run '..name,questCount(runCount)..' ready for this run. Follow the route to the entrance.'
+     else
+      title,body='Get Quests for '..name,'Finish '..questCount(pickups)..' before the run, including available pickups and prerequisites.'
+     end
+     if travel and travel.hint then body=body..' '..travel.hint end
+     local offer={instance=instance,entrance=entrance,key=k,mode=mode,distance=distance or math.huge,
+      pickups=pickups,runCount=runCount,turnins=finish,deadline=deadline,
+      preferred=preferred~=nil and planner.RegionForMap(entrance.mapID)==preferred,
+      priority=travel and travel.priority or (mode=='run' and 3 or 2),title=title,body=body}
+     if hasHigherPriority(offer,prep.offer)then prep.offer=offer end
     end
    end
   end
  end
- return previous~=(prep.offer and prep.offer.key..':'..prep.offer.mode)
+ return previous~=offerSignature(prep.offer)
 end
-function prep.Choose(mode)
+function prep.Choose()
  local offer=prep.VisibleOffer();if not offer then return false end
- local ok,reason=prep.Start(offer.instance)
- if ok and mode=='run'then goal().mode='run';resync()end
- return ok,reason
+ return prep.Start(offer.instance)
 end
 function prep.DismissOffer()
  local offer=prep.VisibleOffer();if offer then prep.dismissed[offer.mode][offer.key]=true;prep.offer=nil;prep.UpdateOffer(true)end
@@ -13160,6 +14158,7 @@ E.Priority=function(row,s)
   return value
  end
  if row.kind=='information'then return value end
+ if row.kind=='dungeonRun'then return math.max(value or 0,1200)end
  if row.dungeonPrepDeferred then return math.min(value or 200,200)end
  if row.dungeonPrepPhase=='During' then return math.max(value or 0,780)end
  return math.max(value or 0,1120)+(row.dungeonPrepPhase=='After' and 5 or 0)
@@ -13203,13 +14202,7 @@ local function prepObjectiveCopy(base)
  row.zone=location and location.zone or nil
  return row,typed,location,instruction
 end
-local refresh=P.Refresh
-function P.Refresh(...)
- local instance,g=selected()
- if instance and not g.paused and inside(instance)then g.seenInside=true end
- prep.planState=nil
- local normal=refresh(...)
- if not instance or g.paused or ns.FarmingPlanner and ns.FarmingPlanner.route then prep.UpdateOffer(false);return normal end
+function prep.BuildGuideRows(normal,instance)
  local s=P.character or E.Snapshot();local plan=prep.Plan(s);if not plan then return normal end
  local rows,seen={},{}
  local objectiveGuidance={}
@@ -13301,9 +14294,21 @@ function P.Refresh(...)
  P.steps=E.Order(rows,s);P.firstPending=P.steps[1] and P.steps[1].id
  return P.steps
 end
+local refresh=P.Refresh
+function P.Refresh(...)
+ local instance,g=selected()
+ if instance and not g.paused and inside(instance)then g.seenInside=true end
+ prep.planState=nil
+ local normal=refresh(...)
+ if not instance or g.paused or ns.FarmingPlanner and ns.FarmingPlanner.route then prep.UpdateOffer(false);return normal end
+ return prep.BuildGuideRows(normal,instance)
+end
 local skip=P.Skip
 function P.Skip(...)
- if prep.active and P.selected and P.selected.kind=='dungeonRun' and P.selected.dungeonPrep then return prep.Stop()end
+ if prep.active and P.selected and P.selected.kind=='dungeonRun' and P.selected.dungeonPrep then
+  prep.dismissed.run[key(prep.active.name)]=true
+  return prep.Stop()
+ end
  return skip(...)
 end
 local tick=N.Tick
@@ -13933,9 +14938,9 @@ function V.UpdateWorld(elapsed)
  V.coverageElapsed=(V.coverageElapsed or 0)+(elapsed or 0);if V.coverageElapsed<.5 then return end;V.coverageElapsed=0
  local frame=WorldMapFrame;local enabled=V.Mode()=='World Map'or V.Mode()=='Both'
  local visible=frame and frame:IsShown();local map=visible and read(frame.GetMapID,frame)
- local canvas=visible and(read(frame.GetCanvas,frame)or(frame.ScrollContainer and(read(frame.ScrollContainer.GetScrollChild,frame.ScrollContainer)or frame.ScrollContainer.Child))or WorldMapDetailFrame)
+ local canvas=visible and V.WorldMapCanvas(frame)
  local quests=visible and V.ResourceQuestPoints and V.ResourceQuestPoints()or{}
- V.DrawRoute(canvas,map);V.DrawQuestPoints(canvas,map,quests)
+ V.DrawRoute(canvas,map,frame);V.DrawQuestPoints(canvas,map,quests)
  if not enabled or not canvas or not map then V.pending=nil;V.coverageToken=nil;hidePool(V.pins);return end
  local width,height=canvas:GetWidth(),canvas:GetHeight();if width<=0 or height<=0 then return end
  local skills,skillKey=ranks();local wanted,selectedKey=selection()
@@ -14320,7 +15325,6 @@ if R then
   if B.CancelSourcePreparation then B.CancelSourcePreparation()end
   if B.CancelRoutePreparation then B.CancelRoutePreparation()end
   if B.CloseYields then B.CloseYields()end
-  if B.menuHost then B.menuHost:Hide()end
   return shown==true
  end
  function R.Toggle()
@@ -14577,7 +15581,7 @@ local function knownFrames()
  register(N.frame);register(N.root);register(N.settingsFrame);register(N.searchMenu)
  for _,entry in ipairs(N.dropdownMenus or{})do register(entry[1])end
  local B=ns.FarmingBrowser
- if B then register(B.frame);register(B.routePopup);register(B.yieldPanel);register(B.menuHost)end
+ if B then register(B.frame);register(B.routePopup);register(B.yieldPanel)end
  local L=ns.RecipeLibrary
  if L then register(L.frame);register(L.menu);register(L.submenu)end
  local J=ns.DungeonJournal;if J then register(J.frame)end
@@ -14931,13 +15935,13 @@ function R.DrawReviewedCircuit(card,ref,width,height)
  for _,line in ipairs(card.lines)do line:Hide()end
  render(card.plot,card.circuitInk,ref.points,ref.mode,ref,width,height,card.plot:GetFrameLevel(),card.plot:GetFrameStrata())
 end
-function V.DrawRoute(canvas,map)
+function V.DrawRoute(canvas,map,frame)
  local route=F.route;local steps=route and route.steps
  V.circuitInk=V.circuitInk or{};V.routeSegments=V.circuitInk.edges or{}
  local function clear()hidden(V.circuitInk.edges or{});hidden(V.circuitInk.arrows or{});V.routeLayout=nil;V.routeReport=nil end
  if not canvas or not steps or #steps<2 or not steps[1].destination or steps[1].destination.mapID~=map then clear();return end
  local width,height=canvas:GetWidth(),canvas:GetHeight();if width<=0 or height<=0 then clear();return end
- local strata,level=canvas:GetFrameStrata(),canvas:GetFrameLevel()+4
+ local strata,level=canvas:GetFrameStrata(),V.WorldRouteLevel(canvas,frame)
  local ref=route.reference;local mode=ref and(ref.mode or'loop')or'open';local layout=V.routeLayout
  if layout and layout.route==route and layout.canvas==canvas and layout.width==width and layout.height==height and layout.strata==strata
   and layout.level==level and layout.reference==ref and layout.mode==mode then return end

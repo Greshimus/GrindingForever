@@ -1632,11 +1632,16 @@ local function showRecipes()
         local controls={professionButton,locationButton,howButton}
         local labels={professionLabel(),state.zone or state.continent or "All locations",howLabel()}
         local labelWidth=px(width/unit<400 and 60 or 94)
+        for _,label in ipairs(filterLabels) do
+            font(label,12,true)
+            local measured=label.GetUnboundedStringWidth and label:GetUnboundedStringWidth() or label:GetStringWidth()
+            labelWidth=math.max(labelWidth,measured+px(8))
+        end
         local controlLeft=labelWidth+px(16)
         local filterCursor=px(6)
         for i,button in ipairs(controls) do
             local label=filterLabels[i]
-            label:ClearAllPoints();label:SetPoint("TOPLEFT",filterFrame,"TOPLEFT",px(8),-filterCursor);font(label,12,true)
+            label:ClearAllPoints();label:SetPoint("TOPLEFT",filterFrame,"TOPLEFT",px(8),-filterCursor)
             label:SetWidth(labelWidth);label:SetHeight(0);label:SetJustifyV("MIDDLE")
             button:ClearAllPoints();button:SetPoint("TOPLEFT",filterFrame,"TOPLEFT",controlLeft,-filterCursor)
             button:SetWidth(math.max(px(100),usable-controlLeft-px(8)))
@@ -2013,4 +2018,4 @@ events:SetScript("OnEvent", function()
 end)
 events:RegisterEvent("PLAYER_LOGIN")
 
-ns.ProfessionKnowledge.InitializeAuction(E)
+ns.ProfessionKnowledge.InitializeFulfillmentTooltips(E)
