@@ -2663,7 +2663,10 @@ function N.Tick()
   else N.navigation="Position unavailable - waiting for outdoor position"end
  end
  if arrowText then arrowText:SetText(N.angle and (N.navigation.."\n"..string.format("%.0f yd - straight line",N.yards)) or "")end
- if status then status:SetText(destination and (N.angle and (N.navigation.." - "..string.format("%.0f yd",N.yards)) or N.navigation) or "")end
+ if status then
+  status.stepID=P.selected and P.selected.id
+  status:SetText(destination and (N.angle and (N.navigation.." - "..string.format("%.0f yd",N.yards)) or N.navigation) or "")
+ end
  showArrow()
 end
 -- Independent of guide refresh: smooth facing changes at the render cadence.
@@ -3903,6 +3906,7 @@ function N.PlainButton(parent, caption, width, onClick, light)
  ns.UIStyle.Bind(button,appearance);appearance(button)
  local hover=button:CreateTexture(nil,"HIGHLIGHT")
  hover:SetAllPoints();ns.UIStyle.Fill(hover,"activeWash",.08,.35,.30,.14)
+ button.gfPlainHover=hover
  if onClick then
   button:SetScript("OnClick",function(_,key)if not key or key=="LeftButton" then onClick() end end)
  end
@@ -4000,7 +4004,72 @@ function N.BronzeRectangle(parent,pixels)
  end
  return trim
 end
-function N.WoodButton(parent, caption, width, onClick)
+local function nativeActionFace(button, face, wood, trim)
+ local style=ns.UIStyle
+ local cuts={0,12/128,68/128,80/128}
+ local slices={}
+ for i=1,3 do
+  local slice=face:CreateTexture(nil,"BACKGROUND")
+  slice:SetTexCoord(cuts[i],cuts[i+1],0,22/32)
+  slices[i]=slice
+ end
+ local capWidth=snapArt(button,12)
+ local left,middle,right=unpack(slices)
+ left:SetPoint("TOPLEFT",face,"TOPLEFT")
+ left:SetPoint("BOTTOMLEFT",face,"BOTTOMLEFT")
+ left:SetWidth(capWidth)
+ right:SetPoint("TOPRIGHT",face,"TOPRIGHT")
+ right:SetPoint("BOTTOMRIGHT",face,"BOTTOMRIGHT")
+ right:SetWidth(capWidth)
+ middle:SetPoint("TOPLEFT",left,"TOPRIGHT")
+ middle:SetPoint("BOTTOMRIGHT",right,"BOTTOMLEFT")
+ local highlight=button:CreateTexture(nil,"HIGHLIGHT")
+ highlight:SetAllPoints(face)
+ highlight:SetTexCoord(0,80/128,0,22/32)
+ if highlight.SetBlendMode then highlight:SetBlendMode("ADD")end
+ button.gfNativeActionSlices=slices
+ button.gfNativeActionHighlight=highlight
+
+ local pressed=false
+ local function paint()
+  local show=style.IsForever()
+  local enabled=button:IsEnabled()
+  if show then
+   local id=not enabled and 130824 or pressed and 130825 or 130828
+   local ok,loaded=pcall(highlight.SetTexture,highlight,130826)
+   show=ok and loaded~=false
+   for _,slice in ipairs(slices) do
+    if not show then break end
+    ok,loaded=pcall(slice.SetTexture,slice,id)
+    show=ok and loaded~=false
+   end
+  end
+  for _,slice in ipairs(slices) do slice:SetShown(show)end
+  highlight:SetShown(show and enabled)
+  wood:SetShown(not show)
+  trim:SetShown(not show)
+  button.gfPlainHover:SetShown(not show)
+  if show then button.label:SetTextColor(1,209/255,0)
+  else button.label:SetTextColor(style.Color("text",245/255,223/255,174/255))end
+ end
+ local function reset()
+  pressed=false
+  paint()
+ end
+ button:HookScript("OnMouseDown",function(_,key)
+  if key=="LeftButton" then pressed=true;paint()end
+ end)
+ button:HookScript("OnMouseUp",function(_,key)
+  if key=="LeftButton" then reset()end
+ end)
+ button:HookScript("OnHide",reset)
+ button:HookScript("OnShow",reset)
+ button:HookScript("OnEnable",reset)
+ button:HookScript("OnDisable",reset)
+ style.Bind(button.label,paint)
+ paint()
+end
+function N.WoodButton(parent, caption, width, onClick, nativeAction)
  local button=N.PlainButton(parent,caption,width,onClick)
  if button.gfPlainFill then button.gfPlainFill:Hide()end
  if button.gfLookEdge then button.gfLookEdge:Hide()end
@@ -4012,7 +4081,7 @@ function N.WoodButton(parent, caption, width, onClick)
  local wood=tex(face,AS.."Wood","BACKGROUND")
  wood:SetAllPoints(face);wood:SetTexCoord(.10,.56,.11,.37)
  ns.UIStyle.Tint(wood,"woodIdle",.84,.80,.76)
- N.BronzeRectangle(face,2)
+ local trim=N.BronzeRectangle(face,2)
  button.woodFace=wood
  ns.UIStyle.Text(button.label,"text",245/255,223/255,174/255)
  button.label:SetShadowColor(.07,.04,.025,1)
@@ -4026,6 +4095,7 @@ function N.WoodButton(parent, caption, width, onClick)
   if self:IsMouseOver() then ns.UIStyle.Tint(wood,"woodHover",1,.98,.94) else ns.UIStyle.Tint(wood,"woodIdle",.84,.80,.76) end
  end)
  button:SetScript("OnHide",function()ns.UIStyle.Tint(wood,"woodIdle",.84,.80,.76)end)
+ if nativeAction then nativeActionFace(button,face,wood,trim)end
  return button
 end
 
@@ -5962,11 +6032,51 @@ local function text(parent,size,value)return N.MakeText(parent,size,value,true)e
 local function point(f,parent,x,y,w,h)
  f:ClearAllPoints();f:SetPoint('TOPLEFT',parent,'TOPLEFT',x,-y);if w then f:SetWidth(math.max(1,w))end;if h then f:SetHeight(math.max(1,h))end
 end
+local stepControlFont='Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf'
+local footerWidths={112,68,82}
+local actionWidths={78,78,120,100}
+local function centerStepControls(parent,y,available,height,gap,buttons,widths,fontSize)
+ local count,total=0,0
+ for i=1,#buttons do
+  if widths[i]>0 then count=count+1;total=total+widths[i]end
+ end
+ if count==0 then return end
+ local gaps=(count-1)*gap
+ local fit=math.min(1,math.max(1,available-gaps)/total)
+ local x=(parent:GetWidth()-total*fit-gaps)/2
+ for i,button in ipairs(buttons)do
+  if widths[i]>0 then
+   local width=widths[i]*fit
+   if button:GetParent()~=parent then button:SetParent(parent)end
+   point(button,parent,x,y,width,height)
+   local size=math.max(12,math.floor(fontSize*fit+.5))
+   if button.stepControlFontSize~=size then
+    ns.UIStyle.SetFont(button.label,stepControlFont,size,'')
+    button.stepControlFontSize=size
+   end
+   x=x+width+gap
+  end
+ end
+end
 local function isDungeon()return ns.SharedExplorer and ns.SharedExplorer.db and ns.SharedExplorer.db.pane=='Dungeons'end
 function W.ZoneFor(loc)
  if not loc then return end
  if loc.zone and N.mapCatalog[loc.zone]then return loc.zone end
  for name,z in pairs(N.mapCatalog or{})do if z.mapID==loc.mapID then return name end end
+end
+function W.StepDestinationText(step)
+ if not step or not (step.questStep or step.quest or step.groupObjectives or step.routeGroup)then return end
+ local action=step.routeGroup and step.routeGroup.activeRow or step
+ local loc=action.destination
+ if not loc then return end
+ local zone=loc.zone or (loc.mapID and W.ZoneFor(loc))
+ if not zone and loc.mapID then
+  local info=E.Call(C_Map and C_Map.GetMapInfo,loc.mapID)
+  if E.Public(info)and type(info)=='table'and E.Public(info.name)and type(info.name)=='string'and info.name~=''then zone=info.name end
+ end
+ local area=loc.subzone or loc.district
+ if area and zone and area~=zone then return 'Go to '..area..' · '..zone end
+ if zone or area then return 'Go to '..(zone or area)end
 end
 local trainerIcons={['Alchemy']='Interface\\Icons\\Trade_Alchemy',['Blacksmithing']='Interface\\Icons\\Trade_BlackSmithing',['Enchanting']='Interface\\Icons\\Trade_Engraving',['Engineering']='Interface\\Icons\\Trade_Engineering',['Herbalism']='Interface\\Icons\\Trade_Herbalism',['Jewelcrafting']='Interface\\Icons\\INV_Misc_Gem_01',['Leatherworking']='Interface\\Icons\\Trade_LeatherWorking',['Mining']='Interface\\Icons\\Trade_Mining',['Skinning']='Interface\\Icons\\INV_Misc_Pelt_Wolf_01',['Tailoring']='Interface\\Icons\\Trade_Tailoring',['Cooking']='Interface\\Icons\\INV_Misc_Food_15',['First Aid']='Interface\\Icons\\Spell_Holy_SealOfSacrifice',['Fishing']='Interface\\Icons\\Trade_Fishing'}
 function W.TrainerIcon(record)return trainerIcons[record.profession]or'Interface\\Icons\\INV_Misc_Book_09'end
@@ -6025,6 +6135,8 @@ function W.Ensure()
  local r=N.root;if not r or W.ready then return end
  r.inlineFarm=N.PlainButton(r,'Farm Route',100,function()local ok,why=W.StartStepFarm();if not ok then ns.Print(why)end end);r.inlineFarm:Hide()
  r.inlineSearch=N.PlainButton(r,'Next Spot',100,function()ns.NPCSearch.Next()end);r.inlineSearch:Hide()
+ r.stepActionButtons={r.done,r.skip,r.inlineFarm,r.inlineSearch}
+ r.stepFooterButtons={r.stepButton,r.reset,r.settings}
  r.inlinePin=N.PlainButton(r,'Pin Source',104,function()
   local step=r.inlinePin.step;local catalog=ns.RecipeCatalog
   if step and catalog then
@@ -6068,6 +6180,10 @@ function W.ScrollState()
  for i,b in ipairs(r.workflowRecipeIndicators)do b:SetShown(maximum>2 and N.mode~='compact');b:SetAlpha((i==1 and offset<1 or i==2 and offset>=maximum-1)and .35 or 1)end
 end
 N.GuideGeometryStats={hits=0,misses=0}
+local function stepListTop(compact)
+ if compact then return W.stepContentTop or 104 end
+ return E.db and E.db.journey=='Completionist' and 105 or 145
+end
 local function workflowGeometry(r,compact,collapsed)
  local width,rawHeight=r:GetWidth(),r:GetHeight()
  local header,pixel8=N.HeaderSize(r),N.PixelSize(r,8)
@@ -6101,7 +6217,16 @@ function W.Layout()
  if r.stepsParchment then r.stepsParchment:SetShown(steps)end
  local geometry=workflowGeometry(r,compact,collapsed)
  local width,top,height,stepW,mapW,recipeW=geometry.width,geometry.top,geometry.height,geometry.stepW,geometry.mapW,geometry.recipeW
- point(p[1],r,8,top,stepW,height);p[1]:SetShown(not collapsed)
+ local stepTop,stepHeight=top,height
+ W.stepLauncherHeight,W.stepContentTop=nil,nil
+ if compact and not W.recipeCompact and W.StepLauncherMetrics then
+  local launcherTop,launcherHeight,contentTop=W.StepLauncherMetrics(p[1],geometry.header)
+  if launcherTop then
+   stepTop,stepHeight=launcherTop,height+top-launcherTop
+   W.stepLauncherHeight,W.stepContentTop=launcherHeight,contentTop
+  end
+ end
+ point(p[1],r,8,stepTop,stepW,stepHeight);p[1]:SetShown(not collapsed)
  point(p[2],r,8+(collapsed and 0 or stepW),top,mapW,height);p[2]:SetShown(not compact)
  point(p[3],r,8+(collapsed and mapW or stepW+mapW),top,recipeW,height);p[3]:SetShown(not compact)
  if compact then for _,d in ipairs(r.dividers)do d:Hide()end else
@@ -6131,10 +6256,9 @@ function W.Layout()
  local filterY=short and 20 or E.db and E.db.journey=='Completionist'and 59 or 99;local fx=28
  local filterLabels={'All','Quests','Gatherables','Crafts'};local fractions={.16,.21,.37,.26};local usable=stepW-74
  for i,b in ipairs(r.filterButtons)do local fw=usable*fractions[i];point(b,p[1],fx,filterY,fw,36);ns.UIStyle.SetFont(b.label,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',16,'');fx=fx+fw+6;b:Hide() end
- r.controls:SetParent(p[1]);point(r.controls,p[1],28,height-66,stepW-56,38)
+ r.controls:SetParent(p[1]);point(r.controls,p[1],28,stepHeight-66,stepW-56,38)
  r.back:Hide();r.forward:Hide();r.stepButton.label:SetText('Fresh Steps');r.stepButton:SetScript('OnClick',function()if N.FreshSteps then N.FreshSteps()end end)
- local buttons={r.stepButton,r.reset,r.settings};local widths={112,68,82};local total=274;local bx=math.max(0,(stepW-56-total)/2)
- for i,b in ipairs(buttons)do point(b,r.controls,bx,0,widths[i],36);ns.UIStyle.SetFont(b.label,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',16,'');bx=bx+widths[i]+6 end
+ centerStepControls(r.controls,0,stepW-56,36,6,r.stepFooterButtons,footerWidths,16)
  r.actionDivider:SetParent(p[1]);r.actionDivider:ClearAllPoints();r.actionDivider:SetPoint('BOTTOMLEFT',p[1],'BOTTOMLEFT',28,82);r.actionDivider:SetPoint('BOTTOMRIGHT',p[1],'BOTTOMRIGHT',-28,82);r.actionDivider:SetHeight(1)
  if N.farmButton then N.farmButton:SetParent(p[2]);point(N.farmButton,p[2],math.max(28,(mapW-200)/2),height-64,200,34);N.farmButton:SetShown(not compact)end
  r.infoTitle:Hide();r.heading:Hide();local _,_,stepLabel=N.WorkflowBody();stepLabel:Hide();r.compactNext:Hide();r.compactNextHit:Hide();r.compactDetails:Hide()
@@ -6146,10 +6270,10 @@ function W.Layout()
  r.recipesText:ClearAllPoints();r.recipesText:SetPoint('TOPLEFT',p[3],'TOPLEFT',28,-30);r.recipesText:SetWidth(recipeW-56)
  r.recipeScroll:ClearAllPoints();r.recipeScroll:SetPoint('TOPLEFT',p[3],'TOPLEFT',28,-65);r.recipeScroll:SetPoint('BOTTOMRIGHT',p[3],'BOTTOMRIGHT',-42,82)
  r.recipeSearch:ClearAllPoints();r.recipeSearch:SetPoint('BOTTOMLEFT',p[3],'BOTTOMLEFT',28,30);r.recipeSearch:SetPoint('BOTTOMRIGHT',p[3],'BOTTOMRIGHT',-28,30)
- local rowStartY=compact and 104 or (E.db and E.db.journey=='Completionist' and 105 or 145)
- for i,b in ipairs(r.workflowStepIndicators)do point(b,p[1],stepW-29,i==1 and rowStartY or height-114,22,26)end
+ local rowStartY=stepListTop(compact)
+ for i,b in ipairs(r.workflowStepIndicators)do point(b,p[1],stepW-29,i==1 and rowStartY or stepHeight-114,22,26)end
  for i,b in ipairs(r.workflowRecipeIndicators)do point(b,p[3],recipeW-29,i==1 and 65 or height-110,22,26)end
- if r.updateRouteHere then r.updateRouteHere:SetParent(p[1]);point(r.updateRouteHere,p[1],28,height-112,180,28)end
+ if r.updateRouteHere then r.updateRouteHere:SetParent(p[1]);point(r.updateRouteHere,p[1],28,stepHeight-112,180,28)end
  N.LayoutStepRows(N.visible or{},N.rowStart or 1);W.ScrollState()
 end
 N.WorkflowLayout=W.Layout
@@ -6734,6 +6858,15 @@ local function layoutDungeonOffer(root,panel,y,width,hidden)
  card:Show()
  return y+height+5
 end
+local function alignStepDestination(context,status)
+ if not context or not context:IsShown()then return end
+ local statusText=status:IsShown() and status:GetText()
+ local justify=context.standaloneDestination and (not statusText or statusText=='') and 'CENTER' or 'LEFT'
+ if context.stepJustifyH~=justify then
+  context:SetJustifyH(justify)
+  context.stepJustifyH=justify
+ end
+end
 function N.LayoutStepRows(visible,start)
  local r=N.root;if not r then return 0 end
  local panel=r.panels[1];local compact=N.mode=='compact';local hidden=W.collapsed and not compact
@@ -6744,7 +6877,7 @@ function N.LayoutStepRows(visible,start)
  if r.stepContext then r.stepContext:Hide()end
  if r.groupDistance then r.groupDistance:Hide()end
  if r.opportunityStrip then r.opportunityStrip:Hide();r.opportunityDetail:Hide()end
- local y=compact and 104 or E.db and E.db.journey=='Completionist'and 105 or 145;local shown=0;local selected=N.model.index;local room=panel:GetHeight()-92;local width=panel:GetWidth()-72
+ local y=stepListTop(compact);local shown=0;local selected=N.model.index;local room=panel:GetHeight()-92;local width=panel:GetWidth()-72
  -- Keep reminder observations available while the Steps buff icons are paused.
  y=layoutEnhancementIcons(r,panel,y,compact,true,visible)
  local onboarding=ns.ProfessionOnboarding
@@ -6759,8 +6892,13 @@ function N.LayoutStepRows(visible,start)
    row.itemID=step.itemID or step.procedure and step.procedure.itemID
    row.itemLink=step.itemLink or step.procedure and step.procedure.itemLink
    local active=step.id==selected
-   local headline,context,actionLine
-   if active then headline,context,actionLine=objectiveHeadline(step)end
+   local headline,context,actionLine,standaloneDestination
+   if active then
+    headline,context,actionLine=objectiveHeadline(step)
+    local destination=W.StepDestinationText(step)
+    standaloneDestination=destination and not context and not (route or step.groupObjectives or step.materialBoard)
+    if destination then context=context and context..'\n'..destination or destination end
+   end
    row.label:SetText(headline or step.title or'');row.label:SetWidth(width-20);row.label:SetHeight(0);row.label:SetWordWrap(true);ns.UIStyle.SetFont(row.label,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',20,'');row.category:Hide()
    local h=math.max(38,row.label:GetStringHeight()+16)
    row.selected=active and W.selection~='source';row.stepID,row.step=step.id,step;point(row,panel,28,y,width,h);row.label:ClearAllPoints();row.label:SetPoint('TOPLEFT',row,'TOPLEFT',10,-8)
@@ -6775,6 +6913,9 @@ function N.LayoutStepRows(visible,start)
      r.stepContext:SetParent(row);r.stepContext:SetText(context)
      point(r.stepContext,row,10,contextY,width-(step.groupObjectives and 85 or 20))
      r.stepContext:SetHeight(0);r.stepContext:Show()
+      local cue=r.stepContext
+      local measure=cue.GetUnboundedStringWidth or cue.GetStringWidth
+      cue.standaloneDestination=standaloneDestination and not context:find('\n',1,true) and measure(cue)<=cue:GetWidth()
      h=h+math.max(16,r.stepContext:GetStringHeight()+3)+6
      if actionLine and step.body and step.body:sub(1,#actionLine)==actionLine then
       step.body=step.body:sub(#actionLine+1):gsub('^%s+','')
@@ -6790,7 +6931,8 @@ function N.LayoutStepRows(visible,start)
     local bodyY=(route or step.materialBoard) and h+8 or h+34
     local bodyLimit=route and room or step.materialBoard and 320 or 250
     local available=math.max(1,math.min(bodyLimit,room-y-bodyY-(route and 66 or 40)-(opportunity and 32 or 0)-(pinSource and 36 or 0)))
-    status:SetParent(row);point(status,row,10,h+4,width-20,26);status:Show()
+     if status.stepID~=step.id then status:SetText('')end
+     status:SetParent(row);point(status,row,10,h+4,width-20,26);status:Show()
     if step.materialBoard then status:Hide() end
     if step.groupObjectives then
      status:Hide();bodyY=h+10
@@ -6817,24 +6959,28 @@ function N.LayoutStepRows(visible,start)
     bodyScroll:SetShown(bh>0)
     if W.ready then for j,b in ipairs(r.workflowBodyIndicators)do b:SetParent(row);point(b,row,width-24,j==1 and bodyY or bodyY+bh-26,20,24);b:SetShown(contentHeight>bh+2)end end
     local manual=step.kind~='profession'and step.kind~='farm'and step.kind~='grind'and step.kind~='objective'and step.kind~='accept'and step.kind~='turnin'
-    r.done:SetParent(row);r.skip:SetParent(row);local by=bodyY+bh+8;local farm=W.StepFarmable and W.StepFarmable(step);local search=ns.NPCSearch and ns.NPCSearch.Active(step);local total=(farm or search)and 186 or manual and 164 or 78;local bx=math.max(10,(width-total)/2)
+     local by=bodyY+bh+8
+     local farm=W.StepFarmable and W.StepFarmable(step)
+     local search=ns.NPCSearch and ns.NPCSearch.Active(step)
     if route then point(status,row,10,by-4,width-20,24);by=by+26 end
     local prep=ns.DungeonPrep
     local dungeonRun=step.kind=='dungeonRun'
     local preparing=dungeonRun and step.dungeonPrep and prep and prep.active~=nil and not (ns.FarmingPlanner and ns.FarmingPlanner.route)
     r.done.label:SetText('Done')
     r.skip.label:SetText(preparing and 'Stop Dungeon Prep' or dungeonRun and 'Stop Directions' or 'Skip')
-    if preparing or dungeonRun then
-     point(r.skip,row,math.max(4,(width-180)/2),by,180,30)
-    else
-     point(r.done,row,bx,by,78,30);point(r.skip,row,manual and bx+86 or bx,by,78,30)
-    end
-    r.done:SetShown(manual and not preparing and not dungeonRun);r.skip:Show()
-    if farm and r.inlineFarm then r.inlineFarm:SetParent(row);point(r.inlineFarm,row,bx+86,by,120,30);r.inlineFarm:Show()end
-    if search and r.inlineSearch then r.inlineSearch:SetParent(row);point(r.inlineSearch,row,bx+86,by,100,30);r.inlineSearch:Show()end
+     local showDone=manual and not dungeonRun
+     r.done:SetShown(showDone);r.skip:Show()
+     if farm and r.inlineFarm then r.inlineFarm:Show()end
+     if search and r.inlineSearch then r.inlineSearch:Show()end
+     actionWidths[1]=showDone and 78 or 0
+     actionWidths[2]=dungeonRun and 180 or 78
+     actionWidths[3]=farm and 120 or 0
+     actionWidths[4]=search and 100 or 0
+     centerStepControls(row,by,width-20,30,8,r.stepActionButtons or {r.done,r.skip},actionWidths,15)
     h=by+38
     if pinSource and r.inlinePin then
-     r.inlinePin.step=step;r.inlinePin:SetParent(row);point(r.inlinePin,row,math.max(10,(width-104)/2),h,104,30);r.inlinePin:Show();h=h+36
+      local pinWidth=math.min(104,width-20)
+      r.inlinePin.step=step;r.inlinePin:SetParent(row);point(r.inlinePin,row,(width-pinWidth)/2,h,pinWidth,30);r.inlinePin:Show();h=h+36
     end
     if opportunity and y+h+28<=room then
      if not r.opportunityStrip then
@@ -6869,6 +7015,7 @@ function N.LayoutStepRows(visible,start)
     row:SetHeight(h)
    end
    row:Show();shown=shown+1;y=y+h+6
+   if active then alignStepDestination(r.stepContext,status)end
   end
  end
  N.displayedRowCount=shown
@@ -7000,6 +7147,7 @@ if U then local layout=U.Layout;U.Layout=function(...)local value=layout(...);W.
 local tick=N.Tick
 function N.Tick(...)
  local value=tick(...);local d=N.gpsDestination
+ if N.root then alignStepDestination(N.root.stepContext,N.destinationStatus)end
  local caption=''
  if d and N.angle and not N.gpsSuppressed and not N.areaNavigation and N.arrowFrame and N.arrowFrame:IsShown()then
   local place,note=W.GPSPlace(d);local label=d.name or'Destination'
@@ -10692,11 +10840,12 @@ function R.Open()
    local footerTop=f:GetHeight()-14*unit-activeHeight-29*unit-messageHeight-7*unit
    local selectionTop=footerTop-51*unit
    farmPlace(selection,f,inset,selectionTop,footerWidth,44*unit)
+   local emptySelection=#B.selected==0
    selectedCounter:SetText(#B.selected.."/4 selected")
-   farmPlace(selectedCounter,selection,footerWidth-112*unit,5*unit,104*unit,22*unit)
+   farmPlace(selectedCounter,selection,footerWidth-112*unit,(emptySelection and 11 or 5)*unit,104*unit,22*unit)
    ns.UIStyle.SetFont(B.limitLabel,AS.."Naowh.ttf",10*unit,"");B.limitLabel:SetShown(#B.selected>=4)
    farmPlace(B.limitLabel,selection,footerWidth-160*unit,27*unit,152*unit,13*unit)
-   farmPlace(selectionEmpty,selection,8*unit,10*unit,footerWidth-116*unit,24*unit);selectionEmpty:SetShown(#B.selected==0)
+   farmPlace(selectionEmpty,selection,8*unit,10*unit,footerWidth-116*unit,24*unit);selectionEmpty:SetShown(emptySelection)
    local traySize=math.min(26*unit,math.max(16*unit,(footerWidth-176*unit)/math.max(4,#B.selected)))
    for i,m in ipairs(B.selected)do
     local button=B.tray[i]

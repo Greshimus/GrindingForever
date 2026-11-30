@@ -1898,6 +1898,20 @@ W.FitMap = function() end
 N.UpdateMapView = function() end
 N.RefreshRecipes = function() end
 
+local launcherHeight = 32
+function W.StepLauncherMetrics(steps, header)
+    if not recipeButton then return end
+    local unit = N.PixelSize(steps,1)
+    local gap = 12*unit
+    -- The native Forever title's lower trim sits just below the title art.
+    local seam = S.IsForever() and 25*unit or header
+    local face = recipeButton.woodFace:GetParent()
+    local _,_,_,_,faceTop = face:GetPoint(1)
+    local _,_,_,_,faceBottom = face:GetPoint(2)
+    local height = launcherHeight*unit
+    return seam+gap+(faceTop or 0),height,height+gap-(faceBottom or 0)
+end
+
 function W.Layout(...)
     local result = layout(...)
     local r = N.root
@@ -1926,8 +1940,8 @@ function W.Layout(...)
     end
     local extra = math.max(0, available-required)/#buttons
     local compress = math.min(1, available/required)
-    local height = 32*unit
-    local top = 33*unit
+    local height = W.stepLauncherHeight or launcherHeight*unit
+    local top = W.stepLauncherHeight and 0 or 33*unit
     local x = inset
     for i,button in ipairs(buttons) do
         local width = widest <= equal and equal or minimums[i]*compress+extra
@@ -1956,14 +1970,14 @@ applyMode = function()
     local r = N.root
     if not r then Showcase.Show(); r = N.root end
     if not recipeButton then
-        recipeButton = N.WoodButton(r.panels[1], "Recipe Sources", 165, showRecipes)
+        recipeButton = N.WoodButton(r.panels[1], "Recipe Sources", 165, showRecipes, true)
         farmButton = N.WoodButton(r.panels[1], "Farming", 90, function()
             local button = N.farmButton
             local click = button and button:GetScript("OnClick")
             if click then click(button, "LeftButton") end
-        end)
+        end, true)
         N.UnderlineControl(farmButton, true)
-        dungeonButton = N.WoodButton(r.panels[1], "Dungeons", 90, ns.ToggleDungeonBrowser)
+        dungeonButton = N.WoodButton(r.panels[1], "Dungeons", 90, ns.ToggleDungeonBrowser, true)
     end
     if N.mode ~= "compact" or W.view ~= "steps" or W.recipeCompact then
         legacySetView("steps")
