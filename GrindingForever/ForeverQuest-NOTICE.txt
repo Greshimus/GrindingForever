@@ -1,5 +1,12 @@
 Grinding Forever: Forever quest data
 
+Quest planning data (PlanData.lua): quest XP and money by quest level (medians of recorded quests) and drop chances of quest objective items, derived from Polestar forever-db, commit 84a29df47c127d3cc563b600585441ec12dac958 (GPL-3.0-only); flight master and riding instructor positions from the same dataset's NPC and spawn records. Ship, zeppelin and tram routes, riding costs, the dual-specialization cost (50 gold), the Skyborne riding trainer and the weapon masters' teaching lists and costs were checked by hand against Wowhead's WoW: Forever pages and guides (facts only, no text copied); weapon master positions come from Polestar's NPC and spawn records. Drop chances not in Polestar and the coin per kill by level come from Everloot contributor data (https://everloot.app/methodology), licensed CC BY-SA 4.0; GF's derived tables of those values (in PlanData.lua) are shared under the same licence. Patrol routes of quest creatures (PlanData.lua, drawn by QuestMap.lua) are the waypoint records of QuestieDB Forever v1.1.2 (commit e1652ce62113c152da682baf2d6fb85f1396bcfb; license/provenance below), thinned to at most 40 points and mapped to GF's zone maps; which creatures count as quest creatures comes from Polestar forever-db's quest objectives and item sources. GF's quest map code is independently written; no Questie code is embedded. The profession pace targets follow the owner-adopted pace study, built from wow-professions.com/forever guides. GF's quest planner (QuestPlan.lua) is independently written.
+
+Road to 60 and class training (QuestRoadmap.lua, PlanData.lua): the class trainer spells of WoW: Forever, with their levels and costs, come from WhatsTraining by fusionpit (https://github.com/fusionpit/WhatsTraining, commit 59763c2105428ccf99926919824c23d850bfbaa4, its Forever data files), used under the MIT License reproduced at the end of this file; GF reads them as data. The experience needed for each level is the classic experience table (facts). The road is planned from GF's own quest data (QuestData.lua, QuestLocationEvidence.lua) by GF's independently written planner (QuestRoadmap.lua).
+
+Quest rewards (QuestRewardData.lua): XP, money, item rewards, item choices and reputation derived from Polestar forever-db, commit 84a29df47c127d3cc563b600585441ec12dac958; dataset 2026.11.2, client 1.60.1.70888. Data license GPL-3.0-only as recorded by its datapackage. Where Polestar lists no item rewards: GF's own DungeonRewardData (Forever Dungeon Journal 2.0.8 facts, see that file), then the quest-reward links in QuestieDB Forever v1.1.2 item records (commit e1652ce62113c152da682baf2d6fb85f1396bcfb), whose fixed-or-choice kind is not stated. Reputation where Polestar has none, and next-in-chain links, also from QuestieDB Forever v1.1.2. The data is transformed into a GF Lua table; item names, levels and stats are read from the game client at runtime, and GF's quest valuation code is independently written. No Polestar or Questie code is embedded.
+Source: https://github.com/fitzforge/polestar/tree/84a29df47c127d3cc563b600585441ec12dac958/forever-db
+
 Forever-54 fishing-pool possible-site facts: normalized from QuestieDB Forever v1.1.2, commit e1652ce62113c152da682baf2d6fb85f1396bcfb. Coordinates and resource associations are source records, not proof of a currently spawned pool or an observed catch. Full rebuild inputs, provenance and the pinned upstream license are in tools/fishing-pools in the source checkout. Upstream LICENSE.md distinguishes newer GPLv3 contributions and historic imported/contributor material; this notice does not assert a uniform license for every historic contribution.
 Source: https://github.com/Questie/QuestieDB/blob/e1652ce62113c152da682baf2d6fb85f1396bcfb/data/Forever/foreverObjectDB.lua
 License/provenance: https://github.com/Questie/QuestieDB/blob/e1652ce62113c152da682baf2d6fb85f1396bcfb/LICENSE.md
@@ -761,3 +768,27 @@ may consider it more useful to permit linking proprietary applications with
 the library.  If this is what you want to do, use the GNU Lesser General
 Public License instead of this License.  But first, please read
 <https://www.gnu.org/licenses/why-not-lgpl.html>.
+
+WhatsTraining (fusionpit/WhatsTraining) license:
+
+MIT License
+
+Copyright (c) 2019
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

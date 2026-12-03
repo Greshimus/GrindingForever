@@ -85,3 +85,10 @@ ProfessionOnboarding.lua
 DungeonWorldMap.lua
 CompiledNavigation.lua
 CompiledRoutes.lua
+QuestRewardData.lua
+QuestValue.lua
+PlanData.lua
+QuestPlan.lua
+QuestRoadmap.lua
+QuestMap.lua
+Options.lua

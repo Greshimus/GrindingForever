@@ -24,12 +24,31 @@ for quest, site in pairs(saptaSites) do
     }}}}}
 end
 
+-- Hand-written directions confirmed in game by the owner.
+-- 1086 The Flying Machine Airport (owner in-game check 2026-11-30): the Toxic
+-- Fogger is set down from on top of the wooden landing platform, next to the
+-- Venture Co. flying machine. The owner stood at 66.4, 45.5, which matches the
+-- QuestieDB Forever v1.1.0 and Factoruide trigger point 66.44, 45.46. Item 5638
+-- is the Toxic Fogger in the Forever client item table (QuestieDB Forever also
+-- lists it as the item this quest gives).
+local authoredProcedures = {
+    [1086] = {slots={[1]={phases={{
+        id='place-toxic-fogger', title='Place the Toxic Fogger at the sky port',
+        action='use', itemID=5638,
+        body='Climb up onto the Venture Co. landing platform and stand next to the flying machine. Right-click the Toxic Fogger in your bags to set it down there.',
+        destination={name='Venture Co. sky port', mapID=1442, x=66.44, y=45.46, zone='Stonetalon Mountains'},
+        source='Owner in-game check (2026-11-30); QuestieDB Forever',
+        complete={kind='objective', slot=1},
+    }}}}},
+}
+
 local function positiveInteger(value)
     return type(value) == 'number' and value > 0 and value < math.huge and value % 1 == 0
 end
 
 local function recordFor(quest)
     if saptaProcedures[quest] then return saptaProcedures[quest] end
+    if authoredProcedures[quest] then return authoredProcedures[quest] end
     local record = ns.QuestProcedureData and ns.QuestProcedureData[quest]
     if type(record) == 'table' and type(record.slots) == 'table' then return record end
 end

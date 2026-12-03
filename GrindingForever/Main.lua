@@ -1295,7 +1295,8 @@ end
 local tier2={
  {'Alchemy','Fermenter',1263005,273085,'Ruins of Lordaeron',"Rath'mael"},
  {'Blacksmithing','Anvil',1263041,273086,'The Deadmines','Gilnid'},
- {'Enchanting','Arcane Salvager',1263056,273103,'City of Dalaran','Shade of the Archmage'},
+ -- Wowhead Forever (spot check 2026-12-01): Shade of the Archmage ~6.8%, Charlga Razorflank ~6.4%.
+ {'Enchanting','Arcane Salvager',1263056,273103,'City of Dalaran','Shade of the Archmage',{{'Razorfen Kraul','Charlga Razorflank'}}},
  {'Engineering','Repair Bot',1263034,273092,'The Deadmines','Sneed'},
  {'Leatherworking','Tanning Rack',1263031,273096,'Shadowfang Keep','Razorclaw the Butcher'},
  {'Tailoring','Spinning Wheel',1263032,273099,'City of Dalaran','Unstable Sentinel'},
@@ -1306,7 +1307,11 @@ local tier2={
  {'First Aid','Toxin Study',1262996,273105,'Shadowfang Keep','Commander Springvale'},
  {'Fishing','Fishing Rack',1262990,273141,'Blackfathom Deeps','Gelihast'},
 }
-for _,v in ipairs(tier2)do F.recipes[#F.recipes+1]={name=v[2],spellID=v[3],learnableItemID=v[4],learnableName='Blueprint: '..v[2],profession=v[1],requiredSkill=140,sourceURL=campSource,sources={'Drop'},locations={{source='Drop',zone=v[5],dungeon=v[5],name=v[6]}}}end
+for _,v in ipairs(tier2)do
+ local locations={{source='Drop',zone=v[5],dungeon=v[5],name=v[6]}}
+ for _,extra in ipairs(v[7]or{})do locations[#locations+1]={source='Drop',zone=extra[1],dungeon=extra[1],name=extra[2]}end
+ F.recipes[#F.recipes+1]={name=v[2],spellID=v[3],learnableItemID=v[4],learnableName='Blueprint: '..v[2],profession=v[1],requiredSkill=140,sourceURL=campSource,sources={'Drop'},locations=locations}
+end
 F.recipes[#F.recipes+1]={name='Journeyman Campfire Kit',learnableItemID=273087,productID=279961,profession='Cooking',requiredSkill=90,useSkill=140,sourceURL=campSource,sources={'Drop'},locations={{source='Drop',zone='Wailing Caverns',dungeon='Wailing Caverns',name='Lord Serpentis'}}}
 -- No guessed tier3 blueprint drop locations. The reference explicitly does not know them.
 F.professions={'Alchemy','Blacksmithing','Cooking','Enchanting','Engineering','First Aid','Fishing','Herbalism','Leatherworking','Mining','Skinning','Tailoring'}
@@ -1703,7 +1708,7 @@ function E.CraftingCatchup(state,route)
      if enough then
       local tools=profession=='Blacksmithing'or profession=='Engineering';local nearby=not tools
       if tools then for _,trainer in pairs(E.trainers)do local d=E.Distance(state.position,trainer);if d and d<=40 and trainer.profession==profession and trainer.toolsObserved then nearby=true end end end
-      if nearby then rows[#rows+1]={id='craftcatchup:'..profession,kind='profession',category='Crafting',profession=profession,profession=profession,title='Practice '..profession..': '..recipe.name,body='Current skill '..skill.rank..'; next route goal '..goal..'.\nUse your known '..recipe.name..' recipe manually while it still awards skill.\nOne craft uses '..table.concat(parts,', ')..'.\n'..(F.professionNotes[profession]or''),lowAttention=true,targetSkill=goal,source=F.professionSources[profession]};break end
+      if nearby then rows[#rows+1]={id='craftcatchup:'..profession,kind='profession',category='Crafting',profession=profession,profession=profession,title='Practice '..profession..': '..recipe.name,body='Current skill '..skill.rank..'; next route goal '..goal..'.\nUse your known '..recipe.name..' recipe manually while it still awards skill.\nOne craft uses '..table.concat(parts,', ')..'.\n'..(F.professionNotes[profession]or''),lowAttention=true,targetSkill=goal,source=F.professionSources[profession],recipe={name=recipe.name,spellID=recipe.spellID}};break end
      end
     end
    end end
@@ -5274,8 +5279,12 @@ end
 function Q.Eligible(id,s)
  local q=D.quests[id];if not q or isPvPQuest(q) or not Q.AllowsQuest(id,s.faction) then return false end
  local live=qs(id,s);if live.rewarded==true or live.rewarded==1 or s.completed[id]then return false end
+ if q.notOnForever and live.inLog~=true then return false end -- in GF's data but not in the game (QuestPlan.lua)
  -- Live acceptance is stronger evidence than incomplete custom-race metadata.
  if live.inLog==true then return true end
+ -- A quest begun by handing over an item it also starts from (Forever's Librarian books) needs that item in the bags.
+ local plan=ns.QuestPlan
+ if plan and plan.StartItemMissing and plan.StartItemMissing(id)then return false end
  if not Q.ProfessionAllows(id,s)then return false end
  if Q.seasonalQuests[id] and liveSeasonal(id)=='offer' then return true end
  local gates=q.eligibility
@@ -5553,6 +5562,11 @@ local function questContact(id,kind,s,factionSafe,preferCurrentMap)
    local resolved=ns.ResolveQuestContact and ns.ResolveQuestContact(id,true)
    if resolved and(not factionSafe or Q.AutomaticPickupAllowed(resolved,s))then return resolved end
    local location,blocked=Q.NearestSource(q.starts,s,evidence.startPoints,factionSafe,preferCurrentMap)
+   if not location and not blocked then
+    local plan=ns.QuestPlan
+    local spot=plan and plan.NpcSpot and plan.NpcSpot(q.starts)
+    if spot and(not factionSafe or Q.AutomaticPickupAllowed(spot,s))then return spot end
+   end
    return location,not location and(blocked or factionSafe and resolved~=nil) or nil
   end
   if #itemStart.direct==0 then return end
@@ -5570,7 +5584,13 @@ local function questContact(id,kind,s,factionSafe,preferCurrentMap)
  if site and (not factionSafe or Q.AutomaticPickupAllowed(site,s))then return site end
  local resolved=ns.ResolveQuestContact and ns.ResolveQuestContact(id,false)
  if resolved and (not factionSafe or Q.AutomaticPickupAllowed(resolved,s))then return resolved end
- return Q.NearestSource(q.ends,s,evidence.endPoints,factionSafe)
+ local found,blocked=Q.NearestSource(q.ends,s,evidence.endPoints,factionSafe)
+ if found then return found,blocked end
+ -- Last resort: where the hand-in NPC is known to stand from other records (QuestPlan.lua P.NpcSpot).
+ local plan=ns.QuestPlan
+ local spot=plan and plan.NpcSpot and plan.NpcSpot(q.ends)
+ if spot and(not factionSafe or Q.AutomaticPickupAllowed(spot,s))then return spot end
+ return found,blocked
 end
 local liveKinds={monster='kill',kill='kill',item='item',object='object',event='event',explore='event',talk='talk'}
 local function objectiveEvidence(id,slot,live)
@@ -5810,7 +5830,7 @@ function Q.FindNearbyQuestHub(candidates,s,canSuggestPickup,greenRange,minimum)
     if first==site or distance and distance<=750 then members[site.id]=true;count=count+1 end
    end
    if count>=minimum and (first.distance<=3000 or count>=2)then
-    local score=math.min(count,5)*450-first.distance
+    local score=math.min(count,5)*450-first.distance+(Q.HubValueBonus and Q.HubValueBonus(members,s) or 0)
     if not best or score>best or score==best and first.id<winner.id then
      best=score;winner={id=first.id,mapID=first.location.mapID,members=members}
     end
@@ -6471,9 +6491,21 @@ ns.ProfessionGuide.Refresh=function(...) return E.WithSnapshot(function(...)
   E.collections=merged
  end
  local out=refresh(...);E.collections=collections
- local free=0;local valid=false;for bag=0,4 do local n=E.Call(C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots,bag);if type(n)=='number'then free=free+n;valid=true end end
- if valid and free<=2 and not(E.db and E.db.deferred['urgent-bags']and E.db.deferred['urgent-bags']>E.Time())then
-  local loc=E.Nearest(E.vendors,s);local r={id='urgent-bags',kind='sell',category='Questing',title='Make room in your bags',body='Two or fewer bag spaces remain. Visit a vendor or remove unwanted items.',destination=loc,urgentBags=true,priority=10000}
+ -- Ordinary bags only: quivers, herb bags and other special bags can't take most items.
+ local free=0;local valid=false;for bag=0,4 do local n,family=E.Call(C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots,bag);if type(n)=='number'then valid=true;if type(family)~='number'or family==0 then free=free+n end end end
+ -- Hand-ins that free enough space come first in the plan (QuestPlan.lua); the vendor is for what they leave.
+ local planner=ns.QuestPlan;local frees=planner and planner.BagFrees and planner.BagFrees()
+ if valid and free<=2 and not(frees and free+frees>2)and not(E.db and E.db.deferred['urgent-bags']and E.db.deferred['urgent-bags']>E.Time())then
+  -- Stage 3: no trip into another zone just for space. Sell or destroy gray items; a vendor only when one is in this zone.
+  local grays,worth=0,0
+  if planner and planner.GrayItems then grays,worth=planner.GrayItems()end
+  local body='Two or fewer bag spaces remain. '..(frees and frees>0 and('Your hand-ins here free '..frees..'. ')or'')
+   ..(grays and grays>0 and('Sell or destroy your '..grays..' gray '..(grays==1 and'item'or'items')..(worth and worth>0 and(' (worth '..E.CoinText(worth)..')')or'')..'.')
+    or'Sell or destroy items you no longer need.')
+   ..' GF won\'t send you to another zone just to free bag space.'
+  local loc=E.Nearest(E.vendors,s)
+  if loc and not(s.position and loc.mapID==s.position.mapID)then loc=nil end
+  local r={id='urgent-bags',kind='sell',category='Questing',title='Make room in your bags',body=body,destination=loc,urgentBags=true,priority=10000}
   table.insert(ns.ProfessionGuide.steps,1,r)
   ns.ProfessionGuide.firstPending=r.id
   if ns.NormalUI and ns.NormalUI.model then ns.NormalUI.model.index=r.id;ns.NormalUI.model.browsing=false end
@@ -7229,6 +7261,14 @@ local function nearbyOpportunity(step,visible)
    return 'Recipe vendor nearby',row.title..'\n'..(row.body or ''),row.id
   end
  end
+ -- GF's plan keeps recipe purchases off the step list unless a profession needs them (QuestPlan.lua): list them here.
+ local plan=ns.QuestPlan;local nearby=plan and plan.recipesNearby
+ if nearby and nearby[1] then
+  local lines={}
+  for i,row in ipairs(nearby)do if i<=6 then lines[#lines+1]=row.title end end
+  if #nearby>6 then lines[#lines+1]='and '..(#nearby-6)..' more in Recipe Sources' end
+  return 'Recipe vendor nearby',table.concat(lines,'\n')..'\n'..(nearby[1].body or ''),nearby[1].id
+ end
 end
 local function objectiveHeadline(step)
  if step.groupObjectives then return step.title,step.context end
@@ -7356,6 +7396,22 @@ local function alignStepDestination(context,status)
   context.stepJustifyH=justify
  end
 end
+-- The list as trips (QuestPlan.lua groups the steps Now / Then / Later): a heading above the first step of each group
+-- and above the first step on screen, so the list always says which trip you're looking at.
+W.TRIP_HEADING=24
+function W.TripGroups(visible)
+ local plan=ns.QuestPlan
+ if not(plan and plan.TripGroups)then return end
+ local ok,groups,trips=pcall(plan.TripGroups,visible,N.model and N.model.view)
+ if ok and groups then return groups,trips end
+end
+function W.TripHeading(r,panel,index,label,y,width)
+ r.tripHeadings=r.tripHeadings or{}
+ local h=r.tripHeadings[index]
+ if not h then h=text(panel,14);h:SetWordWrap(false);r.tripHeadings[index]=h end
+ h:SetText(label);point(h,panel,32,y+4,width-8,18);h:Show()
+ return y+W.TRIP_HEADING
+end
 function N.LayoutStepRows(visible,start)
  local r=N.root;if not r then return 0 end
  local panel=r.panels[1];local compact=N.mode=='compact';local hidden=W.collapsed and not compact
@@ -7373,9 +7429,14 @@ function N.LayoutStepRows(visible,start)
  if onboarding then y=onboarding.LayoutOpportunity(r,panel,y,width,hidden or W.recipeCompact)end
  y=layoutDungeonOffer(r,panel,y,width,hidden)
  for _,b in ipairs(r.workflowBodyIndicators or{})do b:Hide()end
+ for _,h in ipairs(r.tripHeadings or{})do h:Hide()end
+ local groups,trips=W.TripGroups(visible);local headings=0
  for i,row in ipairs(N.stepRows)do
-  local step=visible[start+i-1];row:Hide();row.stepID,row.step=nil,nil;row.itemID=nil;row.itemLink=nil
-  if step and not hidden and y+40<room then
+  local index=start+i-1
+  local step=visible[index];row:Hide();row.stepID,row.step=nil,nil;row.itemID=nil;row.itemLink=nil
+  local heading=step and groups and(i==1 or groups[index]~=groups[index-1])and trips[groups[index]]
+  if step and not hidden and y+(heading and W.TRIP_HEADING or 0)+40<room then
+   if heading then headings=headings+1;y=W.TripHeading(r,panel,headings,heading,y,width)end
    local route=step.routeGroup
    if not route then step=N.WorkflowLive(step,step.id~=selected) end
    row.itemID=step.itemID or step.procedure and step.procedure.itemID
@@ -12047,8 +12108,19 @@ E.AutoGuideFlight=takeFlight
 local pendingGossip
 local f=CreateFrame('Frame')
 f:SetScript('OnEvent',function(_,event)
- if event=='QUEST_DETAIL' and enabled('autoAcceptQuests') then
-  call(AcceptQuest)
+ if event=='QUEST_DETAIL' then
+  -- A quest that no longer helps leveling: a warning, never an automatic accept (QuestPlan.lua).
+  -- The warning shows as GF's note under the quest window (GF_PAGES), not in chat.
+  local plan,pages=ns.QuestPlan,ns.GFPages
+  local auto=enabled('autoAcceptQuests')
+  local warning,short
+  if plan and plan.AcceptWarning then warning,short=call(plan.AcceptWarning,number(call(GetQuestID)),auto)end
+  if type(warning)=='string' then
+   if not(pages and call(pages.QuestNote,short or warning))then ns.Print(warning)end
+  else
+   if pages then call(pages.HideQuestNote)end
+   if auto then call(AcceptQuest)end
+  end
  elseif event=='QUEST_PROGRESS' and enabled('autoTurnInQuests') then
   local ready=call(IsQuestCompletable)
   if E.Public(ready) and (ready==true or ready==1)then call(CompleteQuest)end
@@ -12066,6 +12138,7 @@ f:SetScript('OnEvent',function(_,event)
   if C_Timer and C_Timer.After then C_Timer.After(.25,pick)else pick()end
  elseif event=='GOSSIP_CLOSED' or event=='QUEST_FINISHED' then
   pendingGossip=nil
+  if event=='QUEST_FINISHED' and ns.GFPages then call(ns.GFPages.HideQuestNote)end
  end
 end)
 for _,event in ipairs({'QUEST_DETAIL','QUEST_PROGRESS','QUEST_COMPLETE','GOSSIP_SHOW','GOSSIP_CLOSED','QUEST_GREETING','QUEST_FINISHED'})do
@@ -12226,7 +12299,8 @@ function Q.Plan(state)
      end
     end
     candidate.localMissing=localMissing
-    local allowed=localMissing or not remoteMissing or state.allowNonlocalMaterials
+    -- A profession behind its pace may plan a craft before its materials are at hand (owner, 2026-12-01).
+    local allowed=localMissing or not remoteMissing or state.allowNonlocalMaterials or(state.nonlocalProfessions and state.nonlocalProfessions[profession])
     if allowed and better(candidate,best)then best=candidate end
    end
   end
@@ -13096,9 +13170,13 @@ function R.Apply(rows)
   if #list>0 then allowed[id]=true;ids[#ids+1]=id end
  end
  table.sort(ids)
- local signature=workflow..':'..table.concat(ids,',')
+ -- Professions behind their pace (QuestPlan.lua) may plan crafts whose materials are not at hand.
+ local ok,behind=pcall(Q.BehindPace or function()return{}end,snapshot)
+ if not ok or type(behind)~='table'then behind={}end
+ local behindNames={};for profession in pairs(behind)do behindNames[#behindNames+1]=profession end;table.sort(behindNames)
+ local signature=workflow..':'..table.concat(ids,',')..':'..table.concat(behindNames,',')
  if not plan or R.planEpoch~=R.epoch or R.planLocalMaterials~=signature then
-  local state=copy(snapshot);state.localMaterials=allowed;state.vendorStock={};state.allowNonlocalMaterials=workflow=='Farming'
+  local state=copy(snapshot);state.localMaterials=allowed;state.vendorStock={};state.allowNonlocalMaterials=workflow=='Farming';state.nonlocalProfessions=behind
   plan=Q.Plan(state)
   R.plan=plan;R.planEpoch=R.epoch;R.planLocalMaterials=signature
  end
@@ -14050,7 +14128,10 @@ end
 local function canOffer()
  local g=goal()
  local finished=g and not g.paused and prep.planGoal==g and prep.plan and prep.plan.phase=='Complete'
- return N.model and N.model.goals.Dungeons and (not g or finished) and not E.Call(IsInInstance)
+ -- Dungeons are never recommended while GF's plan leads (Stage 1): only its level reminder. Preparing one stays the
+ -- player's own choice in the Dungeons tab.
+ local planLeads=ns.QuestPlan and E.db and not E.db.questPlanOff and E.db.journey~='Completionist'
+ return not planLeads and N.model and N.model.goals.Dungeons and (not g or finished) and not E.Call(IsInInstance)
   and not (ns.FarmingPlanner and ns.FarmingPlanner.route)
   and (N.model.view=='All' or N.model.view=='Questing' or N.model.view=='Dungeons')
 end
@@ -15976,3 +16057,363 @@ function P.Refresh(...)
 end
 end)(ADDON,GF)
 -- GF_GUIDE_FRESHNESS_20261121_END
+
+-- GF_AUTO_TRACK_RECIPE_20261130_BEGIN
+-- When the step list shows a crafting step with a known recipe, tick the
+-- game's own Track Recipe so the reagents appear in the objectives frame.
+-- Only recipes GF tracked itself are ever untracked by GF. When the player
+-- unticks one (the game's TRACKED_RECIPE_UPDATE event), GF never tracks that
+-- recipe again for this character. "/gfp tracking" says what GF is doing.
+-- No other addon is required.
+;(function(_,ns)
+local E,N=ns.Forever,ns.NormalUI
+if not(E and N and N.Refresh)then return end
+local function api()
+ local t=C_TradeSkillUI
+ if t and type(t.SetRecipeTracked)=='function'and type(t.IsRecipeTracked)=='function'then return t end
+end
+local function store()
+ local d=E.db;if type(d)~='table'then return end
+ if type(d.autoTrackedRecipes)~='table'then d.autoTrackedRecipes={}end
+ if type(d.declinedTrackedRecipes)~='table'then d.declinedTrackedRecipes={}end
+ return d.autoTrackedRecipes,d.declinedTrackedRecipes
+end
+local function isTracked(t,id)
+ local value=E.Call(t.IsRecipeTracked,id,false)
+ if E.Public(value)and type(value)=='boolean'then return value end
+end
+local function recipeOf(node)
+ local r=type(node)=='table'and node.recipe
+ local id=type(r)=='table'and r.spellID
+ if type(id)=='number'and id>0 then return id,type(r.name)=='string'and r.name or nil end
+end
+-- Only craft steps count: a "Buy <recipe>" step (kind 'recipe') is not an instruction to craft,
+-- and a recipe the game says is not learned yet is skipped.
+local function learned(t,id)
+ local info=t and E.Call(t.GetRecipeInfo,id)
+ if E.Public(info)and type(info)=='table'and E.Public(info.learned)and type(info.learned)=='boolean'then return info.learned end
+end
+local function wanted(visible,t)
+ for _,node in ipairs(visible)do
+  if node.category=='Crafting'and node.kind~='recipe'then
+   local id,name=recipeOf(node)
+   if id and learned(t,id)~=false then return id,name end
+  end
+ end
+end
+local function now()return E.Call(GetTime)or 0 end
+-- Session-only memory. "expected" = changes GF itself just asked for;
+-- "confirmed" = GF saw the game report its recipe as tracked this session.
+local expected,confirmed,retryAt,falseSince={},{},{},{}
+local listening=false
+local lastWant,lastCheck,lastResult,lastName,lastID=false,0,nil,nil,nil
+local function set(t,id,value)
+ expected[id]={value=value,at=now()}
+ E.Call(t.SetRecipeTracked,id,value,false)
+end
+local function forget(id)confirmed[id]=nil;falseSince[id]=nil end
+local function onTrackedChange(id,value)
+ if type(id)~='number'or type(value)~='boolean'then listening=false;return end
+ local mine=expected[id]
+ if mine and mine.value==value then expected[id]=nil;return end
+ local owned,declined=store();if not owned then return end
+ -- The player (or a tracker button) unticked a recipe GF had tracked.
+ if value==false and owned[id]then owned[id]=nil;forget(id);declined[id]=true end
+ lastWant=false
+end
+local events=type(CreateFrame)=='function'and E.Call(CreateFrame,'Frame')
+if events then
+ local ok,result=pcall(events.RegisterEvent,events,'TRACKED_RECIPE_UPDATE')
+ listening=ok and result~=false
+ if listening then events:SetScript('OnEvent',function(_,_,id,value)pcall(onTrackedChange,id,value)end)end
+end
+local function sync(force)
+ local t=api();if not t then lastResult='unsupported';return end
+ local visible=N.visible;if type(visible)~='table'then lastResult='window';return end
+ if E.Call(InCombatLockdown)==true then lastResult='combat';return end
+ local owned,declined=store();if not owned then lastResult='loading';return end
+ local want,name=wanted(visible,t)
+ local time=now()
+ if not force and want==lastWant and time-lastCheck<1 then return end
+ lastWant,lastCheck,lastID,lastName=want,time,want,name
+ -- If the game never reports GF's own changes, stop relying on its event.
+ for id,change in pairs(expected)do
+  if time-change.at>5 then expected[id]=nil;listening=false end
+ end
+ for id in pairs(owned)do
+  local state=isTracked(t,id)
+  if state==true then confirmed[id]=true;falseSince[id]=nil
+  elseif state==false then
+   if not confirmed[id]then
+    -- Not seen tracked this session (e.g. right after a reload): only forget
+    -- that GF owned it; it is tracked again below if still wanted.
+    owned[id]=nil;forget(id)
+   elseif not listening then
+    owned[id]=nil;forget(id);declined[id]=true
+   else
+    -- Wait briefly for the game's event to say whether the player did it.
+    falseSince[id]=falseSince[id]or time
+    if time-falseSince[id]>=3 then owned[id]=nil;forget(id)end
+   end
+  end
+ end
+ for id in pairs(owned)do
+  if id~=want then set(t,id,false);owned[id]=nil;forget(id)end
+ end
+ if not want then lastResult='none';return end
+ if declined[want]then lastResult='declined';return end
+ if owned[want]then lastResult=falseSince[want]and'waiting'or'tracking';return end
+ local state=isTracked(t,want)
+ if state==true then lastResult='player';return end
+ if state==nil then lastResult='unknown';return end
+ if (retryAt[want]or 0)>time then lastResult='refused';return end
+ set(t,want,true)
+ if isTracked(t,want)==true then
+  owned[want]=true;confirmed[want]=true;retryAt[want]=nil;lastResult='tracking'
+ else
+  expected[want]=nil;retryAt[want]=time+10;lastResult='refused'
+ end
+end
+local refresh=N.Refresh
+local function after(...)pcall(sync);return ...end
+N.Refresh=function(...)return after(refresh(...))end
+
+local messages={
+ unsupported='This game client has no Track Recipe feature, so GF cannot use it.',
+ window='Open the GF window once. GF picks the recipe from the steps listed there.',
+ combat='You are in combat. GF waits until combat ends.',
+ loading='GF has not finished loading yet.',
+ none='There is no crafting step in the GF list right now, so GF is not tracking a recipe.',
+ tracking='GF is tracking %s. Its reagents show in the objectives frame, under Profession.',
+ waiting='GF is checking whether %s was unticked.',
+ player='%s is already tracked (by you), so GF leaves it as it is.',
+ declined='You unticked %s earlier, so GF leaves it off. Tick Track Recipe in the crafting window to track it yourself.',
+ refused='GF tried to track %s, but the game did not accept it. GF tries again every 10 seconds.',
+ unknown='The game did not say whether %s is tracked. GF will check again.',
+}
+local function report()
+ pcall(sync,true)
+ local text=messages[lastResult or'window']or messages.window
+ if text:find('%s',1,true)then text=text:format(lastName or'its crafting recipe')end
+ if lastID then
+  local t=api();local state=t and isTracked(t,lastID)
+  text=text..' (recipe '..lastID..', tracked now: '..(state==true and'yes'or state==false and'no'or'unknown')
+   ..', change signal: '..(listening and'on'or'off')..')'
+ end
+ if ns.Print then ns.Print(text)end
+end
+local slash=SlashCmdList and SlashCmdList.GRINDINGFOREVERLIVE
+if type(slash)=='function'then
+ SlashCmdList.GRINDINGFOREVERLIVE=function(message,...)
+  if type(message)=='string'and message:lower():match('^%s*tracking%s*$')then report();return end
+  return slash(message,...)
+ end
+end
+end)(ADDON,GF)
+-- GF_AUTO_TRACK_RECIPE_20261130_END
+-- GF_PAGES_20261202_BEGIN
+-- Owner, 2026-12-02: GF's information belongs in GF, not in the chat window. "Show the plan" and "Show the road to 60"
+-- open as a page laid over the step list in GF's own window ("< Steps" returns), and the warning for a quest that no
+-- longer helps is a small GF note fixed under the quest window.
+;(function(_,ns)
+local N,S,E=ns.NormalUI,ns.UIStyle,ns.Forever
+if not(N and S and E)then return end
+local G={};ns.GFPages=G
+local AS='Interface\\AddOns\\GrindingForever\\Media\\'
+local HEAD,GAP,BAR,WHEEL,RAIL=20,6,26,40,5
+local KINDS={
+ plan={label='The plan',width=84,report='ReportSections'},
+ road={label='Road to 60',width=104,report='RoadSections'},
+}
+local ORDER={'plan','road'}
+local function label(parent,size)
+ local t=N.MakeText(parent,size,'',true)
+ t:SetJustifyH('LEFT');t:SetJustifyV('TOP');t:SetWordWrap(true)
+ return t
+end
+local function listTop()
+ if N.mode=='compact'then local W=ns.WindowWorkflow;return W and W.stepContentTop or 104 end
+ return E.db and E.db.journey=='Completionist'and 105 or 145
+end
+-- An opaque page: a solid layer under GF's parchment, cropped like GF's own panels (the picture has see-through torn
+-- edges, so without both the step list behind showed through: owner's screenshot, Natural look).
+local CROP=48/2048
+local CROP_END=1206/2048
+local function backing(frame)
+ local solid=frame:CreateTexture(nil,'BACKGROUND',nil,-8);solid:SetAllPoints();S.Fill(solid,'body',.80,.69,.50,1)
+ local bg=frame:CreateTexture(nil,'BACKGROUND',nil,-7);bg:SetAllPoints();S.Asset(bg,AS..'BaseParchment','body')
+ if not S.IsForever()then bg:SetTexCoord(CROP,CROP_END,CROP,CROP_END)end
+ return bg
+end
+local function panelOf()
+ local root=N.root
+ return root and root.panels and root.panels[1]
+end
+-- The page's lines: a section's own heading is not repeated at the start of its lines.
+local function bodyText(sec)
+ local out,prefix={},tostring(sec.title or'')..': '
+ for _,line in ipairs(sec.lines or{})do
+  local t=tostring(line):gsub('^%s+','')
+  if t:sub(1,#prefix)==prefix then t=t:sub(#prefix+1)end
+  if t~=''then out[#out+1]=t end
+ end
+ return table.concat(out,'\n')
+end
+local function section(page,i)
+ local s=page.sections[i]
+ if s then return s end
+ s=CreateFrame('Frame',nil,page.content)
+ local head=CreateFrame('Frame',nil,s);head:EnableMouse(false)
+ head:SetPoint('TOPLEFT');head:SetPoint('TOPRIGHT');head:SetHeight(HEAD)
+ local wood=s:CreateTexture(nil,'BACKGROUND',nil,1);wood:SetAllPoints(head)
+ S.Asset(wood,AS..'BaseWood','row');wood:SetTexCoord(.10,.56,.11,.37);S.Tint(wood,'woodIdle',.64,.58,.50)
+ N.BronzeRectangle(head,1)
+ local detail=CreateFrame('Frame',nil,s);detail:EnableMouse(false)
+ detail:SetPoint('TOPLEFT',head,'BOTTOMLEFT',0,-2);detail:SetPoint('BOTTOMRIGHT')
+ local cream=s:CreateTexture(nil,'BACKGROUND',nil,-1);cream:SetAllPoints(detail)
+ S.Fill(cream,'raised',.98,.90,.73,.78)
+ N.BronzeRectangle(detail,1)
+ s.title=label(head,13);S.Text(s.title,'title',1,.82,0)
+ s.title:SetPoint('TOPLEFT',head,'TOPLEFT',7,-3);s.title:SetPoint('RIGHT',head,'RIGHT',-6,0)
+ s.body=label(detail,12);s.body:SetPoint('TOPLEFT',detail,'TOPLEFT',8,-5)
+ s.head,s.detail,s.cream=head,detail,cream
+ page.sections[i]=s
+ return s
+end
+local function ensure()
+ if G.page then return G.page end
+ local panel=panelOf()
+ if not panel then return nil end
+ local page=CreateFrame('Frame',nil,panel)
+ page:SetFrameLevel(panel:GetFrameLevel()+40);page:EnableMouse(true);page:EnableMouseWheel(true)
+ backing(page)
+ N.BronzeRectangle(page,1)
+ page.back=N.PlainButton(page,'< Steps',64,function()G.Hide()end);page.back:SetHeight(22)
+ page.tabs={}
+ for _,kind in ipairs(ORDER)do
+  local b=N.PlainButton(page,KINDS[kind].label,KINDS[kind].width,function()G.Show(kind)end)
+  b:SetHeight(22);N.UnderlineControl(b,true);page.tabs[kind]=b
+ end
+ page.scroll=CreateFrame('ScrollFrame',nil,page)
+ page.content=CreateFrame('Frame',nil,page.scroll);page.scroll:SetScrollChild(page.content)
+ page.rail=page:CreateTexture(nil,'ARTWORK');S.Fill(page.rail,'menu',.04,.035,.02,.8)
+ page.thumb=page:CreateTexture(nil,'OVERLAY');S.Fill(page.thumb,'edgeHi',.46,.28,.12,1)
+ page.sections={}
+ page:SetScript('OnMouseWheel',function(_,delta)G.Scroll(-delta*WHEEL)end)
+ page:SetScript('OnSizeChanged',function()if page:IsShown()then G.Layout()end end)
+ page:Hide()
+ G.page=page
+ return page
+end
+-- Over the step list: from its top to just above the window's bottom buttons.
+local function place(page)
+ local panel=page:GetParent()
+ page:ClearAllPoints()
+ page:SetPoint('TOPLEFT',panel,'TOPLEFT',24,-(listTop()-6))
+ page:SetPoint('BOTTOMRIGHT',panel,'BOTTOMRIGHT',-20,88)
+end
+function G.Scroll(delta)
+ local page=G.page;if not page then return end
+ local view,total=page.scroll:GetHeight(),page.content:GetHeight()
+ local maximum=math.max(0,total-view)
+ local value=math.max(0,math.min(maximum,(page.scroll:GetVerticalScroll()or 0)+(delta or 0)))
+ page.scroll:SetVerticalScroll(value)
+ local top=BAR+6
+ page.rail:ClearAllPoints();page.rail:SetPoint('TOPRIGHT',page,'TOPRIGHT',-3,-top);page.rail:SetSize(RAIL,math.max(1,view))
+ local size=maximum>0 and math.max(16,view*view/math.max(1,total))or 1
+ page.thumb:ClearAllPoints()
+ page.thumb:SetPoint('TOPRIGHT',page,'TOPRIGHT',-3,-(top+(view-size)*(maximum>0 and value/maximum or 0)))
+ page.thumb:SetSize(RAIL,size)
+ page.rail:SetShown(maximum>0);page.thumb:SetShown(maximum>0)
+ return value,maximum
+end
+function G.Layout()
+ local page=G.page;if not page then return end
+ local width,height=page:GetWidth(),page:GetHeight()
+ page.back:ClearAllPoints();page.back:SetPoint('TOPLEFT',page,'TOPLEFT',3,-3)
+ local x=73
+ for _,kind in ipairs(ORDER)do
+  local b=page.tabs[kind]
+  b:ClearAllPoints();b:SetPoint('TOPLEFT',page,'TOPLEFT',x,-3);x=x+b:GetWidth()+5
+  b:SetSelected(kind==G.kind)
+  S.Text(b.label,kind==G.kind and'title'or'text',1,.82,0)
+ end
+ local top=BAR+6
+ local inner=math.max(40,width-RAIL-12)
+ page.scroll:ClearAllPoints();page.scroll:SetPoint('TOPLEFT',page,'TOPLEFT',3,-top)
+ page.scroll:SetSize(inner,math.max(20,height-top-4))
+ page.content:SetWidth(inner)
+ local y=0
+ for i,sec in ipairs(G.sections or{})do
+  local s=section(page,i)
+  s:ClearAllPoints();s:SetPoint('TOPLEFT',page.content,'TOPLEFT',0,-y);s:SetWidth(inner)
+  -- A long heading wraps onto a second line and its bar grows, rather than being cut off.
+  s.title:SetWidth(inner-14);s.title:SetText(sec.title or'')
+  local headHeight=math.max(HEAD,s.title:GetStringHeight()+5)
+  s.head:SetHeight(headHeight)
+  local body=bodyText(sec)
+  s.body:SetWidth(inner-16);s.body:SetText(body)
+  local bodyHeight=body~=''and s.body:GetStringHeight()+10 or 0
+  s.detail:SetShown(bodyHeight>0);s.cream:SetShown(bodyHeight>0);s.body:SetShown(bodyHeight>0)
+  s:SetHeight(headHeight+(bodyHeight>0 and bodyHeight+2 or 0));s:Show()
+  y=y+s:GetHeight()+GAP
+ end
+ for i=#(G.sections or{})+1,#page.sections do page.sections[i]:Hide()end
+ page.content:SetHeight(math.max(1,y-GAP))
+ G.Scroll(0)
+end
+-- Opens a page (with the sections given, or freshly built): false when GF's window isn't built yet.
+function G.Show(kind,sections)
+ kind=KINDS[kind]and kind or'plan'
+ if type(sections)~='table'then
+  local plan=ns.QuestPlan
+  local build=plan and plan[KINDS[kind].report]
+  local ok,result=pcall(build)
+  sections=ok and type(result)=='table'and result or nil
+ end
+ if not sections then return false end
+ if ns.UI and ns.UI.Show then E.Call(ns.UI.Show)end
+ local page=ensure()
+ if not page then return false end
+ G.kind,G.sections=kind,sections
+ place(page);page:Show();page.scroll:SetVerticalScroll(0);G.Layout()
+ return true
+end
+function G.Hide()
+ if G.page then G.page:Hide()end
+ G.kind=nil
+end
+function G.IsShown()return G.page and G.page:IsShown()or false end
+
+-- The quest-window note: fixed under the game's quest window (or near the top of the screen when there is none).
+local note
+local function noteFrame()
+ if note then return note end
+ local host=_G.QuestFrame
+ note=CreateFrame('Frame',nil,host or UIParent)
+ if host then note:SetFrameLevel(host:GetFrameLevel()+10)else note:SetFrameStrata('DIALOG')end
+ backing(note)
+ N.BronzeRectangle(note,1)
+ note.title=label(note,12);note.title:SetWordWrap(false);S.Text(note.title,'title',1,.82,0)
+ note.title:SetPoint('TOPLEFT',note,'TOPLEFT',10,-6);note.title:SetText('Grinding Forever')
+ note.body=label(note,14);note.body:SetPoint('TOPLEFT',note,'TOPLEFT',10,-22)
+ note:Hide()
+ return note
+end
+function G.QuestNote(message)
+ if type(message)~='string'or message==''then return false end
+ local f=noteFrame()
+ local host=_G.QuestFrame
+ local width=host and host.GetWidth and host:GetWidth()or 0
+ if width<=0 then width=320 end
+ f:ClearAllPoints()
+ if host then f:SetPoint('TOPLEFT',host,'BOTTOMLEFT',0,-2)else f:SetPoint('TOP',UIParent,'TOP',0,-160)end
+ f:SetWidth(width)
+ f.body:SetWidth(width-20);f.body:SetText(message)
+ f:SetHeight(f.body:GetStringHeight()+32)
+ f:Show()
+ return true
+end
+function G.HideQuestNote()if note then note:Hide()end end
+end)(ADDON,GF)
+-- GF_PAGES_20261202_END
