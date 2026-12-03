@@ -32,7 +32,11 @@ end
 
 -- Quests in GF's data that don't exist on Forever: never offered (map, steps, road). Owner, 2026-12-02, in Twilight Grove:
 -- "This questgiver might not exist" (Field Captain Palandar's 18 Duskwood Missions, from another WoW version's event).
-local NOT_ON_FOREVER = {{81730, 81747}}
+-- Also those the owner checked on Wowhead the same evening: not implemented, removed, never released, or placeholders
+-- (REUSE, test quests, "<CHANGE TO GOSSIP>"). 3911 The Last Element was replaced by 7201.
+local NOT_ON_FOREVER = {{81730, 81747}, {636, 636}, {785, 785}, {912, 912}, {1174, 1174}, {1263, 1263}, {1281, 1281}, {1283, 1283},
+    {1289, 1289}, {3111, 3111}, {3911, 3911}, {5101, 5101}, {5659, 5659}, {6000, 6000}, {7681, 7682}, {7797, 7797}, {7961, 7962},
+    {8001, 8001}, {8237, 8237}, {8274, 8274}, {8971, 8976}}
 for _, span in ipairs(NOT_ON_FOREVER) do
     for id = span[1], span[2] do
         local q = ns.ForeverQuestData and ns.ForeverQuestData.quests and ns.ForeverQuestData.quests[id]
@@ -556,7 +560,7 @@ function S2.hub(block)
 end
 function S2.loop(block, start, speed, faction)
     if block.bagRun then return false end
-    local hub = S2.hub(block)
+    local hub = block.hubHint or S2.hub(block)
     if not hub then return false end
     local atHub, field = {}, {}
     for _, st in ipairs(block.stops) do
@@ -585,6 +589,97 @@ function S2.loop(block, start, speed, faction)
     block.travel = (start and legSeconds(start, hub, speed, faction) or 0) + circuit
     block.minutes = (block.travel + block.work + n * STOP_SECONDS) / 60
     return true
+end
+-- A zone with two towns of quest givers runs as two loops (owner, 2026-12-02: "Split them into separate loops"): every
+-- cluster of 2+ quest givers at least HUB_GAP yards from the others is a hub; pickups and hand-ins go to the nearest hub,
+-- objectives to the hub where their quest is handed in (else the nearest). Each part is routed as its own loop.
+local HUB_GAP, MAX_HUBS = 600, 3
+local function giverSpots(block)
+    local spots = {}
+    for _, st in ipairs(block.stops) do
+        if st.row.kind ~= 'objective' then spots[#spots + 1] = st.loc
+        else
+            local e = endPoint(st.row.quest)
+            if e and e.mapID == block.mapID then spots[#spots + 1] = e end
+        end
+    end
+    return spots
+end
+function S2.hubs(block)
+    local spots, hubs = giverSpots(block), {}
+    while #hubs < MAX_HUBS do
+        local best, bestCount
+        for _, a in ipairs(spots) do
+            local apart = true
+            for _, h in ipairs(hubs) do
+                local d = yards(a, h)
+                if not d or d < HUB_GAP then apart = false break end
+            end
+            if apart then
+                local count = 0
+                for _, b in ipairs(spots) do if S2.near(a, b) then count = count + 1 end end
+                if not bestCount or count > bestCount then best, bestCount = a, count end
+            end
+        end
+        if not (bestCount and bestCount >= 2) then break end
+        hubs[#hubs + 1] = best
+    end
+    return hubs
+end
+local function nearestHub(hubs, loc)
+    local best, bestD
+    for i, h in ipairs(hubs) do
+        local d = yards(loc, h)
+        if d and (not bestD or d < bestD) then best, bestD = i, d end
+    end
+    return best
+end
+-- The parts of a zone's block, one per hub (or the block itself). `make` builds an empty block for the zone.
+function S2.split(block, make, add)
+    if block.bagRun then return {block} end
+    local hubs = S2.hubs(block)
+    if #hubs < 2 then return {block} end
+    local parts = {}
+    for i, h in ipairs(hubs) do
+        local part = make(block.mapID, block.zone)
+        part.hubHint, part.siblingOf = h, block
+        parts[i] = part
+    end
+    for _, st in ipairs(block.stops) do
+        local anchor = st.row.kind == 'objective' and endPoint(st.row.quest)
+        if not (anchor and anchor.mapID == block.mapID) then anchor = st.loc end
+        local part = parts[nearestHub(hubs, anchor) or 1]
+        add(part, st)
+    end
+    local kept = {}
+    for _, part in ipairs(parts) do
+        if part.stops[1] then
+            -- The hub's quest giver names the loop: "Stonetalon Mountains (Mor'rogal)".
+            for _, st in ipairs(part.stops) do
+                if st.row.kind ~= 'objective' and type(st.loc.name) == 'string' and S2.near(st.loc, part.hubHint) then
+                    part.zone = format('%s (%s)', block.zone, st.loc.name)
+                    break
+                end
+            end
+            kept[#kept + 1] = part
+        end
+    end
+    return #kept > 1 and kept or {block}
+end
+-- A zone's loops run back to back: later parts follow the first one wherever it lands.
+function S2.keepSiblings(blocks)
+    local out, placed = {}, {}
+    for _, b in ipairs(blocks) do
+        if not placed[b] then
+            out[#out + 1], placed[b] = b, true
+            if b.siblingOf then
+                for _, c in ipairs(blocks) do
+                    if not placed[c] and c.siblingOf == b.siblingOf then out[#out + 1], placed[c] = c, true end
+                end
+            end
+        end
+    end
+    return out
 end
 end
 
@@ -1225,6 +1320,86 @@ function P.NpcSpot(list)
         if p then return {mapID = p.mapID, x = p.x, y = p.y, name = p.name} end
     end
 end
+-- Hand-ins GF's own records lack, read on Wowhead's WoW Forever pages and checked by the owner (2026-12-02; facts only:
+-- who and where). Inside a dungeon: the step points to its entrance. Approximate spots are read off Wowhead's map pins.
+-- Named only: no map spot, the step names the NPC.
+local HANDIN = {
+    [1098] = {inside = 'Shadowfang Keep'}, [1144] = {inside = 'Razorfen Kraul'}, [5722] = {inside = 'Ragefire Chasm'},
+    [79946] = {inside = 'Scarlet Monastery'}, [79963] = {inside = 'Scarlet Monastery'}, [95250] = {inside = 'Ruins of Lordaeron'},
+    [96395] = {inside = 'Hall of Thanes'}, [96987] = {inside = 'City of Dalaran'},
+    [98287] = {mapID = 1453, x = 61.9, y = 30.6, name = 'Sprite Jumpsprocket'},
+    [92754] = {mapID = 1443, x = 70, y = 71, name = 'Mirda', approximate = true},
+    [94825] = {mapID = 1455, x = 25, y = 9, name = 'High Priestess Mims', approximate = true},
+    [98471] = {who = 'Elaadrin Evengale, on the cliffs above the Uplands in Alterac Mountains'},
+    [6661] = {who = 'Monty, in the Deeprun Tram (Ironforge end)'},
+    [6662] = {who = 'Nipsy, in the Deeprun Tram (Stormwind end)'},
+}
+P.HANDIN = HANDIN
+local function entranceOf(name)
+    local facts = dungeonFacts()
+    local d = facts[name]
+    if not d then
+        for key, f in pairs(facts) do if key:find(name, 1, true) then d = f break end end
+    end
+    local e = d and d.entrance
+    if type(e) ~= 'table' then return nil end
+    local mapID, x, y = num(e.mapID) or num(e[1]), num(e.x) or num(e[2]), num(e.y) or num(e[3])
+    return mapID and x and y and {mapID = mapID, x = x, y = y} or nil
+end
+-- A hand-in spot when GF's records have none: the reviewed list above, then where this character handed it in before.
+function P.HandInSpot(id)
+    local h = HANDIN[id]
+    if h and h.mapID then return {mapID = h.mapID, x = h.x, y = h.y, name = h.name .. (h.approximate and ' (approximate spot)' or '')} end
+    if h and h.inside then
+        local e = entranceOf(h.inside)
+        if e then e.name = 'Inside ' .. h.inside return e end
+    end
+    local seen = E.db and type(E.db.learnedEnds) == 'table' and E.db.learnedEnds[id]
+    if type(seen) == 'table' and num(seen.mapID) then return {mapID = seen.mapID, x = seen.x, y = seen.y, name = seen.name} end
+end
+-- What a hand-in step without a spot says.
+function P.HandInText(id)
+    local h = HANDIN[id]
+    if h and h.who then return format('Plan: hand in to %s.', h.who) end
+    if h and h.inside then return format('Plan: handed in inside %s.', h.inside) end
+    return 'Plan: GF doesn\'t know where to hand this in yet: your quest log names the NPC. GF remembers the spot once you have handed it in.'
+end
+-- Whether GF's own records place a quest's hand-in (its spots, or its NPC's spawns).
+local function ownEnd(id)
+    local e = ns.QuestLocationEvidence and ns.QuestLocationEvidence[id]
+    if type(e) == 'table' and type(e.endPoints) == 'table' and e.endPoints[1] then return true end
+    local data = ns.ForeverQuestData
+    local spawns = data and data.spawns or EMPTY
+    for _, w in ipairs((questFacts(id) or EMPTY).ends or EMPTY) do
+        local list = spawns[w.kind .. ':' .. w.id]
+        if type(list) == 'table' and list[1] then return true end
+    end
+    return false
+end
+-- The turn-in window is open: remember where this character stands for a hand-in GF had no spot for.
+function P.LearnEnd()
+    local id = num(call(GetQuestID))
+    if not (E.db and id and questFacts(id)) or ownEnd(id) or HANDIN[id] and not HANDIN[id].who then return end
+    local here = E.CurrentPosition and E.CurrentPosition()
+    if type(here) ~= 'table' or not (num(here.mapID) and num(here.x) and num(here.y)) then return end
+    local name = call(UnitName, 'npc')
+    E.db.learnedEnds = type(E.db.learnedEnds) == 'table' and E.db.learnedEnds or {}
+    E.db.learnedEnds[id] = {mapID = here.mapID, x = floor(here.x * 10 + 0.5) / 10, y = floor(here.y * 10 + 0.5) / 10,
+        name = type(name) == 'string' and public(name) and name or nil}
+end
+-- Reputation a quest needs before it can be picked up (owner's Wowhead check: Magram Clan Centaur Friendly). Returns the
+-- faction's name when the character's standing is too low, or nil (also when the game doesn't say).
+local NEEDS_REPUTATION = {[92754] = {faction = 93, standing = 5, name = 'Magram Clan Centaur'}}
+function P.RepMissing(id)
+    local need = NEEDS_REPUTATION[id]
+    if not need then return nil end
+    local standing
+    local data = C_Reputation and C_Reputation.GetFactionDataByID and call(C_Reputation.GetFactionDataByID, need.faction)
+    if type(data) == 'table' then standing = num(data.reaction) end
+    if not standing then standing = num((select(3, call(GetFactionInfoByID, need.faction)))) end
+    if not standing then return nil end
+    return standing < need.standing and need.name or nil
+end
 S1.title = questTitle
 S1.criticalLine = function(why) return format('Plan: %s, so GF keeps it even if it gives little XP.', why) end
 end
@@ -1648,6 +1823,15 @@ function P.Build(rows, s, pace, bags)
             if not addStop(b, st) then tail[#tail + 1] = st end
         end
     end
+    -- Zones with two towns of quest givers: one loop per hub (Stage 2).
+    local split = {}
+    for _, b in ipairs(blocks) do
+        for i, part in ipairs(S2.split(b, newBlock, addStop)) do
+            split[#split + 1] = part
+            if i == 1 then byZone[b.mapID] = part end
+        end
+    end
+    blocks = split
     local here, home = start and start.mapID, start and world(start)
     local committed = committedTrip(byZone)
     local homeMap = committed or here
@@ -1701,6 +1885,14 @@ function P.Build(rows, s, pace, bags)
         end
         blocks = ordered
         fitShortTrips(blocks, start, speed, faction)
+        -- A zone's loops run back to back (each from where the one before ends).
+        local together = S2.keepSiblings(blocks)
+        local moved = false
+        for i, b in ipairs(together) do if blocks[i] ~= b then moved = true end end
+        if moved then
+            blocks = together
+            laterTravel(blocks, start, speed, faction)
+        end
     end
     sort(tail, function(a, b) return (a.row._priority or 0) > (b.row._priority or 0) end)
     local order = {}
@@ -1781,6 +1973,9 @@ local function annotate(plan)
     for _, st in ipairs(plan.tail) do
         local lines = st.waits and {WAITS_LINE} or st.holds and {HOLDS_LINE} or {}
         if st.row._critical then lines[#lines + 1] = S1.criticalLine(st.row._critical) end
+        if st.row.kind == 'turnin' and type(st.row.destination) ~= 'table' and type(st.row.quest) == 'number' then
+            lines[#lines + 1] = P.HandInText(st.row.quest)
+        end
         setReason(st.row, lines)
     end
 end
@@ -2121,7 +2316,11 @@ function S2.refit(old, rows, s, pace)
                 st.row = row
                 route[#route + 1] = st
             elseif st.row.kind ~= 'turnin' then
-                local ready = take(readyOf[st.row.quest])
+                -- The hand-in takes the pickup's place only in the same zone (owner, 2026-12-03: "Speak with Regthar
+                -- Deathgate", picked up in Orgrimmar and handed in in The Barrens, became the Orgrimmar trip's stop).
+                -- Elsewhere it joins a trip in its own zone, below.
+                local d = readyOf[st.row.quest] and readyOf[st.row.quest].destination
+                local ready = type(d) == 'table' and d.mapID == b.mapID and take(readyOf[st.row.quest]) or nil
                 if ready then
                     local nst = stopFor(ready, s, pace, level, values)
                     if b.hub and S2.near(ready.destination, b.hub) then back[#back + 1] = nst else route[#route + 1] = nst end
@@ -2147,7 +2346,11 @@ function S2.refit(old, rows, s, pace)
             if not onTrip(st) then tail[#tail + 1] = st
             else
                 local map, home = st.loc.mapID, nil
-                for bi = 2, #blocks do if blocks[bi].mapID == map and not blocks[bi].bagRun then home = blocks[bi] break end end
+                -- A hand-in that became ready in the zone of the trip under way joins that trip (owner, 2026-12-03:
+                -- Alliance Relations, ready next to you in Orgrimmar, waited for a later trip).
+                local first = blocks[1]
+                if row.kind == 'turnin' and first and first.mapID == map and not first.bagRun then home = first end
+                for bi = 2, #blocks do if not home and blocks[bi].mapID == map and not blocks[bi].bagRun then home = blocks[bi] break end end
                 if not home then
                     home = newBlock(map, zoneName(st.loc))
                     home.route, home.minutes = {}, 0
@@ -2217,6 +2420,12 @@ function P.Apply(out, s)
     local bags = P.BagState()
     -- Obsolete quests leave the leveling steps; critical ones stay (Stage 1).
     P.left, P.awaiting = S1.sortOut(out, s, pace)
+    -- A hand-in step GF has no spot for says so (or names the NPC) instead of staying blank.
+    for _, row in ipairs(out) do
+        if type(row) == 'table' and row.kind == 'turnin' and type(row.quest) == 'number' and type(row.destination) ~= 'table' then
+            setReason(row, {P.HandInText(row.quest)})
+        end
+    end
     local behind = P.BehindProfessions(s.skills, num(s.level) or 1)
     local promoted = S1.pacePickups(out, s, behind)
     -- Pickups nearby for somewhere else leave the top to the steps that stay there (the trip fills in after those).
@@ -3055,6 +3264,7 @@ if events then
             pcall(P.ReadAuctions)
         elseif event == 'QUEST_DETAIL' or event == 'QUEST_COMPLETE' then
             pcall(P.RecordOffer)
+            if event == 'QUEST_COMPLETE' then pcall(P.LearnEnd) end
         elseif event == 'TRAINER_SHOW' or event == 'TRAINER_UPDATE' then
             pcall(P.ReadTrainer)
         elseif event == 'TAXIMAP_OPENED' then

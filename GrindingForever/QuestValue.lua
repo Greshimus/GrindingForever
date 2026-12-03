@@ -14,44 +14,97 @@ local call, public = E.Call, E.Public
 local function num(v) if public(v) and type(v) == 'number' then return v end end
 local function str(v) if public(v) and type(v) == 'string' and v ~= '' then return v end end
 
--- Approximate leveling weights per role. Stamina and Armor count because survivability
--- and less downtime are why gear matters while leveling.
+-- Gear is judged with the weights of the character's spec (PlanData.statWeights, worked out from Wowhead's
+-- Forever stat priority guides; facts only). These role weights are the fallback, and what "/gfp role" picks.
+-- Per point on the item; hit, crit, haste, expertise, dodge, parry and block per 1% (as Forever gear shows them).
+-- Stamina and Armor keep a share because survival and less downtime are why gear matters while leveling.
 local WEIGHTS = {
-    agility = {AGI = 1.0, STR = 0.5, STA = 0.6, AP = 0.45, RAP = 0.35, CRIT = 0.8, HIT = 0.8, ARMOR = 0.02, INT = 0.05, SPI = 0.1, DPS = 2.5},
-    strength = {STR = 1.0, AGI = 0.6, STA = 0.7, AP = 0.45, CRIT = 0.8, HIT = 0.8, ARMOR = 0.03, DEF = 0.3, DPS = 2.5},
-    feral = {STR = 1.0, AGI = 0.9, STA = 0.7, AP = 0.5, CRIT = 0.8, HIT = 0.8, ARMOR = 0.03, DPS = 0},
-    caster = {INT = 0.8, SPI = 0.4, STA = 0.5, SP = 1.0, SPELLCRIT = 0.7, SPELLHIT = 0.8, MP5 = 0.8, ARMOR = 0.005, DPS = 0},
-    healer = {INT = 0.9, SPI = 0.7, STA = 0.4, SP = 0.9, HEAL = 0.9, MP5 = 1.0, ARMOR = 0.005, DPS = 0},
+    agility = {AGI = 1.0, STR = 0.45, STA = 0.5, AP = 0.43, RAP = 0.37, HIT = 26, CRIT = 14, HASTE = 13, EXP = 20,
+        WSKILL = 12, ARMOR = 0.02, INT = 0.2, SPI = 0.1, DPS = 10, RDPS = 8},
+    strength = {STR = 1.0, AGI = 0.8, STA = 0.5, AP = 0.42, HIT = 30, EXP = 22, CRIT = 15.7, HASTE = 15.4, WSKILL = 13.3,
+        ARMOR = 0.02, DEF = 0.2, DPS = 5.8, RDPS = 0.3},
+    feral = {AGI = 1.0, STR = 1.0, AP = 0.5, FAP = 0.5, CRIT = 16, HIT = 15, EXP = 12, HASTE = 10, DPS = 3, STA = 0.7,
+        ARMOR = 0.03, INT = 0.1, SPI = 0.1},
+    caster = {SP = 1.0, SPELLDMG = 1.0, FIRE = 0.5, FROST = 0.5, SHADOW = 0.5, NATURE = 0.5, ARCANE = 0.5, SPELLHIT = 11,
+        HIT = 11, SPELLCRIT = 9, CRIT = 9, HASTE = 7, PIERCE = 0.6, INT = 0.4, SPI = 0.3, MP5 = 0.8, STA = 0.5,
+        ARMOR = 0.005, RDPS = 5},
+    healer = {HEAL = 1.0, SP = 1.0, SPELLDMG = 0.4, INT = 0.7, SPI = 0.5, MP5 = 1.5, SPELLCRIT = 8, CRIT = 8, HASTE = 7,
+        STA = 0.4, ARMOR = 0.005, RDPS = 5},
+    tank = {STA = 1.2, DEF = 1.0, ARMOR = 0.06, AGI = 0.9, STR = 0.8, AP = 0.4, EXP = 25, HIT = 13, CRIT = 7.5, HASTE = 4.5,
+        BLOCKVAL = 0.5, BLOCK = 5, PARRY = 6, DODGE = 6, DPS = 3, RDPS = 0.3},
+    spelltank = {STA = 1.2, SP = 1.0, SPELLDMG = 1.0, HOLY = 0.9, HIT = 21, DEF = 1.0, ARMOR = 0.06, EXP = 15, AGI = 0.6,
+        BLOCK = 5, PARRY = 5, DODGE = 5, CRIT = 12, SPELLCRIT = 12, SPELLHIT = 9, HASTE = 7, STR = 0.3, INT = 0.3,
+        BLOCKVAL = 0.3, MP5 = 0.4, DPS = 1.5},
 }
 V.WEIGHTS = WEIGHTS
 local STAT_KEYS = {
     ITEM_MOD_AGILITY_SHORT = 'AGI', ITEM_MOD_STRENGTH_SHORT = 'STR', ITEM_MOD_STAMINA_SHORT = 'STA',
     ITEM_MOD_INTELLECT_SHORT = 'INT', ITEM_MOD_SPIRIT_SHORT = 'SPI', ITEM_MOD_ATTACK_POWER_SHORT = 'AP',
-    ITEM_MOD_RANGED_ATTACK_POWER_SHORT = 'RAP', ITEM_MOD_CRIT_RATING_SHORT = 'CRIT', ITEM_MOD_HIT_RATING_SHORT = 'HIT',
+    ITEM_MOD_RANGED_ATTACK_POWER_SHORT = 'RAP', ITEM_MOD_FERAL_ATTACK_POWER_SHORT = 'FAP',
+    ITEM_MOD_CRIT_RATING_SHORT = 'CRIT', ITEM_MOD_CRIT_MELEE_RATING_SHORT = 'CRIT', ITEM_MOD_CRIT_RANGED_RATING_SHORT = 'CRIT',
+    ITEM_MOD_HIT_RATING_SHORT = 'HIT', ITEM_MOD_HIT_MELEE_RATING_SHORT = 'HIT', ITEM_MOD_HIT_RANGED_RATING_SHORT = 'HIT',
     ITEM_MOD_CRIT_SPELL_RATING_SHORT = 'SPELLCRIT', ITEM_MOD_HIT_SPELL_RATING_SHORT = 'SPELLHIT',
-    ITEM_MOD_SPELL_POWER_SHORT = 'SP', ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = 'SP', ITEM_MOD_SPELL_HEALING_DONE_SHORT = 'HEAL',
+    ITEM_MOD_HASTE_RATING_SHORT = 'HASTE', ITEM_MOD_HASTE_SPELL_RATING_SHORT = 'HASTE', ITEM_MOD_HASTE_MELEE_RATING_SHORT = 'HASTE',
+    ITEM_MOD_EXPERTISE_RATING_SHORT = 'EXP', ITEM_MOD_SPELL_PENETRATION_SHORT = 'PIERCE',
+    ITEM_MOD_SPELL_POWER_SHORT = 'SP', ITEM_MOD_SPELL_DAMAGE_DONE_SHORT = 'SPELLDMG', ITEM_MOD_SPELL_HEALING_DONE_SHORT = 'HEAL',
     ITEM_MOD_MANA_REGENERATION_SHORT = 'MP5', ITEM_MOD_DEFENSE_SKILL_RATING_SHORT = 'DEF',
+    ITEM_MOD_DODGE_RATING_SHORT = 'DODGE', ITEM_MOD_PARRY_RATING_SHORT = 'PARRY', ITEM_MOD_BLOCK_RATING_SHORT = 'BLOCK',
+    ITEM_MOD_BLOCK_VALUE_SHORT = 'BLOCKVAL',
     ITEM_MOD_ARMOR_SHORT = 'ARMOR', RESISTANCE0_NAME = 'ARMOR', ITEM_MOD_DAMAGE_PER_SECOND_SHORT = 'DPS',
 }
--- Talent tree order per class -> role.
+-- Forever's own stats (school damage, weapon skill, spell piercing) may come under names this client build chose:
+-- recognised by words in the stat's name or its label, once per name. Resistances never count.
+local STAT_WORDS = {
+    {'EXPERTISE', 'EXP'}, {'HASTE', 'HASTE'}, {'PIERC', 'PIERCE'}, {'PENETRAT', 'PIERCE'}, {'WEAPON SKILL', 'WSKILL'},
+    {'WEAPON_SKILL', 'WSKILL'}, {'BLOCK VALUE', 'BLOCKVAL'}, {'BLOCK_VALUE', 'BLOCKVAL'}, {'FIRE', 'FIRE'},
+    {'FROST', 'FROST'}, {'SHADOW', 'SHADOW'}, {'NATURE', 'NATURE'}, {'ARCANE', 'ARCANE'}, {'HOLY', 'HOLY'},
+}
+local statCodes = {}
+local function statCode(key)
+    local code = STAT_KEYS[key] or statCodes[key]
+    if code ~= nil then return code or nil end
+    local label = _G and type(_G[key]) == 'string' and _G[key] or ''
+    local text = (key .. ' ' .. label):upper()
+    code = false
+    if not text:find('RESIST', 1, true) then
+        for _, pair in ipairs(STAT_WORDS) do
+            if text:find(pair[1], 1, true) then code = pair[2]; break end
+        end
+    end
+    statCodes[key] = code
+    return code or nil
+end
+-- Stats Forever gear shows as percent. A value above PERCENT_GUARD is read as a rating instead (unverified in game).
+local PERCENT = {HIT = true, CRIT = true, SPELLHIT = true, SPELLCRIT = true, HASTE = true, EXP = true, DODGE = true,
+    PARRY = true, BLOCK = true}
+local PERCENT_GUARD, RATING_PER_PERCENT = 6, 14
+-- Talent trees in the game's order per class, and the fallback role of each.
+local SPECS = {
+    WARRIOR = {'Arms', 'Fury', 'Protection'}, PALADIN = {'Holy', 'Protection', 'Retribution'},
+    HUNTER = {'Beast Mastery', 'Marksmanship', 'Survival'}, ROGUE = {'Assassination', 'Combat', 'Subtlety'},
+    PRIEST = {'Discipline', 'Holy', 'Shadow'}, SHAMAN = {'Elemental', 'Enhancement', 'Restoration'},
+    MAGE = {'Arcane', 'Fire', 'Frost'}, WARLOCK = {'Affliction', 'Demonology', 'Destruction'},
+    DRUID = {'Balance', 'Feral', 'Restoration'},
+}
 local ROLES = {
-    WARRIOR = {'strength', 'strength', 'strength'}, PALADIN = {'healer', 'strength', 'strength'},
+    WARRIOR = {'strength', 'strength', 'tank'}, PALADIN = {'healer', 'spelltank', 'strength'},
     HUNTER = {'agility', 'agility', 'agility'}, ROGUE = {'agility', 'agility', 'agility'},
-    PRIEST = {'healer', 'healer', 'caster'}, SHAMAN = {'caster', 'agility', 'healer'},
+    PRIEST = {'healer', 'healer', 'caster'}, SHAMAN = {'caster', 'strength', 'healer'},
     MAGE = {'caster', 'caster', 'caster'}, WARLOCK = {'caster', 'caster', 'caster'},
     DRUID = {'caster', 'feral', 'healer'},
 }
-local DEFAULT_ROLE = {WARRIOR = 'strength', PALADIN = 'strength', HUNTER = 'agility', ROGUE = 'agility',
-    PRIEST = 'healer', SHAMAN = 'agility', MAGE = 'caster', WARLOCK = 'caster', DRUID = 'caster'}
--- Talent tree names -> role (names are steadier than tab positions across client builds).
-local TREE_ROLES = {
-    ['Feral Combat'] = 'feral', Feral = 'feral', Balance = 'caster', Restoration = 'healer', Elemental = 'caster', Enhancement = 'agility',
-    Holy = 'healer', Discipline = 'healer', Shadow = 'caster', Protection = 'strength', Retribution = 'strength',
-    Arms = 'strength', Fury = 'strength', ['Beast Mastery'] = 'agility', Marksmanship = 'agility', Survival = 'agility',
-    Assassination = 'agility', Combat = 'agility', Subtlety = 'agility', Arcane = 'caster', Fire = 'caster',
-    Frost = 'caster', Affliction = 'caster', Demonology = 'caster', Destruction = 'caster',
-}
-local RESTORATION = {DRUID = 'healer', SHAMAN = 'healer'}
+-- Before any talent points: the spec most characters of the class level as.
+local DEFAULT_SPEC = {WARRIOR = 1, PALADIN = 3, HUNTER = 1, ROGUE = 2, PRIEST = 3, SHAMAN = 2, MAGE = 3, WARLOCK = 1, DRUID = 1}
+local TREE_ALIASES = {['Feral Combat'] = 'Feral'}
+local function specIndex(class, name)
+    name = name and (TREE_ALIASES[name] or name)
+    for i, spec in ipairs(SPECS[class] or {}) do
+        if spec == name then return i end
+    end
+end
+local KNOWN_TREE = {}
+for _, list in pairs(SPECS) do for _, name in ipairs(list) do KNOWN_TREE[name] = true end end
+KNOWN_TREE['Feral Combat'] = true
 -- Armor subclass -> level the class can wear it (nil = never). Subclass 0 (rings, necks, trinkets) is open to all.
 local ARMOR = {
     WARRIOR = {[1] = 0, [2] = 0, [3] = 0, [4] = 40, [6] = 0}, PALADIN = {[1] = 0, [2] = 0, [3] = 0, [4] = 40, [6] = 0, [7] = 0},
@@ -88,7 +141,7 @@ local SLOT_NAMES = {[1] = 'head', [2] = 'neck', [3] = 'shoulders', [5] = 'chest'
 local RECIPE_PROFESSIONS = {[1] = 'Leatherworking', [2] = 'Tailoring', [3] = 'Engineering', [4] = 'Blacksmithing',
     [5] = 'Cooking', [6] = 'Alchemy', [7] = 'First Aid', [8] = 'Enchanting', [9] = 'Fishing'}
 
-local cache, slotCache, pending, requested = {}, {}, {}, {}
+local cache, slotCache, statCache, pending, requested = {}, {}, {}, {}, {}
 local revision, roleCache = 0, nil
 -- Item details are asked of the game in small batches (other addons react to every item that arrives).
 local REQUESTS_PER_SECOND = 10
@@ -106,7 +159,7 @@ local function dirty()
     if ns.ProfessionGuide then ns.ProfessionGuide.dirty = true end
 end
 local function reset(full)
-    cache, slotCache = {}, {}
+    cache, slotCache, statCache = {}, {}, {}
     if full then roleCache = nil end
     revision = revision + 1
 end
@@ -156,19 +209,52 @@ local function itemInfo(id)
 end
 V.ItemInfo = itemInfo
 
-local function statScore(link, weights)
-    local get = (C_Item and C_Item.GetItemStats) or GetItemStats
-    local stats = link and call(get, link)
-    if type(stats) ~= 'table' then return nil end
-    local total = 0
-    for key, value in pairs(stats) do
-        local stat = STAT_KEYS[key]
-        local weight = stat and weights[stat]
-        if weight and type(value) == 'number' then total = total + weight * value end
+-- A weapon's damage per second from its tooltip, when the item's stats leave it out.
+local function tooltipDPS(link)
+    local get = C_TooltipInfo and C_TooltipInfo.GetHyperlink
+    local data = get and call(get, link)
+    for _, line in ipairs(type(data) == 'table' and type(data.lines) == 'table' and data.lines or {}) do
+        local text = type(line) == 'table' and str(line.leftText)
+        local dps = text and text:match('%(([%d%.,]+) damage per second%)')
+        if dps then return tonumber((dps:gsub(',', '.'))) end
     end
+end
+-- An item's stats as GF's codes ({STR = 4, DPS = 12.1, ...}), cached until gear or talents change.
+local function statTable(link)
+    if not link then return nil end
+    local hit = statCache[link]
+    if hit ~= nil then return hit or nil end
+    local get = (C_Item and C_Item.GetItemStats) or GetItemStats
+    local stats = call(get, link)
+    if type(stats) ~= 'table' then return nil end
+    local out = {}
+    for key, value in pairs(stats) do
+        local code = type(key) == 'string' and type(value) == 'number' and statCode(key)
+        if code then
+            if PERCENT[code] and value > PERCENT_GUARD then value = value / RATING_PER_PERCENT end
+            out[code] = (out[code] or 0) + value
+        end
+    end
+    local id = tonumber(tostring(link):match('item:(%d+)'))
+    local class = id and select(12, call(C_Item and C_Item.GetItemInfo or GetItemInfo, id))
+    if not out.DPS and class == 2 then out.DPS = tooltipDPS(link) end
+    statCache[link] = out
+    return out
+end
+V.StatTable = statTable
+local function weightOf(weights, code, ranged)
+    if code == 'DPS' and ranged then return weights.RDPS or 0 end
+    return weights[code] or 0
+end
+local function statScore(link, weights, ranged)
+    local stats = statTable(link)
+    if not stats then return nil end
+    local total = 0
+    for code, value in pairs(stats) do total = total + weightOf(weights, code, ranged) * value end
     return total
 end
 V.StatScore = statScore
+local RANGED_LOC = {INVTYPE_RANGED = true, INVTYPE_RANGEDRIGHT = true, INVTYPE_THROWN = true}
 
 -- Points spent in one talent tree, and the tree's name. Client builds differ in where
 -- GetTalentTabInfo puts "points spent" and whether the talent group is passed, so try the
@@ -177,7 +263,7 @@ local function treePoints(tab, group)
     local points, name = 0, nil
     for _, args in ipairs({{tab}, {tab, false, false, group}}) do
         local a, b, c, d, e, f, g = call(GetTalentTabInfo, unpack(args))
-        name = name or (str(a) and TREE_ROLES[a] and a) or (str(b) and TREE_ROLES[b] and b) or str(a)
+        name = name or (str(a) and KNOWN_TREE[a] and a) or (str(b) and KNOWN_TREE[b] and b) or str(a)
         local values = {c, e, f, d, g}
         for i = 1, 5 do
             local n = num(values[i])
@@ -252,10 +338,8 @@ local function traitTrees()
     return trees
 end
 
--- Role: the owner's saved choice ("/gfp role"), else the tree with the most points, else a class default.
-local function detectRole(class)
-    local saved = E.db and E.db.questValueRole
-    if type(saved) == 'string' and WEIGHTS[saved] then return saved, 'your choice (/gfp role auto to undo)' end
+-- The talent tree with the most points: its place in the class's tree order, the spread and the tree's name.
+local function bestTree()
     local trees = traitTrees()
     if trees then
         local best, spread = nil, {}
@@ -263,11 +347,7 @@ local function detectRole(class)
             spread[i] = t.spent
             if t.spent > 0 and (not best or t.spent > trees[best].spent) then best = i end
         end
-        if best then
-            local name = trees[best].name
-            local role = (name and TREE_ROLES[name]) or (ROLES[class] and ROLES[class][best])
-            if role then return role, 'talents ' .. table.concat(spread, '/') .. (name and (', ' .. name) or '') end
-        end
+        if best then return best, spread, trees[best].name end
     end
     local group = num(call(GetActiveTalentGroup)) or 1
     local best, bestPoints, bestName, spread = nil, 0, nil, {}
@@ -276,22 +356,41 @@ local function detectRole(class)
         spread[#spread + 1] = points
         if points > bestPoints then best, bestPoints, bestName = tab, points, name end
     end
-    if best then
-        local role = (bestName == 'Restoration' and RESTORATION[class]) or (bestName and TREE_ROLES[bestName])
-            or (ROLES[class] and ROLES[class][best])
-        if role then return role, 'talents ' .. table.concat(spread, '/') .. (bestName and (', ' .. bestName) or '') end
+    return best, spread, bestName
+end
+
+-- Spec and role: the tree with the most points, else the class's usual leveling spec.
+-- The owner's saved role ("/gfp role") replaces the spec's weights.
+local function detectRole(class)
+    local best, spread, name = bestTree()
+    local index = best and (specIndex(class, name) or best)
+    local source = best and ('talents ' .. table.concat(spread, '/') .. (name and (', ' .. name) or ''))
+    if not (index and ROLES[class] and ROLES[class][index]) then
+        index, source = DEFAULT_SPEC[class] or 1, 'class default (no talent points yet)'
     end
-    return DEFAULT_ROLE[class] or 'strength', 'class default (no talent data found)'
+    local spec = SPECS[class] and SPECS[class][index]
+    local role = ROLES[class] and ROLES[class][index] or 'strength'
+    local saved = E.db and E.db.questValueRole
+    if type(saved) == 'string' and WEIGHTS[saved] then return saved, 'your choice (/gfp role auto to undo)', nil end
+    return role, source, spec
 end
 V.DetectRole = detectRole
+
+local function specWeights(class, spec)
+    local data = ns.PlanData and ns.PlanData.statWeights
+    local byClass = spec and type(data) == 'table' and data[class]
+    return type(byClass) == 'table' and type(byClass[spec]) == 'table' and byClass[spec] or nil
+end
 
 local function context(s)
     local _, class = call(UnitClass, 'player')
     class = str(class) or (s and s.class and tostring(s.class):upper()) or 'WARRIOR'
     local level = (s and num(s.level)) or num(call(UnitLevel, 'player')) or 1
     if not roleCache or roleCache.class ~= class then
-        local role, source = detectRole(class)
-        roleCache = {class = class, role = role, source = source}
+        local role, source, spec = detectRole(class)
+        local weights = specWeights(class, spec)
+        roleCache = {class = class, role = role, source = source, spec = weights and spec or nil,
+            weights = weights or WEIGHTS[role] or WEIGHTS.strength}
     end
     local xpMax = num(call(UnitXPMax, 'player'))
     local maxLevel = num(call(GetMaxPlayerLevel)) or 60
@@ -300,7 +399,7 @@ local function context(s)
     raceId = num(s and s.raceId) or num(raceId)
     local race = (raceId == 95 or raceId == 96) and 'Skyborne' or str(s and s.race) or str(raceFile)
     return {class = class, level = level, role = roleCache.role, roleSource = roleCache.source, race = race,
-        weights = WEIGHTS[roleCache.role], xpMax = (level < maxLevel) and xpMax or nil, skills = s and s.skills or {}}
+        spec = roleCache.spec, weights = roleCache.weights, xpMax = (level < maxLevel) and xpMax or nil, skills = s and s.skills or {}}
 end
 
 local function emptyLabel(slot)
@@ -313,7 +412,7 @@ local function slotScore(slot, weights)
     local key = slot .. ':' .. tostring(weights)
     if slotCache[key] == nil then
         local link = call(GetInventoryItemLink, 'player', slot)
-        slotCache[key] = str(link) and {statScore(link, weights) or 0, false} or {0, true}
+        slotCache[key] = str(link) and {statScore(link, weights, slot == 18) or 0, false} or {0, true}
     end
     return slotCache[key][1], slotCache[key][2]
 end
@@ -340,7 +439,7 @@ local function gearCheck(id, ctx)
         d.why = 'not gear'; return d
     end
     if info.req > ctx.level + 2 then d.why = 'requires level ' .. info.req; return d end
-    local new = statScore(info.link, ctx.weights)
+    local new = statScore(info.link, ctx.weights, RANGED_LOC[info.loc])
     if not new then pending[id] = true; return {waiting = true} end
     local old, empty, target
     if info.loc == 'INVTYPE_2HWEAPON' then
@@ -376,6 +475,64 @@ end
 -- Gear verdict for any item (used by the quest planner for possible boss-drop upgrades).
 function V.GearCheck(id, s)
     return gearCheck(id, context(s))
+end
+
+-- How a stat change reads under a reward: "+3.4 weapon DPS", "+1% hit", "-2 Agility".
+local STAT_LABELS = {
+    AGI = 'Agility', STR = 'Strength', STA = 'Stamina', INT = 'Intellect', SPI = 'Spirit', AP = 'attack power',
+    RAP = 'ranged attack power', FAP = 'feral attack power', DPS = 'weapon DPS', HIT = 'hit', CRIT = 'crit',
+    SPELLHIT = 'spell hit', SPELLCRIT = 'spell crit', HASTE = 'haste', EXP = 'expertise', WSKILL = 'weapon skill',
+    PIERCE = 'spell piercing', SP = 'spell power', SPELLDMG = 'spell damage', HEAL = 'healing', FIRE = 'fire damage',
+    FROST = 'frost damage', SHADOW = 'shadow damage', NATURE = 'nature damage', ARCANE = 'arcane damage',
+    HOLY = 'holy damage', MP5 = 'mana per 5 sec', DEF = 'defense', DODGE = 'dodge', PARRY = 'parry', BLOCK = 'block',
+    BLOCKVAL = 'block value', ARMOR = 'armor',
+}
+local KEY_STATS = 3
+local function statLine(code, delta)
+    local sign = delta > 0 and '+' or '-'
+    local size = math.abs(delta)
+    if PERCENT[code] then return string.format('%s%g%% %s', sign, math.floor(size * 10 + 0.5) / 10, STAT_LABELS[code]) end
+    if code == 'DPS' then return string.format('%s%.1f %s', sign, size, STAT_LABELS[code]) end
+    return string.format('%s%d %s', sign, math.floor(size + 0.5), STAT_LABELS[code] or code)
+end
+local function wornStats(slot)
+    local link = str(call(GetInventoryItemLink, 'player', slot))
+    return link and statTable(link) or {}
+end
+
+-- One reward compared with what the character wears: the gear verdict plus its key stat changes, the ones that
+-- weigh most for this spec first ({text, up} each; up = true for a gain).
+function V.Compare(id, s)
+    local ctx = context(s)
+    local d = gearCheck(id, ctx)
+    if d.waiting or not d.new then return d end
+    local new = statTable(d.info.link) or {}
+    local old = {}
+    local worn = d.info.loc == 'INVTYPE_2HWEAPON' and {16, 17} or (not d.empty and {d.slot}) or {}
+    for _, slot in ipairs(worn) do
+        for code, value in pairs(wornStats(slot)) do old[code] = (old[code] or 0) + value end
+    end
+    local ranged = RANGED_LOC[d.info.loc]
+    local changes = {}
+    for _, list in ipairs({new, old}) do
+        for code in pairs(list) do
+            local delta = (new[code] or 0) - (old[code] or 0)
+            local weight = weightOf(ctx.weights, code, ranged)
+            if not changes[code] and weight > 0 and math.abs(delta) >= 0.05 and STAT_LABELS[code] then
+                changes[code] = {code = code, delta = delta, worth = math.abs(delta * weight)}
+            end
+        end
+    end
+    local list = {}
+    for _, c in pairs(changes) do list[#list + 1] = c end
+    table.sort(list, function(a, b) return a.worth > b.worth end)
+    d.lines = {}
+    for i = 1, math.min(KEY_STATS, #list) do
+        d.lines[i] = {text = statLine(list[i].code, list[i].delta), up = list[i].delta > 0}
+    end
+    d.percent = (d.fraction and not d.empty) and math.floor(d.fraction * 100 + 0.5) or nil -- an empty slot has no "before"
+    d.upgrade = d.value > 0
+    return d
 end
 
 local function professionValue(info, ctx)
@@ -486,7 +643,7 @@ function V.Score(quest, s)
     end
     local result = {quest = quest, total = total, bonus = math.floor(math.min(1.5, total) * 200 + 0.5),
         gear = gear, xp = xp, xpShare = xpShare, xpPart = xpPart, gold = gold, goldPart = goldPart, profession = bestProf,
-        reason = reason, waiting = waiting, role = ctx.role, roleSource = ctx.roleSource, live = live ~= nil, items = items}
+        reason = reason, waiting = waiting, role = ctx.spec or ctx.role, roleSource = ctx.roleSource, live = live ~= nil, items = items}
     if not waiting then cache[key] = result end
     return result
 end
@@ -528,6 +685,158 @@ function V.HubBonus(members, s)
 end
 if planner then planner.HubValueBonus = V.HubBonus end
 
+-- Quest rewards in the game's quest window (owner, 2026-12-02): GF's green arrow and the gain on every reward that
+-- is an upgrade, GF's advice in its note under the window, and the key stat changes in the reward's tooltip.
+-- Shown when a quest is offered and when it is handed in. GF never picks a reward.
+do
+    local ARROW = 'Interface\\AddOns\\GrindingForever\\Media\\UpgradeArrow'
+    local RETRIES, RETRY_SECONDS = 8, 0.4
+    local tries, queued = 0, false
+
+    local function rewardButtons()
+        local frame, list = _G.QuestInfoRewardsFrame, {}
+        if type(frame) == 'table' and type(frame.RewardButtons) == 'table' then
+            for _, b in ipairs(frame.RewardButtons) do list[#list + 1] = b end
+        end
+        if #list == 0 then
+            for i = 1, 10 do
+                local b = _G['QuestInfoRewardsFrameQuestInfoItem' .. i] or _G['QuestInfoItem' .. i]
+                if b then list[#list + 1] = b end
+            end
+        end
+        return list
+    end
+    local function badge(b)
+        if b.gfBadge then return b.gfBadge end
+        local name = b.GetName and b:GetName()
+        local icon = b.Icon or (name and _G[name .. 'IconTexture']) or b
+        local arrow = b:CreateTexture(nil, 'OVERLAY', nil, 7)
+        arrow:SetTexture(ARROW)
+        arrow:SetSize(16, 16)
+        arrow:SetPoint('TOPRIGHT', icon, 'TOPRIGHT', 4, 4)
+        local gain = b:CreateFontString(nil, 'OVERLAY', 'NumberFontNormalSmall')
+        gain:SetPoint('BOTTOMLEFT', icon, 'BOTTOMLEFT', 1, 2)
+        gain:SetTextColor(0.25, 1, 0.35)
+        b.gfBadge = {arrow = arrow, gain = gain}
+        return b.gfBadge
+    end
+    local function clearButton(b)
+        b.gfCompare = nil
+        if b.gfBadge then b.gfBadge.arrow:Hide(); b.gfBadge.gain:SetText('') end
+    end
+
+    local function gainText(d)
+        local parts = {}
+        for _, line in ipairs(d.lines or {}) do parts[#parts + 1] = line.text end
+        local head = d.percent and ('+' .. d.percent .. '%') or nil
+        if not head and #parts == 0 then return '' end
+        return ' (' .. (head or '') .. ((head and #parts > 0) and ': ' or '') .. table.concat(parts, ', ') .. ')'
+    end
+    local function upgradeText(d)
+        local where = d.empty and ('fills your empty ' .. emptyLabel(d.slot)) or ('upgrade for your ' .. (SLOT_NAMES[d.slot] or 'gear'))
+        local late = d.why and d.why:find('usable at level', 1, true) and (' ' .. d.why:gsub('^u', 'U') .. '.') or ''
+        return where .. gainText(d) .. '.' .. late
+    end
+    -- GF's advice: the choice to pick (or that none is an upgrade, then the one that sells for most), and any
+    -- reward that always comes with the quest and is an upgrade.
+    local function adviceText(choices, fixed)
+        local out = {}
+        table.sort(choices, function(a, b) return a.value > b.value end)
+        if choices[1] and choices[1].upgrade then
+            out[1] = 'Pick ' .. choices[1].info.name .. ': ' .. upgradeText(choices[1])
+            for i = 2, #choices do
+                if choices[i].upgrade then out[#out + 1] = 'Also an upgrade: ' .. choices[i].info.name .. gainText(choices[i]) .. '.' end
+            end
+        elseif choices[1] then
+            local best
+            for _, d in ipairs(choices) do
+                if (d.info.sell or 0) > 0 and (not best or d.info.sell > best.info.sell) then best = d end
+            end
+            out[1] = 'No reward is an upgrade for you.'
+                .. (best and (' Sells for most: ' .. best.info.name .. ' (' .. V.Money(best.info.sell) .. ').') or '')
+        end
+        for _, d in ipairs(fixed) do
+            if d.upgrade then out[#out + 1] = d.info.name .. ' comes with the quest: ' .. upgradeText(d) end
+        end
+        return #out > 0 and table.concat(out, '\n') or nil
+    end
+
+    local function atQuestGiver()
+        local frame = _G.QuestFrame
+        return type(frame) == 'table' and call(frame.IsShown, frame) == true
+    end
+    function V.RefreshRewards()
+        queued = false
+        local npc = atQuestGiver()
+        local getLink = npc and GetQuestItemLink or GetQuestLogItemLink
+        local choices, fixed, waiting = {}, {}, false
+        for _, b in ipairs(rewardButtons()) do
+            clearButton(b)
+            local kind = b.type
+            if call(b.IsShown, b) == true and (kind == 'choice' or kind == 'reward') and (b.objectType == nil or b.objectType == 'item') then
+                local link = str(call(getLink, kind, call(b.GetID, b)))
+                local id = link and tonumber(link:match('item:(%d+)'))
+                local d = id and V.Compare(id, E.state)
+                if d and d.waiting then
+                    waiting = true
+                elseif d and d.info then
+                    b.gfCompare = d
+                    if d.upgrade then
+                        local mark = badge(b)
+                        mark.arrow:Show()
+                        mark.gain:SetText(d.percent and ('+' .. d.percent .. '%') or 'new')
+                    end
+                    local list = kind == 'choice' and choices or fixed
+                    list[#list + 1] = d
+                end
+            end
+        end
+        if waiting and tries < RETRIES and C_Timer and C_Timer.After then
+            tries = tries + 1
+            queued = true
+            C_Timer.After(RETRY_SECONDS, V.RefreshRewards)
+        end
+        local pages = ns.GFPages
+        if npc and pages and pages.RewardNote then call(pages.RewardNote, adviceText(choices, fixed)) end
+    end
+    local function schedule()
+        if queued then return end
+        queued, tries = true, 0
+        if C_Timer and C_Timer.After then C_Timer.After(0.05, V.RefreshRewards) else V.RefreshRewards() end
+    end
+    function V.ClearRewards()
+        for _, b in ipairs(rewardButtons()) do clearButton(b) end
+        local pages = ns.GFPages
+        if pages and pages.RewardNote then call(pages.RewardNote, nil) end
+    end
+    V.REWARD_EVENTS = {QUEST_DETAIL = schedule, QUEST_COMPLETE = schedule, QUEST_PROGRESS = V.ClearRewards,
+        QUEST_FINISHED = V.ClearRewards}
+    if type(hooksecurefunc) == 'function' and type(_G.QuestInfo_Display) == 'function' then
+        pcall(hooksecurefunc, 'QuestInfo_Display', schedule)
+    end
+
+    local function rewardTooltip(tip)
+        if tip ~= _G.GameTooltip then return end
+        local owner = call(tip.GetOwner, tip)
+        local d = type(owner) == 'table' and owner.gfCompare
+        if type(d) ~= 'table' then return end
+        if d.upgrade then
+            tip:AddLine('Grinding Forever: ' .. (d.percent and ('upgrade +' .. d.percent .. '%') or (d.why or 'upgrade')), 0.25, 1, 0.35)
+        else
+            tip:AddLine('Grinding Forever: ' .. (d.why or 'not an upgrade'), 0.6, 0.6, 0.6)
+        end
+        for _, line in ipairs(d.lines or {}) do
+            if line.up then tip:AddLine('  ' .. line.text, 0.25, 1, 0.35) else tip:AddLine('  ' .. line.text, 1, 0.35, 0.3) end
+        end
+    end
+    local processor = _G.TooltipDataProcessor
+    if processor and processor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+        pcall(processor.AddTooltipPostCall, Enum.TooltipDataType.Item, rewardTooltip)
+    elseif _G.GameTooltip and _G.GameTooltip.HookScript then
+        pcall(_G.GameTooltip.HookScript, _G.GameTooltip, 'OnTooltipSetItem', rewardTooltip)
+    end
+end
+
 local events = type(CreateFrame) == 'function' and call(CreateFrame, 'Frame')
 if events then
     for _, event in ipairs({'GET_ITEM_INFO_RECEIVED', 'ITEM_DATA_LOAD_RESULT', 'PLAYER_EQUIPMENT_CHANGED',
@@ -535,6 +844,7 @@ if events then
         pcall(events.RegisterEvent, events, event)
     end
     pcall(events.RegisterEvent, events, 'QUEST_LOG_UPDATE')
+    for event in pairs(V.REWARD_EVENTS) do pcall(events.RegisterEvent, events, event) end
     -- Items arriving in a burst refresh the values once, half a second after the first.
     local refreshQueued = false
     local function refresh()
@@ -543,7 +853,10 @@ if events then
         dirty()
     end
     events:SetScript('OnEvent', function(_, event, id)
-        if event == 'GET_ITEM_INFO_RECEIVED' or event == 'ITEM_DATA_LOAD_RESULT' then
+        local rewardEvent = V.REWARD_EVENTS[event]
+        if rewardEvent then
+            rewardEvent()
+        elseif event == 'GET_ITEM_INFO_RECEIVED' or event == 'ITEM_DATA_LOAD_RESULT' then
             if type(id) == 'number' and pending[id] then
                 pending[id] = nil
                 if not refreshQueued then
@@ -649,7 +962,7 @@ function V.Detail(query)
         end
     end
 end
--- "/gfp role [feral|agility|strength|caster|healer|auto]": show or set how gear is judged.
+-- "/gfp role [feral|agility|strength|caster|healer|tank|spelltank|auto]": show or set how gear is judged.
 function V.Role(choice)
     if not ns.Print then return end
     if choice and choice ~= '' then
@@ -659,13 +972,13 @@ function V.Role(choice)
             if not E.db then ns.Print('Grinding Forever has not finished loading.') return end
             E.db.questValueRole = choice
         else
-            ns.Print('Use /gfp role feral, agility, strength, caster, healer or auto.') return
+            ns.Print('Use /gfp role feral, agility, strength, caster, healer, tank, spelltank or auto.') return
         end
         reset(true)
         dirty()
     end
     local ctx = context(E.state)
-    ns.Print('Gear is judged as ' .. ctx.role .. ', from ' .. tostring(ctx.roleSource) .. '.')
+    ns.Print('Gear is judged as ' .. (ctx.spec or ctx.role) .. ', from ' .. tostring(ctx.roleSource) .. '.')
 end
 local slash = SlashCmdList and SlashCmdList.GRINDINGFOREVERLIVE
 if type(slash) == 'function' then

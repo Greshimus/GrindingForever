@@ -5230,7 +5230,8 @@ function Q.ProfessionAllows(id,s)
  if rank and rank>0 and Q.ProfessionRank(s,skillID)<rank then return false end
  return not requirement.liveOffer or offeredNow(id,s) or (season.questID==id and season.questMode=='offer')
 end
-local pvpZones={ [3277]=true,[3358]=true,[2597]=true,[3820]=true,[4384]=true,[4710]=true,[5031]=true }
+-- Battleground quest categories (16606: Forever's Darkspear Islands, owner's Wowhead check 2026-12-02).
+local pvpZones={ [3277]=true,[3358]=true,[2597]=true,[3820]=true,[4384]=true,[4710]=true,[5031]=true,[16606]=true }
 local function isPvPQuest(q)
  if not q then return false end
  if pvpZones[q.zone_area] then return true end
@@ -5285,6 +5286,8 @@ function Q.Eligible(id,s)
  -- A quest begun by handing over an item it also starts from (Forever's Librarian books) needs that item in the bags.
  local plan=ns.QuestPlan
  if plan and plan.StartItemMissing and plan.StartItemMissing(id)then return false end
+ -- Reputation a quest needs first (QuestPlan.lua P.RepMissing: A New Need for Shadow Protection wants Magram Friendly).
+ if plan and plan.RepMissing and plan.RepMissing(id)then return false end
  if not Q.ProfessionAllows(id,s)then return false end
  if Q.seasonalQuests[id] and liveSeasonal(id)=='offer' then return true end
  local gates=q.eligibility
@@ -5589,6 +5592,8 @@ local function questContact(id,kind,s,factionSafe,preferCurrentMap)
  -- Last resort: where the hand-in NPC is known to stand from other records (QuestPlan.lua P.NpcSpot).
  local plan=ns.QuestPlan
  local spot=plan and plan.NpcSpot and plan.NpcSpot(q.ends)
+ -- Then the hand-ins reviewed on Wowhead, and where this character handed it in before (QuestPlan.lua P.HandInSpot).
+ if not spot then spot=plan and plan.HandInSpot and plan.HandInSpot(id)end
  if spot and(not factionSafe or Q.AutomaticPickupAllowed(spot,s))then return spot end
  return found,blocked
 end
@@ -16400,8 +16405,12 @@ local function noteFrame()
  note:Hide()
  return note
 end
-function G.QuestNote(message)
- if type(message)~='string'or message==''then return false end
+-- The note holds a quest warning (QuestPlan.lua) and GF's reward advice (QuestValue.lua), warning first.
+local noteParts,NOTE_ORDER={},{'warning','reward'}
+local function renderNote()
+ local text={}
+ for _,key in ipairs(NOTE_ORDER)do if noteParts[key]then text[#text+1]=noteParts[key]end end
+ if #text==0 then if note then note:Hide()end return end
  local f=noteFrame()
  local host=_G.QuestFrame
  local width=host and host.GetWidth and host:GetWidth()or 0
@@ -16409,11 +16418,17 @@ function G.QuestNote(message)
  f:ClearAllPoints()
  if host then f:SetPoint('TOPLEFT',host,'BOTTOMLEFT',0,-2)else f:SetPoint('TOP',UIParent,'TOP',0,-160)end
  f:SetWidth(width)
- f.body:SetWidth(width-20);f.body:SetText(message)
+ f.body:SetWidth(width-20);f.body:SetText(table.concat(text,'\n\n'))
  f:SetHeight(f.body:GetStringHeight()+32)
  f:Show()
- return true
 end
-function G.HideQuestNote()if note then note:Hide()end end
+local function setNote(key,message)
+ noteParts[key]=type(message)=='string'and message~=''and message or nil
+ renderNote()
+ return noteParts[key]~=nil
+end
+function G.QuestNote(message)return setNote('warning',message)end
+function G.HideQuestNote()setNote('warning',nil)end
+function G.RewardNote(message)return setNote('reward',message)end
 end)(ADDON,GF)
 -- GF_PAGES_20261202_END

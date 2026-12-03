@@ -792,3 +792,18 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+Quest availability and hand-in facts (QuestPlan.lua NOT_ON_FOREVER, HANDIN, NEEDS_REPUTATION)
+-----------------------------------------------------------------------------------
+Facts only (whether a quest exists on WoW Forever, who it is handed in to and where, and a required
+reputation), read on Wowhead's WoW Forever pages (https://www.wowhead.com/forever/) and looked up
+by the project owner, December 2026. No text, images or other content from Wowhead is included.
+
+Stat weights per spec (PlanData.lua statWeights; used by QuestValue.lua)
+------------------------------------------------------------------------
+Facts only (which stats each WoW Forever spec values, in what order, and the conversion values a
+guide gives, such as "+1 weapon DPS = 14 attack power"), read on Wowhead's WoW Forever stat priority
+guides (https://www.wowhead.com/forever/guide/classes/), one per spec, guides dated October to
+December 2026, read December 2026. The weights themselves are Grinding Forever's own numbers worked
+out from those facts. No text, images or other content from Wowhead is included.
