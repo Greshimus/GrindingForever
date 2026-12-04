@@ -93,8 +93,21 @@ local ROLES = {
     MAGE = {'caster', 'caster', 'caster'}, WARLOCK = {'caster', 'caster', 'caster'},
     DRUID = {'caster', 'feral', 'healer'},
 }
--- Before any talent points: the spec most characters of the class level as.
-local DEFAULT_SPEC = {WARRIOR = 1, PALADIN = 3, HUNTER = 1, ROGUE = 2, PRIEST = 3, SHAMAN = 2, MAGE = 3, WARLOCK = 1, DRUID = 1}
+-- Before any talent points (owner, 2026-12-04): just armor and weapon DPS, plus spell damage for mana users.
+local MANA_CASTERS = {PALADIN = true, PRIEST = true, SHAMAN = true, MAGE = true, WARLOCK = true, DRUID = true}
+local WAND_USERS = {PRIEST = true, MAGE = true, WARLOCK = true}
+local levelingCache = {}
+local function levelingWeights(class)
+    if not levelingCache[class] then
+        local w = {ARMOR = 0.1, DPS = 10, RDPS = 1}
+        if class == 'HUNTER' then w.DPS, w.RDPS = 3, 10 end
+        if WAND_USERS[class] then w.DPS, w.RDPS = 0, 10 end
+        if MANA_CASTERS[class] then w.SP, w.SPELLDMG = 2, 2 end
+        levelingCache[class] = w
+    end
+    return levelingCache[class]
+end
+V.LevelingWeights = levelingWeights
 local TREE_ALIASES = {['Feral Combat'] = 'Feral'}
 local function specIndex(class, name)
     name = name and (TREE_ALIASES[name] or name)
@@ -113,6 +126,16 @@ local ARMOR = {
     DRUID = {[1] = 0, [2] = 0, [8] = 0},
 }
 local function set(list) local out = {} for _, v in ipairs(list) do out[v] = true end return out end
+local TANK_ROLES, BODY_ARMOR = set({'tank', 'spelltank'}), set({1, 2, 3, 4}) -- cloth, leather, mail, plate
+-- The heaviest body armor type (1 cloth .. 4 plate) the class wears from the start. Armor learned later (plate or
+-- mail at 40) doesn't count: good mail keeps dropping after 40 and plate is scarce early (owner, 2026-12-04).
+local function startingArmor(class)
+    local best = 0
+    for sub, need in pairs(ARMOR[class] or {}) do
+        if BODY_ARMOR[sub] and need == 0 and sub > best then best = sub end
+    end
+    return best
+end
 local WEAPONS = {
     WARRIOR = set({0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 13, 15, 16, 18}), PALADIN = set({0, 1, 4, 5, 6, 7, 8}),
     HUNTER = set({0, 1, 2, 3, 6, 7, 8, 10, 13, 15, 16, 18}), ROGUE = set({2, 3, 4, 7, 13, 15, 16, 18}),
@@ -384,16 +407,14 @@ function Spec.ranked(group, wanted)
     return found
 end
 
--- Feral bear or cat (owner, 2026-12-03): points in Primal Bite mean bear, in Shifting Power cat; with both or
--- neither, the owner's Bear/Cat choice in Options, else nil (GF's feral weights).
+-- Feral is both forms; talents only suggest one (owner, 2026-12-04). Points in Primal Bite lean bear, in Shifting Power
+-- cat (owner, 2026-12-03). With both or neither: nil, judged with weights for both forms.
 local FERAL_TALENTS = {['Primal Bite'] = 'bear', ['Shifting Power'] = 'cat'}
 function Spec.feralForm(group)
     local found = Spec.ranked(group, FERAL_TALENTS)
     local bear, cat = found['Primal Bite'], found['Shifting Power']
     if bear and not cat then return 'bear' end
     if cat and not bear then return 'cat' end
-    local saved = E.db and E.db.questValueFeral
-    return (saved == 'bear' or saved == 'cat') and saved or nil
 end
 
 -- The talent tree with the most points: its place in the class's tree order, the spread and the tree's name.
@@ -423,16 +444,16 @@ local function detectRole(class, group)
     local best, spread, name = bestTree(group)
     local index = best and (specIndex(class, name) or best)
     local source = best and ('talents ' .. table.concat(spread, '/') .. (name and (', ' .. name) or ''))
+    local saved = not group and E.db and E.db.questValueRole
+    if type(saved) == 'string' and WEIGHTS[saved] then return saved, 'your choice (/gfp role auto to undo)', nil end
     if not (index and ROLES[class] and ROLES[class][index]) then
-        index, source = DEFAULT_SPEC[class] or 1, 'class default (no talent points yet)'
+        return 'leveling', 'no talent points yet: armor, weapon DPS' .. (MANA_CASTERS[class] and ' and spell damage' or ''), nil, nil, false
     end
     local spec = SPECS[class] and SPECS[class][index]
     local role = ROLES[class] and ROLES[class][index] or 'strength'
-    local form = class == 'DRUID' and spec == 'Feral' and best and Spec.feralForm(group) or nil
+    local form = class == 'DRUID' and spec == 'Feral' and Spec.feralForm(group) or nil
     if form == 'bear' then role = 'tank' end
-    local saved = not group and E.db and E.db.questValueRole
-    if type(saved) == 'string' and WEIGHTS[saved] then return saved, 'your choice (/gfp role auto to undo)', nil end
-    return role, source, spec, form, best ~= nil
+    return role, source, spec, form, true
 end
 V.DetectRole = detectRole
 
@@ -442,16 +463,39 @@ local function specWeights(class, spec)
     return type(byClass) == 'table' and type(byClass[spec]) == 'table' and byClass[spec] or nil
 end
 
+-- A feral druid whose talents lean neither way plays both forms: the cat and bear weights, averaged.
+local feralBlend
+local function feralWeights()
+    if not feralBlend then
+        local cat, bear = specWeights('DRUID', 'Feral') or WEIGHTS.feral, WEIGHTS.tank
+        feralBlend = {}
+        for _, list in ipairs({cat, bear}) do
+            for code in pairs(list) do feralBlend[code] = ((cat[code] or 0) + (bear[code] or 0)) / 2 end
+        end
+    end
+    return feralBlend
+end
+V.FeralWeights = feralWeights
+
+-- The weights a spec is judged by; nil means "use the role's weights" (a bear leans on the tank weights).
+local function judgedWeights(class, spec, form)
+    if form == 'bear' then return nil end
+    if class == 'DRUID' and spec == 'Feral' and not form then return feralWeights() end
+    return specWeights(class, spec)
+end
+
 local function context(s)
     local _, class = call(UnitClass, 'player')
     class = str(class) or (s and s.class and tostring(s.class):upper()) or 'WARRIOR'
     local level = (s and num(s.level)) or num(call(UnitLevel, 'player')) or 1
     if not roleCache or roleCache.class ~= class then
         local role, source, spec, form = detectRole(class)
-        local weights = form ~= 'bear' and specWeights(class, spec) or nil
+        local weights = judgedWeights(class, spec, form)
         roleCache = {class = class, role = role, source = source, spec = weights and spec or nil,
             label = spec and (spec .. (form and (' (' .. form .. ')') or '')) or role,
-            weights = weights or WEIGHTS[role] or WEIGHTS.strength}
+            -- "Protection Paladin", "Feral Druid (bear)", or just the class when the owner chose a role by hand.
+            heading = (spec and (spec .. ' ') or '') .. class:sub(1, 1) .. class:sub(2):lower() .. (form and (' (' .. form .. ')') or ''),
+            weights = weights or (role == 'leveling' and levelingWeights(class)) or WEIGHTS[role] or WEIGHTS.strength}
     end
     local xpMax = num(call(UnitXPMax, 'player'))
     local maxLevel = num(call(GetMaxPlayerLevel)) or 60
@@ -460,7 +504,7 @@ local function context(s)
     raceId = num(s and s.raceId) or num(raceId)
     local race = (raceId == 95 or raceId == 96) and 'Skyborne' or str(s and s.race) or str(raceFile)
     return {class = class, level = level, role = roleCache.role, roleSource = roleCache.source, race = race,
-        spec = roleCache.spec, label = roleCache.label, weights = roleCache.weights, xpMax = (level < maxLevel) and xpMax or nil, skills = s and s.skills or {}}
+        spec = roleCache.spec, label = roleCache.label, heading = roleCache.heading, weights = roleCache.weights, xpMax = (level < maxLevel) and xpMax or nil, skills = s and s.skills or {}}
 end
 
 local function emptyLabel(slot)
@@ -503,6 +547,10 @@ local function gearCheck(id, ctx)
         local need = ARMOR[ctx.class] and ARMOR[ctx.class][info.sub]
         if info.sub ~= 0 and info.loc ~= 'INVTYPE_CLOAK' and (need == nil or ctx.level < need) then
             d.why = 'an armor type you cannot wear'; return d
+        end
+        -- Tanks keep the heaviest armor type they can wear (owner, 2026-12-04: Protection paladin offered cloth over mail).
+        if TANK_ROLES[ctx.role] and BODY_ARMOR[info.sub] and info.loc ~= 'INVTYPE_CLOAK' and info.sub < startingArmor(ctx.class) then
+            d.why = 'lighter armor than you can wear (tanks keep their armor type)'; return d
         end
     elseif info.class == 2 then
         local barred = NO_WEAPONS[ctx.class] and ctx.race and NO_WEAPONS[ctx.class][ctx.race]
@@ -594,7 +642,7 @@ local function compare(id, ctx)
         for code in pairs(list) do
             local delta = (new[code] or 0) - (old[code] or 0)
             local weight = weightOf(ctx.weights, code, ranged)
-            if not changes[code] and weight > 0 and math.abs(delta) >= 0.05 and STAT_LABELS[code] then
+            if not changes[code] and math.abs(delta) >= 0.05 and STAT_LABELS[code] then
                 changes[code] = {code = code, delta = delta, worth = math.abs(delta * weight)}
             end
         end
@@ -603,9 +651,8 @@ local function compare(id, ctx)
     for _, c in pairs(changes) do list[#list + 1] = c end
     table.sort(list, function(a, b) return a.worth > b.worth end)
     d.lines = {}
-    for i = 1, math.min(KEY_STATS, #list) do
-        d.lines[i] = {text = statLine(list[i].code, list[i].delta), up = list[i].delta > 0}
-    end
+    for i, c in ipairs(list) do d.lines[i] = {text = statLine(c.code, c.delta), up = c.delta > 0} end
+    d.heading = ctx.heading
     d.percent = (d.fraction and not d.empty) and math.floor(d.fraction * 100 + 0.5) or nil -- an empty slot has no "before"
     d.upgrade = d.value > 0
     return d
@@ -621,8 +668,8 @@ function Spec.offContext(s)
     local c = roleCache
     if not c.off or c.off.group ~= other then
         local role, _, spec, form, talented = detectRole(base.class, other)
-        local weights = form ~= 'bear' and specWeights(base.class, spec) or nil
-        c.off = {group = other, role = role, talented = talented, weights = weights or WEIGHTS[role] or WEIGHTS.strength,
+        local weights = judgedWeights(base.class, spec, form)
+        c.off = {group = other, role = role, talented = talented, weights = weights or (role == 'leveling' and levelingWeights(base.class)) or WEIGHTS[role] or WEIGHTS.strength,
             label = spec and (spec .. (form and (' (' .. form .. ')') or '')) or role}
     end
     if not c.off.talented or c.off.weights == base.weights then return nil end
@@ -860,7 +907,7 @@ do
 
     local function gainText(d)
         local parts = {}
-        for _, line in ipairs(d.lines or {}) do parts[#parts + 1] = line.text end
+        for i, line in ipairs(d.lines or {}) do if i <= KEY_STATS then parts[i] = line.text end end
         local head = d.percent and ('+' .. d.percent .. '%') or nil
         if not head and #parts == 0 then return '' end
         return ' (' .. (head or '') .. ((head and #parts > 0) and ': ' or '') .. table.concat(parts, ', ') .. ')'
@@ -981,10 +1028,11 @@ do
         local owner = call(tip.GetOwner, tip)
         local d = type(owner) == 'table' and owner.gfCompare
         if type(d) ~= 'table' then return end
+        local head = (d.heading or 'Grinding Forever') .. ': '
         if d.upgrade then
-            tip:AddLine('Grinding Forever: ' .. (d.percent and ('upgrade +' .. d.percent .. '%') or (d.why or 'upgrade')), 0.25, 1, 0.35)
+            tip:AddLine(head .. (d.percent and ('upgrade +' .. d.percent .. '%') or (d.why or 'upgrade')), 0.25, 1, 0.35)
         else
-            tip:AddLine('Grinding Forever: ' .. (d.why or 'not an upgrade'), 0.6, 0.6, 0.6)
+            tip:AddLine(head .. (d.why or 'not an upgrade'), 0.6, 0.6, 0.6)
         end
         for _, line in ipairs(d.lines or {}) do
             if line.up then tip:AddLine('  ' .. line.text, 0.25, 1, 0.35) else tip:AddLine('  ' .. line.text, 1, 0.35, 0.3) end
@@ -993,7 +1041,7 @@ do
         if o and o.upgrade then
             tip:AddLine('Off-spec (' .. o.label .. '): ' .. (o.percent and ('upgrade +' .. o.percent .. '%') or (o.why or 'upgrade')), 0.43, 0.67, 1)
             local parts = {}
-            for _, line in ipairs(o.lines or {}) do parts[#parts + 1] = line.text end
+            for i, line in ipairs(o.lines or {}) do if i <= KEY_STATS then parts[i] = line.text end end
             if #parts > 0 then tip:AddLine('  ' .. table.concat(parts, ', '), 0.43, 0.67, 1) end
         end
     end
