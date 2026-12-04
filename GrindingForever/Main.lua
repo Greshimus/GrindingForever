@@ -2655,9 +2655,14 @@ local function plainStepRow(row)
  end
  -- Existing refresh/scroll paths still call this hook; it no longer paints enamel.
  function row:SetEnamelTint()self:UpdateStepVisual()end
- row:SetScript("OnEnter",function()row.stepHovered=true;row:UpdateStepVisual()end)
- row:SetScript("OnLeave",function()row.stepHovered=false;row:UpdateStepVisual()end)
- row:SetScript("OnHide",function()row.stepHovered=false;row:UpdateStepVisual()end)
+ local function hideHowTip()if row.howTip then row.howTip=nil;N.HideInfoTooltip(row)end end
+ row:SetScript("OnEnter",function()
+  row.stepHovered=true;row:UpdateStepVisual()
+  local tip=row.selected and ns.HowLines and ns.HowLines.Tooltip(row.step,ns.QuestProcedures)
+  if tip then row.howTip=true;N.ShowInfoTooltip(row,tip,'ANCHOR_RIGHT')end
+ end)
+ row:SetScript("OnLeave",function()row.stepHovered=false;row:UpdateStepVisual();hideHowTip()end)
+ row:SetScript("OnHide",function()row.stepHovered=false;row:UpdateStepVisual();hideHowTip()end)
  row:UpdateStepVisual();return row
 end
 local function checkbox(b,checked)
@@ -6939,6 +6944,8 @@ local function layoutStepDetails(step,body,content,width)
  end
  local sections=step.craftingSections
  local description=sections and step.craftingBody or step.body or ''
+ local how=not route and not sections and ns.HowLines and ns.HowLines.Display(step,ns.QuestProcedures)
+ if how then description=description~='' and description..'\n\n'..how or how end
  body:SetWidth(width)
  body:SetText(route and '' or description)
  body:SetHeight(0)
@@ -16390,45 +16397,109 @@ function G.Hide()
 end
 function G.IsShown()return G.page and G.page:IsShown()or false end
 
--- The quest-window note: fixed under the game's quest window (or near the top of the screen when there is none).
-local note
-local function noteFrame()
- if note then return note end
- local host=_G.QuestFrame
- note=CreateFrame('Frame',nil,host or UIParent)
- if host then note:SetFrameLevel(host:GetFrameLevel()+10)else note:SetFrameStrata('DIALOG')end
- backing(note)
- N.BronzeRectangle(note,1)
- note.title=label(note,12);note.title:SetWordWrap(false);S.Text(note.title,'title',1,.82,0)
- note.title:SetPoint('TOPLEFT',note,'TOPLEFT',10,-6);note.title:SetText('Grinding Forever')
- note.body=label(note,14);note.body:SetPoint('TOPLEFT',note,'TOPLEFT',10,-22)
- note:Hide()
- return note
+-- GF's notes: one fixed under the game's quest window (at a quest giver), one under the quest log for the selected
+-- quest (owner, 2026-12-04: "Build it as shown"). Each holds parts from QuestPlan.lua and QuestValue.lua, in order.
+local NOTES={
+ giver={order={'warning','reward'},parts={}},
+ log={order={'reward','status'},parts={},maxWidth=400},
+}
+-- The quest log: the classic window, its detached details, or the map's quest details.
+local LOG_FRAMES={'QuestLogFrame','QuestLogDetailFrame'}
+local function isShown(f)return type(f)=='table'and type(f.IsShown)=='function'and f:IsShown()==true end
+local function logHost()
+ for _,name in ipairs(LOG_FRAMES)do if isShown(_G[name])then return _G[name]end end
+ local details=_G.QuestMapFrame and _G.QuestMapFrame.DetailsFrame
+ if isShown(_G.WorldMapFrame)and isShown(details)then return _G.WorldMapFrame end
 end
--- The note holds a quest warning (QuestPlan.lua) and GF's reward advice (QuestValue.lua), warning first.
-local noteParts,NOTE_ORDER={},{'warning','reward'}
-local function renderNote()
+NOTES.giver.host=function()return _G.QuestFrame end
+NOTES.log.host=logHost
+local function noteFrame(n,host)
+ if n.frame then return n.frame end
+ local f=CreateFrame('Frame',nil,host or UIParent)
+ backing(f)
+ N.BronzeRectangle(f,1)
+ f.title=label(f,12);f.title:SetWordWrap(false);S.Text(f.title,'title',1,.82,0)
+ f.title:SetPoint('TOPLEFT',f,'TOPLEFT',10,-6);f.title:SetText('Grinding Forever')
+ f.body=label(f,14);f.body:SetPoint('TOPLEFT',f,'TOPLEFT',10,-22)
+ f:Hide()
+ n.frame=f
+ return f
+end
+-- Under its window, or beside it on the right when there is no room below.
+local function placeNote(f,host,height)
+ f:ClearAllPoints()
+ if not host then f:SetPoint('TOP',UIParent,'TOP',0,-160)return end
+ local bottom=host.GetBottom and host:GetBottom()
+ if type(bottom)=='number'and bottom-height-2<0 then f:SetPoint('TOPLEFT',host,'TOPRIGHT',2,0)
+ else f:SetPoint('TOPLEFT',host,'BOTTOMLEFT',0,-2)end
+end
+local hooked,renderNote={}
+-- The quest log closed: its note goes, and comes back fresh for the next quest shown.
+local function clearLog()
+ local parts=NOTES.log.parts
+ for k in pairs(parts)do parts[k]=nil end
+ renderNote('log')
+end
+renderNote=function(key)
+ local n=NOTES[key]
  local text={}
- for _,key in ipairs(NOTE_ORDER)do if noteParts[key]then text[#text+1]=noteParts[key]end end
- if #text==0 then if note then note:Hide()end return end
- local f=noteFrame()
- local host=_G.QuestFrame
+ for _,part in ipairs(n.order)do if n.parts[part]then text[#text+1]=n.parts[part]end end
+ local host=n.host()
+ if #text==0 or(key=='log'and not host)then if n.frame then n.frame:Hide()end return end
+ local f=noteFrame(n,host)
+ if host then
+  if f:GetParent()~=host then f:SetParent(host)end
+  f:SetFrameLevel(host:GetFrameLevel()+10)
+  if key=='log'and not hooked[host]and host.HookScript then hooked[host]=true;host:HookScript('OnHide',clearLog)end
+ else f:SetFrameStrata('DIALOG')end
  local width=host and host.GetWidth and host:GetWidth()or 0
  if width<=0 then width=320 end
- f:ClearAllPoints()
- if host then f:SetPoint('TOPLEFT',host,'BOTTOMLEFT',0,-2)else f:SetPoint('TOP',UIParent,'TOP',0,-160)end
+ if n.maxWidth then width=math.min(width,n.maxWidth)end
  f:SetWidth(width)
  f.body:SetWidth(width-20);f.body:SetText(table.concat(text,'\n\n'))
- f:SetHeight(f.body:GetStringHeight()+32)
+ local height=f.body:GetStringHeight()+32
+ f:SetHeight(height)
+ placeNote(f,host,height)
  f:Show()
 end
-local function setNote(key,message)
- noteParts[key]=type(message)=='string'and message~=''and message or nil
- renderNote()
- return noteParts[key]~=nil
+local function setNote(key,part,message)
+ local n=NOTES[key]
+ n.parts[part]=type(message)=='string'and message~=''and message or nil
+ renderNote(key)
+ return n.parts[part]~=nil and n.frame~=nil and n.frame:IsShown()
 end
-function G.QuestNote(message)return setNote('warning',message)end
-function G.HideQuestNote()setNote('warning',nil)end
-function G.RewardNote(message)return setNote('reward',message)end
+function G.QuestNote(message)return setNote('giver','warning',message)end
+function G.HideQuestNote()setNote('giver','warning',nil)end
+function G.RewardNote(message)return setNote('giver','reward',message)end
+function G.LogNote(part,message)return setNote('log',part,message)end
+function G.LogShown()return logHost()~=nil end
+-- The quest selected in the quest log.
+local function selectedQuest()
+ local api=_G.C_QuestLog
+ local id=api and E.Call(api.GetSelectedQuest)
+ if type(id)=='number'and id>0 then return id end
+ local index=E.Call(_G.GetQuestLogSelection)
+ if type(index)~='number'or index<=0 then return nil end
+ id=select(8,E.Call(_G.GetQuestLogTitle,index))
+ return type(id)=='number'and id>0 and id or nil
+end
+-- The planner's word on the selected quest: set aside (abandon it) or waiting for its dungeon run.
+function G.RefreshLogStatus()
+ local plan=ns.QuestPlan
+ local id=logHost()and selectedQuest()
+ return G.LogNote('status',id and plan and E.Call(plan.LogStatus,id)or nil)
+end
+local function later()
+ if C_Timer and C_Timer.After then C_Timer.After(0,G.RefreshLogStatus)else G.RefreshLogStatus()end
+end
+if type(hooksecurefunc)=='function'then
+ for _,name in ipairs({'QuestLog_SetSelection','QuestLog_UpdateQuestDetails','QuestInfo_Display','QuestMapFrame_ShowQuestDetails'})do
+  if type(_G[name])=='function'then pcall(hooksecurefunc,name,later)end
+ end
+end
+for _,name in ipairs(LOG_FRAMES)do
+ local f=_G[name]
+ if type(f)=='table'and f.HookScript then pcall(f.HookScript,f,'OnShow',later)end
+end
 end)(ADDON,GF)
 -- GF_PAGES_20261202_END

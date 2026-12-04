@@ -79,6 +79,8 @@ FieldPreview.lua
 StepObjectiveEvidence.lua
 QuestProcedureData.lua
 QuestProcedures.lua
+HowLineData.lua
+HowLines.lua
 GroupedSteps.lua
 ProfessionOnboardingTrainers.lua
 ProfessionOnboarding.lua

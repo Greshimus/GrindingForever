@@ -145,6 +145,20 @@ local function build()
         function() local Q = planner() return CONTINENT[Q and call(Q.PreferredContinent) or ''] or 'auto' end,
         function(value) local Q = planner() call(Q and Q.SetContinentPreference, value) end)
 
+    -- Druids only: bear or cat gear when the talents don't say (owner, 2026-12-03: Primal Bite means bear, Shifting Power cat).
+    local class = type(UnitClass) == 'function' and select(2, UnitClass('player')) or nil
+    if class == 'DRUID' then
+        O.Choice('feralForm', 'Feral gear: bear or cat', 'GF tells bear from cat by your talents (Primal Bite: bear, Shifting Power: cat). When a feral build has both or neither, GF uses this choice.',
+            {{'auto', 'Automatic'}, {'bear', 'Bear (tank)'}, {'cat', 'Cat (damage)'}},
+            function() local d = db() local v = d and d.questValueFeral return (v == 'bear' or v == 'cat') and v or 'auto' end,
+            function(value)
+                local d = db()
+                if d then d.questValueFeral = (value == 'bear' or value == 'cat') and value or nil end
+                local V = ns.QuestValue
+                call(V and V.Reset, true)
+            end)
+    end
+
     O.Section('Quest map')
     for _, row in ipairs(MAP) do
         local key, inverted = row[1], row[4]

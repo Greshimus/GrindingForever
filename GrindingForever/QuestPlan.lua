@@ -1257,6 +1257,18 @@ function P.AcceptWarning(id, autoAccept)
     -- Second value: the wording for GF's note on the quest window itself, which already names the quest.
     return format('"%s" no longer helps your leveling (%s). %s', questTitle(id), why, tail), format('No longer helps your leveling (%s). %s', why, tail)
 end
+-- A quest selected in the quest log (GF's log note, Main.lua GF_PAGES): set aside by the plan, or waiting for its dungeon run.
+local SET_ASIDE = '|cffffaa50Set aside: no longer helps your leveling (%s). Abandon it to make room; Completionist still lists it.|r'
+function P.LogStatus(id)
+    id = num(id)
+    if not (id and enabled()) then return nil end
+    for _, o in ipairs(P.left or EMPTY) do
+        if o.quest == id then return format(SET_ASIDE, o.why) end
+    end
+    for name, list in pairs(P.awaiting or EMPTY) do
+        if list.seen[id] then return format('Waits for your %s run.', name) end
+    end
+end
 -- Quests begun by handing over an item they also start from (Forever's Librarian collection: the book starts the quest
 -- and is its only objective): only offered with the item in the bags (owner, 2026-12-02: "I don't have the books to even
 -- start those quests"). Returns the missing item, or nil.
@@ -3024,13 +3036,12 @@ local CLEAR_REPEAT_SECONDS = 600 -- one kill, however many signals report it
 local bossIndex
 local function bossLookup()
     if bossIndex then return bossIndex end
-    bossIndex = {byNpc = {}, byName = {}}
+    bossIndex = {byName = {}}
     for dungeon, r in pairs(type(ns.DungeonReference) == 'table' and ns.DungeonReference or EMPTY) do
         local list = type(r) == 'table' and type(r.encounters) == 'table' and r.encounters or EMPTY
         for i, e in ipairs(list) do
             if type(e) == 'table' and type(e.name) == 'string' then
                 local entry = {dungeon = dungeon, boss = e.name, last = i == #list}
-                if num(e.npcID) then bossIndex.byNpc[e.npcID] = entry end
                 bossIndex.byName[e.name] = bossIndex.byName[e.name] or entry
             end
         end
@@ -3053,15 +3064,13 @@ function P.RecordKill(entry)
     end
     P.cache = nil
 end
-function P.OnCombatLog()
-    local _, sub, _, _, _, _, _, guid = call(CombatLogGetCurrentEventInfo)
-    if sub ~= 'UNIT_DIED' or not public(guid) or type(guid) ~= 'string' then return end
-    local npc = E.NPCID and E.NPCID(guid)
-    local entry = npc and bossLookup().byNpc[npc]
-    if entry then P.RecordKill(entry) end
+-- Boss kills come from the game's own boss signals. Forever forbids addons the combat log: listening to it on entering
+-- a dungeon made the game block GF on every zone-in (owner's taint.log, 2026-12-03).
+function P.OnBossKill(name)
+    if public(name) and type(name) == 'string' then P.RecordKill(bossLookup().byName[name]) end
 end
 function P.OnEncounterEnd(name, success)
-    if (success == 1 or success == true) and public(name) and type(name) == 'string' then P.RecordKill(bossLookup().byName[name]) end
+    if success == 1 or success == true then P.OnBossKill(name) end
 end
 -- "cleared 2 times, last 3 days ago" for a dungeon, or nil.
 function P.ClearText(dungeon)
@@ -3072,20 +3081,9 @@ function P.ClearText(dungeon)
 end
 local watcher = type(CreateFrame) == 'function' and call(CreateFrame, 'Frame')
 if watcher then
-    local watching = false
-    local function watch()
-        local inside, kind = call(IsInInstance)
-        local want = inside == true and (kind == 'party' or kind == 'raid')
-        if want ~= watching then
-            watching = want
-            pcall(want and watcher.RegisterEvent or watcher.UnregisterEvent, watcher, 'COMBAT_LOG_EVENT_UNFILTERED')
-        end
-    end
-    for _, event in ipairs({'PLAYER_ENTERING_WORLD', 'ZONE_CHANGED_NEW_AREA', 'ENCOUNTER_END'}) do pcall(watcher.RegisterEvent, watcher, event) end
-    watcher:SetScript('OnEvent', function(_, event, a, b, c, d, e)
-        if event == 'COMBAT_LOG_EVENT_UNFILTERED' then pcall(P.OnCombatLog)
-        elseif event == 'ENCOUNTER_END' then pcall(P.OnEncounterEnd, b, e)
-        else pcall(watch) end
+    for _, event in ipairs({'ENCOUNTER_END', 'BOSS_KILL'}) do pcall(watcher.RegisterEvent, watcher, event) end
+    watcher:SetScript('OnEvent', function(_, event, _, name, _, _, success)
+        if event == 'ENCOUNTER_END' then pcall(P.OnEncounterEnd, name, success) else pcall(P.OnBossKill, name) end
     end)
 end
 
