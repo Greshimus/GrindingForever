@@ -798,7 +798,7 @@ function P.RoadLines(road, short, s)
         for _, name in ipairs(c.flights or {}) do picks[#picks + 1] = format('%s (%s)', name, c.zone) end
     end
     if #picks > 0 then
-        lines[#lines + 1] = format('Flight paths to pick up on the way (GF suggests each one when you are close): %s%s.',
+        lines[#lines + 1] = format('Flight paths to pick up on the way (learn each one when you pass by): %s%s.',
             concat(picks, ', ', 1, min(#picks, 12)), #picks > 12 and format(' and %d more', #picks - 12) or '')
     end
     local professions = s and professionLines(s, road.level) or {}

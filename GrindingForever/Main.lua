@@ -2345,7 +2345,14 @@ function GuideView.New()
   local visible=self:Visible()
   local first=visible[1]
   local keep=background and self:Current(visible)
-  if not(keep and (self.browsing and not(first and first.urgentBags) or first and first.kind=='recipe'))then
+  -- A recipe line on top never holds an old step on screen (ticket zone-rings 13): a recipe step already shown stays;
+  -- otherwise the window goes to the planner's first step under the recipe lines (the recipe shows as a note beside it).
+  local recipeTop=background and not self.browsing and first and first.kind=='recipe'
+  if recipeTop and not(keep and keep.kind=='recipe')then
+   self.index=nil
+   for _,node in ipairs(visible)do if node.kind~='recipe' and not node.complete then self.index=node.id;break end end
+   self.index=self.index or first.id
+  elseif not(keep and (self.browsing and not(first and first.urgentBags) or recipeTop))then
    self.browsing=false
    self.index=P.firstPending
   end
@@ -6479,7 +6486,9 @@ E.Order=function(rows,s)
  local first=out[1];local service=first and(first.urgentBags or first.kind=='train'or first.professionChoice or first.kind=='farm')
  -- Keep the current objective only when both choices are comparable and
  -- close together. It must yield to a higher tier or a new local hub.
- if heldIndex and heldIndex>1 and not first.overworldTravel and not first.localCampIntro and first.questStep and first.kind=='objective'
+ -- With GF's plan on, the plan's order is the only order (it holds by itself, QuestPlan.lua): no second hold here.
+ local planLeads=ns.QuestPlan and E.db and not E.db.questPlanOff and E.db.journey~='Completionist'
+ if not planLeads and heldIndex and heldIndex>1 and not first.overworldTravel and not first.localCampIntro and first.questStep and first.kind=='objective'
     and heldRow.questStep and heldRow.kind=='objective' and first._questRisk==heldRow._questRisk and first._questPriority==heldRow._questPriority
     and first._questCluster==heldRow._questCluster
     and first._questDistance and heldRow._questDistance and heldRow._questDistance<=first._questDistance+40 then
@@ -6639,11 +6648,14 @@ function W.Tooltip(owner,itemIDOrLink,heading,addLines)
  else t:SetPoint('BOTTOMRIGHT',owner,'TOPRIGHT',0,8)end
 end
 local function hideTip()if W.tooltip then W.tooltip:Hide()end end
-local function showStepTooltip(owner,step,item,heading)
+local function showStepTooltip(owner,step,item,heading,how)
  local destination=W.StepDestinationText(step)
  if item then
-  W.Tooltip(owner,item,heading,destination and function(t) t:AddLine(destination,1,.84,.52,true)end)
- elseif destination then N.ShowInfoTooltip(owner,destination)end
+  W.Tooltip(owner,item,heading,(destination or how) and function(t)
+   if destination then t:AddLine(destination,1,.84,.52,true)end
+   if how then t:AddLine(how,1,1,1,true)end
+  end)
+ elseif destination or how then N.ShowInfoTooltip(owner,destination and how and destination..'\n\n'..how or destination or how)end
 end
 local function hideStepTooltip(owner)
  if W.tooltip and W.tooltip:GetOwner()==owner then hideTip()end
@@ -6923,7 +6935,8 @@ local function routeActionButton(parent)
   N.Refresh()
  end)
  button:SetScript('OnEnter',function(self)
-  showStepTooltip(self,self.action and self.action.row,self.item,self.label:GetText())
+  local row=self.action and self.action.row
+  showStepTooltip(self,row,self.item,self.label:GetText(),self.tracked and ns.HowLines and ns.HowLines.Tooltip(row,ns.QuestProcedures))
  end)
  button:SetScript('OnLeave',hideStepTooltip)
  button:SetScript('OnHide',hideStepTooltip)
@@ -6944,7 +6957,7 @@ local function layoutStepDetails(step,body,content,width)
  end
  local sections=step.craftingSections
  local description=sections and step.craftingBody or step.body or ''
- local how=not route and not sections and ns.HowLines and ns.HowLines.Display(step,ns.QuestProcedures)
+ local how=not sections and ns.HowLines and ns.HowLines.Display(step,ns.QuestProcedures)
  if how then description=description~='' and description..'\n\n'..how or how end
  body:SetWidth(width)
  body:SetText(route and '' or description)
@@ -16400,8 +16413,8 @@ function G.IsShown()return G.page and G.page:IsShown()or false end
 -- GF's notes: one fixed under the game's quest window (at a quest giver), one under the quest log for the selected
 -- quest (owner, 2026-12-04: "Build it as shown"). Each holds parts from QuestPlan.lua and QuestValue.lua, in order.
 local NOTES={
- giver={order={'warning','reward'},parts={}},
- log={order={'reward','status'},parts={},maxWidth=400},
+ giver={order={'warning'},parts={}},
+ log={order={'status'},parts={},maxWidth=400},
 }
 -- The quest log: the classic window, its detached details, or the map's quest details.
 local LOG_FRAMES={'QuestLogFrame','QuestLogDetailFrame'}
@@ -16470,7 +16483,6 @@ local function setNote(key,part,message)
 end
 function G.QuestNote(message)return setNote('giver','warning',message)end
 function G.HideQuestNote()setNote('giver','warning',nil)end
-function G.RewardNote(message)return setNote('giver','reward',message)end
 function G.LogNote(part,message)return setNote('log',part,message)end
 function G.LogShown()return logHost()~=nil end
 -- The quest selected in the quest log.

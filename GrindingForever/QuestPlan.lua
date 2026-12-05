@@ -399,44 +399,41 @@ function P.TravelSeconds(a, b, speed, faction, nodes)
     end
     return best
 end
--- A flight master within a short walk whose flight path the character lacks; on a continent whose flight map GF
--- hasn't seen, any flight master that close (talking to one also lets GF read the map).
+-- A flight master within a short walk whose flight path the character lacks, for a one-line mention (a ring's Hub).
+-- Never a step (owner, 2026-12-04), and never on a continent whose flight map GF hasn't seen: GF only learns which
+-- flight paths you know when you open a flight map yourself.
 function P.FlightErrand(s, speed)
     local here = s and s.position and world(s.position)
     if not here then return nil end
     local _, all, seen = P.KnownFlights(s)
     local masters = P.FlightMasters(s.faction)
-    local best, bestT, lacking
-    local function consider(p, missing)
+    local best, bestT
+    local function consider(p)
         local t = sqrt((p.w[2] - here[2]) ^ 2 + (p.w[3] - here[3]) ^ 2) / (speed or 7)
-        if t <= FLIGHT_NEAR_SECONDS and (not bestT or t < bestT) then best, bestT, lacking = p, t, missing end
+        if t <= FLIGHT_NEAR_SECONDS and (not bestT or t < bestT) then best, bestT = p, t end
     end
     for _, fm in ipairs(masters) do
         if fm.w[1] == here[1] then
             local node, d = nearest(fm.w, all)
-            local missing = seen[here[1]] and node and d <= NODE_MATCH_YARDS and not node.known or false
-            if missing or not seen[here[1]] then consider(fm, missing) end
+            if seen[here[1]] and node and d <= NODE_MATCH_YARDS and not node.known then consider(fm) end
         end
     end
     -- Flight points the flight map showed that GF has no flight master for (Forever's new ones): the point itself.
     for _, node in ipairs(all) do
         if node.w[1] == here[1] and not node.known and node.name then
             local _, d = nearest(node.w, masters)
-            if not d or d > NODE_MATCH_YARDS then consider(node, true) end
+            if not d or d > NODE_MATCH_YARDS then consider(node) end
         end
     end
     if not best then return nil end
-    local zone = best.npc and zoneName(best) or nil
     local body
-    if not lacking then
-        body = format('Talk to %s in %s: you learn the flight path if you don\'t have it, and GF reads your flight map so trips use only the flight paths you know.', best.name, zone)
-    elseif best.npc then
-        body = format('%s in %s has a flight path you don\'t have yet. Talk to them to learn it; GF then plans trips with it.', best.name, zone)
+    if best.npc then
+        body = format('%s in %s has a flight path you don\'t have yet. Talk to them to learn it; GF then plans trips with it.', best.name, zoneName(best))
     else
         body = format('%s is a flight path you don\'t have yet. Talk to the flight master there to learn it; GF then plans trips with it.', best.name)
     end
     return {id = 'gf-plan:flight:' .. tostring(best.npc or best.node), kind = 'information', category = 'Questing',
-        title = (lacking and 'Get the flight path: ' or 'Check your flight paths: ') .. best.name, body = body,
+        title = 'Get the flight path: ' .. best.name, body = body,
         destination = P.Spot(best, 'Flight master'), planFlight = true, questStep = false}
 end
 -- One line for /gfg plan.
@@ -685,6 +682,7 @@ end
 
 -- `toward`: where the character goes after this trip, so the trip ends on that side.
 local function routeBlock(block, start, speed, faction, keepRow, toward)
+    if block.ring and ns.RingPlan.Route(block, start, speed, faction) then return end
     if S2.loop(block, start, speed, faction) then return end
     local points = {start or block.stops[1].loc}
     for _, st in ipairs(block.stops) do points[#points + 1] = st.loc end
@@ -1838,7 +1836,9 @@ function P.Build(rows, s, pace, bags)
     -- Zones with two towns of quest givers: one loop per hub (Stage 2).
     local split = {}
     for _, b in ipairs(blocks) do
-        for i, part in ipairs(S2.split(b, newBlock, addStop)) do
+        -- A zone with a Zone ring is one block, routed round the ring (RingPlan.lua) and cut into Petals at the end.
+        b.ring = not b.bagRun and ns.RingPlan and ns.RingPlan.Has(b.mapID) or nil
+        for i, part in ipairs(b.ring and {b} or S2.split(b, newBlock, addStop)) do
             split[#split + 1] = part
             if i == 1 then byZone[b.mapID] = part end
         end
@@ -1906,6 +1906,7 @@ function P.Build(rows, s, pace, bags)
             laterTravel(blocks, start, speed, faction)
         end
     end
+    if ns.RingPlan then blocks = ns.RingPlan.Explode(blocks) end
     sort(tail, function(a, b) return (a.row._priority or 0) > (b.row._priority or 0) end)
     local order = {}
     for _, b in ipairs(blocks) do for _, st in ipairs(b.route) do order[#order + 1] = st end end
@@ -2042,7 +2043,8 @@ local function questedElsewhere(s)
         if type(live) == 'table' and (live.inLog == true or live.inLog == 1) then
             local done = progressOf(live)
             now[id] = done
-            if before and before[id] and done > before[id] and not (trip and trip[id]) then elsewhere = true end
+            -- On a Zone ring, work anywhere on the ring is the ring under way (ticket zone-rings 05, the Gresh Skyfury case).
+            if before and before[id] and done > before[id] and not (trip and trip[id]) and not (ns.RingPlan and ns.RingPlan.Within(P.journey, s)) then elsewhere = true end
         end
     end
     P.progress = now
@@ -2304,6 +2306,9 @@ function S2.decision(rows, s, bags, elsewhere)
     local lock = P.locked
     if not lock then return 'start' end
     if elsewhere then return 'elsewhere' end
+    -- On a Zone ring the order is planned afresh only back at a Hub (RingPlan.lua, the Hub rules).
+    local ring = ns.RingPlan and ns.RingPlan.Decide(lock, rows, s)
+    if ring ~= nil then return ring or nil end
     if (bags and bags.low or false) ~= lock.bagsLow then return 'bags' end
     if (P.clears or 0) ~= lock.clears then return 'dungeon' end
     local first = lock.plan.blocks[1]
@@ -2332,7 +2337,7 @@ function S2.refit(old, rows, s, pace)
                 -- Deathgate", picked up in Orgrimmar and handed in in The Barrens, became the Orgrimmar trip's stop).
                 -- Elsewhere it joins a trip in its own zone, below.
                 local d = readyOf[st.row.quest] and readyOf[st.row.quest].destination
-                local ready = type(d) == 'table' and d.mapID == b.mapID and take(readyOf[st.row.quest]) or nil
+                local ready = type(d) == 'table' and d.mapID == b.mapID and not b.ringData and take(readyOf[st.row.quest]) or nil
                 if ready then
                     local nst = stopFor(ready, s, pace, level, values)
                     if b.hub and S2.near(ready.destination, b.hub) then back[#back + 1] = nst else route[#route + 1] = nst end
@@ -2356,6 +2361,7 @@ function S2.refit(old, rows, s, pace)
         if not used[row] then
             local st = stopFor(row, s, pace, level, values)
             if not onTrip(st) then tail[#tail + 1] = st
+            elseif ns.RingPlan and ns.RingPlan.Place(blocks, st) then -- joined its Stop on the ring (RingPlan.lua)
             else
                 local map, home = st.loc.mapID, nil
                 -- A hand-in that became ready in the zone of the trip under way joins that trip (owner, 2026-12-03:
@@ -2398,12 +2404,26 @@ function S2.returnRow(b, s)
         if not giver and st.row.kind ~= 'objective' and S2.near(st.loc, b.hub) and type(st.loc.name) == 'string' then giver = st.loc.name end
     end
     local n = #names
+    local place = b.ringHub or b.zone
+    local home = ns.RingPlan and ns.RingPlan.Home(s, b)
+    if home then
+        return {id = 'gf-plan:return', kind = 'information', category = 'Questing', title = 'Back to ' .. place,
+            body = format(home == 'bags' and 'Your bags are nearly full: head back to %s now to sell and repair, then carry on with the ring.'
+                or 'Your gear is nearly broken: head back to %s now to repair and sell, then carry on with the ring.', place),
+            destination = P.Spot(b.hub, place), planReturn = true, ringHome = home, questStep = false}
+    end
+    -- A ring's Petal always ends back at its Hub (to sell, repair and pick up), hand-ins or not.
+    if n == 0 and b.ringPetal then
+        return {id = 'gf-plan:return', kind = 'information', category = 'Questing', title = 'Back to ' .. place,
+            body = format('When the Petal is done, return to %s to sell, repair and pick up what\'s next.', place),
+            destination = P.Spot(b.hub, place), planReturn = true, questStep = false}
+    end
     if n == 0 then return nil end
-    local where = giver and format('%s in %s', giver, b.zone) or ('the quest givers in ' .. b.zone)
+    local where = giver and format('%s in %s', giver, place) or ('the quest givers in ' .. place)
     return {id = 'gf-plan:return', kind = 'information', category = 'Questing',
         title = format('Back to hand in %d %s', n, n == 1 and 'quest' or 'quests'),
-        body = format('When the circuit is done, return to %s and hand in: %s.', where, concat(names, ', ')),
-        destination = P.Spot(b.hub, giver or (b.zone .. ' quest givers')), planReturn = true, questStep = false}
+        body = format('When the %s is done, return to %s and hand in: %s.', b.ringPetal and 'Petal' or 'circuit', where, concat(names, ', ')),
+        destination = P.Spot(b.hub, giver or (place .. ' quest givers')), planReturn = true, questStep = false}
 end
 -- The levels of a trip's quests ("34-36"), for "Following <zone> 34-36".
 function S2.levels(b)
@@ -2468,20 +2488,23 @@ function P.Apply(out, s)
     else
         if not why then
             plan = S2.refit(P.locked.plan, rows, s, pace)
-            if plan.blocks[1] and #plan.blocks[1].route == 0 then why = 'loop' end
+            if plan.blocks[1] and #plan.blocks[1].route == 0 and not plan.blocks[1].ringData then why = 'loop' end
         end
         if why then
+            if ns.RingPlan then ns.RingPlan.Prepare(why, s) end
             plan = P.Build(rows, s, pace, bags)
             plan.dungeons = P.Dungeons(s, pace)
             plan.decision = why
             -- Questing in a zone off the plan: GF follows it when it's worth it, otherwise says so and keeps its plan.
             local here = s.position and s.position.mapID
             if why == 'elsewhere' and here then
-                if plan.blocks[1] and plan.blocks[1].mapID == here then plan.following = true
+                -- Back on a Zone ring the list is that ring ("Now: Durotar ring"), not a zone GF follows.
+                if plan.blocks[1] and plan.blocks[1].ringHub and plan.blocks[1].mapID == here then plan.following = nil
+                elseif plan.blocks[1] and plan.blocks[1].mapID == here then plan.following = true
                 else plan.pointBack = {zone = zoneName(s.position), to = plan.blocks[1] and plan.blocks[1].zone} end
             end
         end
-        P.locked = {plan = plan, bagsLow = bags and bags.low or false, clears = P.clears or 0}
+        P.locked = {plan = plan, bagsLow = bags and bags.low or false, clears = P.clears or 0, ring = ns.RingPlan and ns.RingPlan.Lock(plan, rows, s)}
         P.cache = {sig = sig, plan = plan}
     end
     P.last = plan
@@ -2491,6 +2514,7 @@ function P.Apply(out, s)
     local firstBlock, nextBlock = plan.blocks[1], plan.blocks[2]
     P.journey = firstBlock and {first = firstBlock.mapID, second = nextBlock and nextBlock.mapID, quests = firstBlock.quests, lock = P.locked} or nil
     P.bagRun = firstBlock and firstBlock.bagRun and {quests = firstBlock.quests} or nil
+    if ns.RingPlan then ns.RingPlan.Hold(plan) end
     -- Spaces the hand-ins in the zone of the trip under way (and right here) free, for the bag warning in Main.lua.
     if bags and bags.low and bags.slotsOf then
         local zone, total = bagZone(s.position), 0
@@ -2541,13 +2565,6 @@ function P.Apply(out, s)
                 .. ((P.TomesNow(s)) and ('\n' .. (P.TomesNow(s))) or ''),
             destination = P.Spot(t, 'Class trainer'), planTraining = true, questStep = false})
         at = at + 1
-    end
-    -- A flight path close by: right after the must-do steps here (a hand-in next to you comes first).
-    local flight = P.FlightErrand(s, plan.speed)
-    if flight and not dismissed(flight.id) then
-        local i = at
-        while out[i] and mustDo(out[i]) do i = i + 1 end
-        table.insert(out, i, flight)
     end
     -- The next stretch of the road to 60 (QuestRoadmap.lua): after the current trip, or as the next step when there is none.
     if P.LookAhead then
@@ -2600,10 +2617,12 @@ function P.Apply(out, s)
     -- The loop under way ends back at its hub (Stage 2).
     local returnRow = S2.returnRow(firstBlock, s)
     if gather or returnRow or #after > 0 then
-        local lastRow = firstBlock and firstBlock.route[#firstBlock.route] and firstBlock.route[#firstBlock.route].row
+        -- Sent home mid-Petal (bags nearly full, gear nearly broken): the return comes first.
+        local early = returnRow and returnRow.ringHome
+        local lastRow = firstBlock and firstBlock.route[early and 1 or #firstBlock.route] and firstBlock.route[early and 1 or #firstBlock.route].row
         local pos
         for i, row in ipairs(out) do
-            if lastRow and row == lastRow then pos = i + 1 break end
+            if lastRow and row == lastRow then pos = early and i or i + 1 break end
         end
         pos = pos or at
         for _, row in ipairs({gather or false, returnRow or false}) do

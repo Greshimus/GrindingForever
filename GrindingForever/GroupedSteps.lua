@@ -706,7 +706,7 @@ function Steps.SelectRouteAction(parent, id)
  for _, section in ipairs(parent.routeGroup.sections) do
   for _, action in ipairs(section.actions) do
    if action.id == id and action.state == 'ready' then
-    if route and route.id == parent.id then route.active = id end
+    if route and route.id == parent.id then route.picked = id end
     applyActive(parent, action)
     local planner = ns.ForeverQuestPlanner
     if planner and planner.SelectTravelStep then planner.SelectTravelStep(action.row) end
@@ -733,35 +733,34 @@ local function routeRows(rows, state, current)
  local function add(kind, action)
   sections[kind].actions[#sections[kind].actions+1] = action
  end
+ local function member(row) return questRow(row) and current.quests[row.quest] end
+ local firstMember
  for index, row in ipairs(rows) do
-  if questRow(row) and current.quests[row.quest] then
-   located[#located+1] = row
-   consumed[index] = true
-  end
+  if member(row) then firstMember = index break end
  end
- if #located == 0 then return end
- local firstIndex
- for index, row in ipairs(rows) do
-  local questWork = consumed[index]
-  local professionWork = false
-  if not current.class and row.integratedProfession and not row.complete then
-   local goals = N.model and N.model.goals
-   if not goals or goals[row.category] ~= false then
-    if row.category == 'Crafting' and row.craftReady then
-     professionWork = fits(state.position, current.anchor, hubRadius)
-    elseif row.category == 'Gathering' and fits(row.destination, state.position, hubRadius) then
-     for _, member in ipairs(located) do
-      if member.kind == 'objective' and fits(row.destination, member.destination, hubRadius) then
-       professionWork = true
-       break
-      end
-     end
-    end
+ if not firstMember then return end
+ local function professionWork(row)
+  if current.class or not row.integratedProfession or row.complete then return false end
+  local goals = N.model and N.model.goals
+  if goals and goals[row.category] == false then return false end
+  if row.category == 'Crafting' and row.craftReady then return fits(state.position, current.anchor, hubRadius) end
+  if row.category == 'Gathering' and fits(row.destination, state.position, hubRadius) then
+   for _, other in ipairs(rows) do
+    if member(other) and other.kind == 'objective' and fits(row.destination, other.destination, hubRadius) then return true end
    end
   end
-  if questWork or professionWork then
-   consumed[index] = true
-   firstIndex = firstIndex or index
+  return false
+ end
+ -- The card shows the planner's order, never changes it (ticket zone-rings 02): it takes only the run of this hub's
+ -- steps that the planner put next to each other. The hub's steps the planner put later stay where it put them.
+ local firstIndex, lastIndex = firstMember, firstMember
+ while firstIndex > 1 and professionWork(rows[firstIndex - 1]) do firstIndex = firstIndex - 1 end
+ while rows[lastIndex + 1] and (member(rows[lastIndex + 1]) or professionWork(rows[lastIndex + 1])) do lastIndex = lastIndex + 1 end
+ for index = firstIndex, lastIndex do
+  local row = rows[index]
+  consumed[index] = true
+  if member(row) then located[#located+1] = row end
+  do
    local children = not row.materialBoard and row.objectives or {row}
    local actions = {}
    for _, child in ipairs(children) do
@@ -792,8 +791,8 @@ local function routeRows(rows, state, current)
  if not first then return end
 
  local returns, pickups = {}, {}
- for _, row in ipairs(located) do
-  if row.kind == 'turnin' then returns[row.quest] = true end
+ for _, row in ipairs(rows) do
+  if member(row) and row.kind == 'turnin' then returns[row.quest] = true end
  end
  for _, row in ipairs(located) do
   local quest = D.quests[row.quest]
@@ -818,13 +817,14 @@ local function routeRows(rows, state, current)
    end
   end
  end
+ -- The selected step is the planner's first, unless the player picked another step on this card.
  local selected = first
  if not (first.row.starterTurnIn or first.row.localQuestTurnIn or first.row.overworldTravel) then
   for _, action in ipairs(ranked) do
-   if action.id == current.active then selected = action; break end
+   if action.id == current.picked then selected = action; break end
   end
  end
- current.active = selected.id
+ if current.picked and selected.id ~= current.picked then current.picked = nil end
  local order = {'pickup','field','return'}
  if first.row.starterTurnIn or first.row.localQuestTurnIn then order = {'return','pickup','field'} end
  local view = {}
@@ -847,6 +847,15 @@ function Steps.RouteGroups(rows, state)
  local view = N.model and N.model.view
  if not state or not state.position or state.questLogAvailable == false or (view and view ~= 'All' and view ~= 'Questing')
   or E.db and E.db.journey == 'Completionist' then return rows end
+ -- On a Zone ring (RingPlan.lua) the card is the Petal under way, "Durotar ring", in the planner's order.
+ local ring = ns.RingPlan and ns.RingPlan.Now()
+ if ring then
+  local id = 'quest-route:ring:'..ring.key
+  if route and route.id == id then route.quests = ring.quests
+  else route = {id=id, name=ring.name, hub=ring.hub, anchor=ring.anchor, quests=ring.quests, ring=true} end
+  return routeRows(rows, state, route) or rows
+ end
+ if route and route.ring then route = nil end
  if route and not route.class and not fits(route.anchor, state.position, fieldRadius + hubRadius) then route = nil end
  if not route then route = beginRoute(rows, state) end
  if not route then return rows end

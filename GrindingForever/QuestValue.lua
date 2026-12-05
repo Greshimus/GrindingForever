@@ -859,11 +859,10 @@ end
 if planner then planner.HubValueBonus = V.HubBonus end
 
 -- Quest rewards in the game's quest window (owner, 2026-12-02): GF's green arrow and the gain on every reward that
--- is an upgrade, GF's advice in its note under the window, and the key stat changes in the reward's tooltip.
--- Shown when a quest is offered and when it is handed in. GF never picks a reward.
+-- is an upgrade, and the stat changes in the reward's tooltip. No note under the window (owner, 2026-12-04: the
+-- arrow and the tooltip already say it). Shown when a quest is offered and when it is handed in. GF never picks a reward.
 do
     local ARROW = 'Interface\\AddOns\\GrindingForever\\Media\\UpgradeArrow'
-    local OFF_COLOR = '|cff6eaaff'
     local RETRIES, RETRY_SECONDS = 8, 0.4
     local tries, queued = 0, false
 
@@ -905,60 +904,6 @@ do
         if b.gfBadge then b.gfBadge.arrow:Hide(); b.gfBadge.gain:SetText('') end
     end
 
-    local function gainText(d)
-        local parts = {}
-        for i, line in ipairs(d.lines or {}) do if i <= KEY_STATS then parts[i] = line.text end end
-        local head = d.percent and ('+' .. d.percent .. '%') or nil
-        if not head and #parts == 0 then return '' end
-        return ' (' .. (head or '') .. ((head and #parts > 0) and ': ' or '') .. table.concat(parts, ', ') .. ')'
-    end
-    local function upgradeText(d)
-        local where = d.empty and ('fills your empty ' .. emptyLabel(d.slot)) or ('upgrade for your ' .. (SLOT_NAMES[d.slot] or 'gear'))
-        local late = d.why and d.why:find('usable at level', 1, true) and (' ' .. d.why:gsub('^u', 'U') .. '.') or ''
-        return where .. gainText(d) .. '.' .. late
-    end
-    -- GF's advice: the choice to pick (or that none is an upgrade, then the one that sells for most), and any
-    -- reward that always comes with the quest and is an upgrade.
-    -- In the quest log nothing is picked yet: "At the turn-in, pick ...".
-    local function adviceText(choices, fixed, inLog)
-        local out = {}
-        table.sort(choices, function(a, b) return a.value > b.value end)
-        if choices[1] and choices[1].upgrade then
-            out[1] = (inLog and 'At the turn-in, pick ' or 'Pick ') .. choices[1].info.name .. ': ' .. upgradeText(choices[1])
-            for i = 2, #choices do
-                if choices[i].upgrade then out[#out + 1] = 'Also an upgrade: ' .. choices[i].info.name .. gainText(choices[i]) .. '.' end
-            end
-        elseif choices[1] then
-            local best
-            for _, d in ipairs(choices) do
-                if (d.info.sell or 0) > 0 and (not best or d.info.sell > best.info.sell) then best = d end
-            end
-            out[1] = 'No reward is an upgrade for you.'
-                .. (best and (' Sells for most: ' .. best.info.name .. ' (' .. V.Money(best.info.sell) .. ').') or '')
-        end
-        for _, d in ipairs(fixed) do
-            if d.upgrade then out[#out + 1] = d.info.name .. ' comes with the quest: ' .. upgradeText(d) end
-        end
-        -- The other spec (blue, no arrow): the best reward that is an upgrade for it, unless it is already the main pick.
-        local best, label
-        for _, list in ipairs({choices, fixed}) do
-            for _, d in ipairs(list) do
-                local o = d.off
-                if o and o.upgrade and not (choices[1] == d and d.upgrade) and (not best or o.value > best.value) then best = o end
-                label = label or (o and o.label)
-            end
-        end
-        if best then
-            out[#out + 1] = OFF_COLOR .. 'Off-spec (' .. best.label .. '): ' .. best.info.name .. ' is an ' .. upgradeText(best)
-                .. (best.current and ' Compared with your current gear.' or '') .. '|r'
-        end
-        if label then
-            local specs = V.Specs(E.state)
-            out[#out + 1] = '|cff969696Specs: ' .. (specs.active or '?') .. ' (active), ' .. label .. ' (your other spec).|r'
-        end
-        return #out > 0 and table.concat(out, '\n') or nil
-    end
-
     local function atQuestGiver()
         local frame = _G.QuestFrame
         return type(frame) == 'table' and call(frame.IsShown, frame) == true
@@ -967,7 +912,7 @@ do
         queued = false
         local npc = atQuestGiver()
         local getLink = npc and GetQuestItemLink or GetQuestLogItemLink
-        local choices, fixed, waiting = {}, {}, false
+        local waiting = false
         for _, b in ipairs(rewardButtons(not npc)) do
             clearButton(b)
             local kind = b.type
@@ -986,8 +931,6 @@ do
                         mark.arrow:Show()
                         mark.gain:SetText(d.percent and ('+' .. d.percent .. '%') or 'new')
                     end
-                    local list = kind == 'choice' and choices or fixed
-                    list[#list + 1] = d
                 end
             end
         end
@@ -995,13 +938,6 @@ do
             tries = tries + 1
             queued = true
             C_Timer.After(RETRY_SECONDS, V.RefreshRewards)
-        end
-        local pages = ns.GFPages
-        if not pages then return end
-        if npc then
-            if pages.RewardNote then call(pages.RewardNote, adviceText(choices, fixed)) end
-        elseif pages.LogNote and call(pages.LogShown) == true then
-            call(pages.LogNote, 'reward', adviceText(choices, fixed, true))
         end
     end
     local function schedule()
@@ -1011,12 +947,10 @@ do
     end
     function V.ClearRewards()
         for _, b in ipairs(rewardButtons()) do clearButton(b) end
-        local pages = ns.GFPages
-        if pages and pages.RewardNote then call(pages.RewardNote, nil) end
     end
     V.REWARD_EVENTS = {QUEST_DETAIL = schedule, QUEST_COMPLETE = schedule, QUEST_PROGRESS = V.ClearRewards,
         QUEST_FINISHED = V.ClearRewards}
-    -- The quest log's shown quest changed: the same advice, for its log note (GF_PAGES in Main.lua).
+    -- The quest log's shown quest changed: mark its rewards too.
     if type(hooksecurefunc) == 'function' then
         for _, name in ipairs({'QuestInfo_Display', 'QuestLog_SetSelection', 'QuestMapFrame_ShowQuestDetails'}) do
             if type(_G[name]) == 'function' then pcall(hooksecurefunc, name, schedule) end

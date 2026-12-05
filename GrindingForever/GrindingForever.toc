@@ -91,6 +91,8 @@ QuestRewardData.lua
 QuestValue.lua
 PlanData.lua
 QuestPlan.lua
+ZoneRings.lua
+RingPlan.lua
 QuestRoadmap.lua
 QuestMap.lua
 Options.lua

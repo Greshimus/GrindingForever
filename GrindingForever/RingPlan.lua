@@ -1,0 +1,446 @@
+-- Ring planner (zone rings, owner 2026-12-04): in a zone with a Zone ring (ZoneRings.lua) the step list follows the ring.
+-- GF joins at the Hub nearest the player, picks the direction round the ring that reaches the most of the player's own
+-- quest work soonest, and walks each Petal's Stops in the ring's order with only what the player's quests need there
+-- (Stops with nothing are passed by), back to the Hub after each Petal. Each Petal is one trip of the plan ("Durotar
+-- ring"), so the planner's order-holding model (QuestPlan.lua, Stage 2) holds the ring between plans. Zones without
+-- ring data are planned as before. Lives in its own file: QuestPlan.lua is close to Lua 5.1's limit of 200 locals.
+--
+-- The Hub rules (ticket 05): the ring is the only order. GF plans the ring afresh only back at a Hub (the Petal done,
+-- sent home, or quests handed in or picked up there) or on Fresh Steps (at once, from the nearest Hub). Everyday play
+-- never moves it: kills (also for other quests), gathering, a quest picked up (its steps join their Stop), objectives
+-- finishing out of order (that Stop is passed by), side trips, deaths, level-ups and reloads (the place on the ring is
+-- kept in the character's saved settings). A Petal heads home when the bags are nearly full or the gear nearly broken,
+-- never for food, water, ammo or reagents. After a detour the player rejoins at the nearest Stop going the same way.
+local _, ns = ...
+local P, E = ns.QuestPlan, ns.Forever
+if not (P and E) then return end
+
+local R = {}
+ns.RingPlan = R
+local format, sort, huge = string.format, table.sort, math.huge
+local STOP_SECONDS, SPREAD_YARDS = 20, 1000
+-- In a Hub: within this of its spot. Gear nearly broken: an item at this share of its durability or less.
+local HUB_YARDS, GEAR_LOW = 120, 0.2
+local KIND_ORDER = {turnin = 1, accept = 2, objective = 3}
+local ACTION = {accept = 'pickup', turnin = 'turnin'}
+
+local function rings() return type(ns.ZoneRings) == 'table' and ns.ZoneRings or nil end
+function R.Has(mapID)
+    local all = rings()
+    local ring = all and mapID and all[mapID]
+    return type(ring) == 'table' and type(ring.hubs) == 'table' and ring.hubs[1] ~= nil
+end
+local function yards(a, b)
+    local p, q = P.World(a), P.World(b)
+    if p and q and p[1] == q[1] then return math.sqrt((p[2] - q[2]) ^ 2 + (p[3] - q[3]) ^ 2) end
+end
+local function spot(mapID, x, y, name) return {mapID = mapID, x = x, y = y, name = name} end
+local function has(list, q)
+    for _, v in ipairs(list or {}) do if v == q then return true end end
+    return false
+end
+local function stopHas(work, q, action)
+    for _, w in ipairs(work or {}) do
+        if w[1] == q and (action and w[2] == action or not action and w[2] ~= 'pickup' and w[2] ~= 'turnin') then return true end
+    end
+    return false
+end
+
+-- Every place of the ring: each Hub, and each Stop of each Petal, with its spot.
+local function places(mapID, ring)
+    local list = {}
+    for hi, h in ipairs(ring.hubs) do
+        h._spot = h._spot or spot(mapID, h.x, h.y, h.name)
+        list[#list + 1] = {hub = hi, loc = h._spot}
+        for pi, petal in ipairs(h.petals or {}) do
+            for si, st in ipairs(petal.stops or {}) do
+                st._spot = st._spot or spot(mapID, st.x, st.y)
+                list[#list + 1] = {hub = hi, petal = pi, stop = si, loc = st._spot, work = st.work}
+            end
+        end
+    end
+    return list
+end
+-- The place a step belongs to: where the ring lists that quest's action (the nearest such place), else the nearest place.
+local function placeOf(row, loc, list, ring)
+    local q, action = row.quest, ACTION[row.kind]
+    local best, bestD, any, anyD
+    for _, p in ipairs(list) do
+        local d = yards(loc, p.loc) or huge
+        local match
+        if p.stop then match = stopHas(p.work, q, action)
+        else
+            local h = ring.hubs[p.hub]
+            match = action == 'pickup' and has(h.pickup, q) or action == 'turnin' and has(h.turnin, q) or not action and stopHas(h.work, q)
+        end
+        if match and (not bestD or d < bestD) then best, bestD = p, d end
+        if not anyD or d < anyD then any, anyD = p, d end
+    end
+    return best or any
+end
+local function byKind(list)
+    sort(list, function(a, b)
+        local ka, kb = KIND_ORDER[a.row.kind] or 4, KIND_ORDER[b.row.kind] or 4
+        if ka ~= kb then return ka < kb end
+        return a.index < b.index
+    end)
+    local out = {}
+    for i, e in ipairs(list) do out[i] = e.st end
+    return out
+end
+
+-- The ring walked one way round from Hub `join`: its parts (one per Petal with work, the Hub's own steps leading the
+-- Hub's first part), and how soon the work comes ("the most work soonest": each step counts less the farther along).
+-- With `from` (a Petal, and a Stop on it), the walk starts there instead: the rest of that Petal, back to its Hub (its
+-- own steps then), on round the ring, and last the Petals (and Stops) behind the starting point.
+local function order(i, count, dir) return dir == 1 and i or count + 1 - i end
+local function walk(ring, slots, join, dir, start, from)
+    local n, parts, score = #ring.hubs, {}, 0
+    local cum = start and yards(start, ring.hubs[join]._spot) or 0
+    local prev
+    for k = 0, from and n or n - 1 do
+        local hi = (join - 1 + dir * k) % n + 1
+        local h = ring.hubs[hi]
+        if prev and prev ~= h then cum = cum + (yards(prev._spot, h._spot) or 0) end
+        prev = h
+        local hubSteps = k < n and slots[hi] and slots[hi].hub or {}
+        local petals = h.petals or {}
+        local m0, m1 = 1, #petals
+        local onJoin = from and (k == 0 or k == n)
+        local fromAt = onJoin and from.petal and petals[from.petal] and order(from.petal, #petals, dir)
+        if fromAt and k == 0 then m0 = fromAt elseif fromAt and k == n then m1 = fromAt elseif k == n then m1 = 0 end
+        local trailing = from and k == 0
+        local first = true
+        for m = m0, m1 do
+            local pi = order(m, #petals, dir)
+            local petal = petals[pi]
+            local steps = {}
+            local count = #petal.stops
+            local c0, c1 = 1, count
+            if onJoin and pi == from.petal and from.stop then
+                if k == 0 then c0 = order(from.stop, count, dir) else c1 = order(from.stop, count, dir) - 1 end
+            elseif onJoin and pi == from.petal and k == n then c1 = 0 end
+            for c = c0, c1 do
+                local si = order(c, count, dir)
+                local here = slots[hi] and slots[hi][pi] and slots[hi][pi][si]
+                for _, st in ipairs(here or {}) do steps[#steps + 1] = st end
+            end
+            if #steps > 0 then
+                local route = {}
+                if first and not trailing then for _, st in ipairs(hubSteps) do route[#route + 1] = st end end
+                for _, st in ipairs(steps) do route[#route + 1] = st end
+                if first and trailing then for _, st in ipairs(hubSteps) do route[#route + 1] = st end end
+                local reach = cum + (petal.yards or 0) / 2
+                score = score + #route / (1 + reach / SPREAD_YARDS)
+                parts[#parts + 1] = {hub = hi, petal = pi, route = route, yards = petal.yards or 0, at = cum}
+                cum = cum + (petal.yards or 0)
+                first = false
+            end
+        end
+        if first and #hubSteps > 0 then
+            local route = {}
+            for _, st in ipairs(hubSteps) do route[#route + 1] = st end
+            score = score + #route / (1 + cum / SPREAD_YARDS)
+            parts[#parts + 1] = {hub = hi, route = route, yards = 0, at = cum}
+        end
+    end
+    return parts, score
+end
+-- Where a (Hub, Petal) comes along a walk: later Petals rank higher; Petals behind the starting point come last.
+local function rank(ring, w, hi, pi)
+    local n = #ring.hubs
+    local k = ((hi - w.join) * w.dir) % n
+    local petals = ring.hubs[hi].petals or {}
+    local m = pi and petals[pi] and order(pi, #petals, w.dir) or 0
+    local fromAt = w.from and w.from.petal and order(w.from.petal, #petals, w.dir)
+    if k == 0 and fromAt and m < fromAt then k = n end
+    return k * 1000 + m
+end
+
+-- QuestPlan's routeBlock for a zone with a ring: the block's route is the whole ring pass, cut into Petals later
+-- (R.Explode). Returns false when the zone has no ring, so the usual loop runs.
+function R.Route(block, start, speed, faction)
+    local all = rings()
+    local ring = all and all[block.mapID]
+    if not (ring and R.Has(block.mapID)) or block.bagRun then return false end
+    local mapID = block.mapID
+    local list = places(mapID, ring)
+    -- Which Hub or Stop holds each of the player's steps; Hub steps hand in first, then pick up.
+    local raw = {}
+    for index, st in ipairs(block.stops) do
+        local p = type(st.loc) == 'table' and placeOf(st.row, st.loc, list, ring)
+        if p then
+            raw[p.hub] = raw[p.hub] or {hub = {}}
+            local key = p.stop and (p.petal .. ':' .. p.stop) or 'hub'
+            raw[p.hub][key] = raw[p.hub][key] or {}
+            local into = raw[p.hub][key]
+            into[#into + 1] = {st = st, row = st.row, index = index}
+            st.ringPlace = {hub = p.hub, petal = p.petal, stop = p.stop}
+        end
+    end
+    local slots = {}
+    for hi, groups in pairs(raw) do
+        slots[hi] = {hub = byKind(groups.hub)}
+        for key, entries in pairs(groups) do
+            local pi, si = key:match('^(%d+):(%d+)$')
+            if pi then
+                pi, si = tonumber(pi), tonumber(si)
+                slots[hi][pi] = slots[hi][pi] or {}
+                slots[hi][pi][si] = byKind(entries)
+            end
+        end
+    end
+    -- Join at the Hub nearest the player (or where the trip before this one ends), and go the way round that reaches the
+    -- most work soonest. After a /reload or relog: the Petal under way, the same way round. After a detour: the nearest
+    -- Stop with work, the same way round.
+    local join, joinD = 1, nil
+    if start then
+        for hi, h in ipairs(ring.hubs) do
+            local d = yards(start, h._spot)
+            if d and (not joinD or d < joinD) then join, joinD = hi, d end
+        end
+    end
+    local keep = R.from and R.from.map == mapID and R.from or nil
+    local dir, from, parts = 1, nil, nil
+    if keep and keep.mode == 'resume' and ring.hubs[keep.hub] then
+        join, dir, from = keep.hub, keep.dir, keep.petal and {petal = keep.petal} or nil
+    elseif keep and start then
+        dir = keep.dir
+        local best, bestD
+        for _, p in ipairs(list) do
+            local here = slots[p.hub] and (p.stop and slots[p.hub][p.petal] and slots[p.hub][p.petal][p.stop] or not p.stop and slots[p.hub].hub)
+            local d = here and here[1] and yards(start, p.loc)
+            if d and (not bestD or d < bestD) then best, bestD = p, d end
+        end
+        if best then join, from = best.hub, best.stop and {petal = best.petal, stop = best.stop} or nil end
+    end
+    if keep then parts = walk(ring, slots, join, dir, start, from)
+    else
+        local score, back, backScore
+        parts, score = walk(ring, slots, join, 1, start)
+        back, backScore = walk(ring, slots, join, -1, start)
+        if backScore > score then parts, dir = back, -1 end
+    end
+    if not parts[1] then return false end
+    speed = speed or 7
+    local route, travel, from = {}, 0, start
+    for _, part in ipairs(parts) do
+        local h = ring.hubs[part.hub]
+        local leg = from and (P.TravelSeconds(from, h._spot, speed, faction) or (yards(from, h._spot) or 0) / speed) or 0
+        part.travel = leg + part.yards / speed
+        travel = travel + part.travel
+        from = h._spot
+        for _, st in ipairs(part.route) do route[#route + 1] = st end
+    end
+    block.route, block.travel, block.last = route, travel, from
+    block.minutes = (travel + block.work) / 60
+    block.ringParts, block.ringData, block.ringName = parts, ring, format('%s ring', ring.zone or block.zone or 'Zone')
+    block.ringWalk = {join = join, dir = dir, from = from}
+    return true
+end
+
+-- Each ring block becomes one trip per Petal (in ring order, back to back), so the step list's "Now" is the current
+-- Petal, its last step the return to the Hub, and the plan's order holds Petal by Petal.
+function R.Explode(blocks)
+    local out = {}
+    for _, b in ipairs(blocks) do
+        if b.ringParts and b.route and #b.route > 0 then
+            local marker = {}
+            for _, part in ipairs(b.ringParts) do
+                local h = b.ringData.hubs[part.hub]
+                local nb = {mapID = b.mapID, zone = b.ringName, stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0,
+                    upgrades = {}, route = part.route, hub = h._spot, last = h._spot, ringHub = h.name, ringPetal = part.petal,
+                    siblingOf = marker, returns = {}, ringHubIndex = part.hub, ringData = b.ringData, ringWalk = b.ringWalk,
+                    ringName = b.ringName, ringRank = rank(b.ringData, b.ringWalk, part.hub, part.petal)}
+                local returns = 0
+                for _, st in ipairs(part.route) do
+                    local q = st.row.quest
+                    nb.stops[#nb.stops + 1] = st
+                    nb.work = nb.work + (st.work or 0)
+                    if not nb.quests[q] then
+                        nb.quests[q] = true
+                        local qv = st.quest or {}
+                        nb.value, nb.xp, nb.gold = nb.value + (qv.value or 0), nb.xp + (qv.xp or 0), nb.gold + (qv.gold or 0)
+                    end
+                    -- Quests handed in back at this Hub when the Petal is done.
+                    if st.row.kind == 'objective' and not nb.returns[q] and has(h.turnin, q) then nb.returns[q], returns = true, returns + 1 end
+                end
+                nb.travel = part.travel or 0
+                nb.minutes = (nb.travel + nb.work + returns * STOP_SECONDS) / 60
+                out[#out + 1] = nb
+            end
+        else
+            out[#out + 1] = b
+        end
+    end
+    return out
+end
+
+-- The ring Petal under way, for the step list's card (GroupedSteps.lua): nil unless the plan just applied is on a ring.
+function R.Now()
+    local trips, last = P.trips, P.last
+    local b = trips and last and last.blocks and last.blocks[1]
+    if not (b and b.ringHub and b.quests) then return nil end
+    return {key = format('%d:%s:%s', b.mapID, b.ringHub, tostring(b.ringPetal or 0)), name = b.zone, hub = b.ringHub,
+        anchor = b.hub, quests = b.quests}
+end
+
+-- ---------------------------------------------------------------- the Hub rules (ticket 05)
+-- The Hub of the ring the player stands in, or nil.
+function R.HubAt(pos)
+    local all = rings()
+    local ring = all and type(pos) == 'table' and pos.mapID and all[pos.mapID]
+    if not (ring and R.Has(pos.mapID)) then return nil end
+    for _, h in ipairs(ring.hubs) do
+        local d = yards(pos, spot(pos.mapID, h.x, h.y))
+        if d and d <= HUB_YARDS then return h.name end
+    end
+end
+local function gearLow()
+    if type(GetInventoryItemDurability) ~= 'function' then return false end
+    for slot = 1, 18 do
+        local ok, cur, most = pcall(GetInventoryItemDurability, slot)
+        if ok and type(cur) == 'number' and type(most) == 'number' and most > 0 and cur / most <= GEAR_LOW then return true end
+    end
+    return false
+end
+-- Why the Petal under way heads home now: 'bags' (nearly full) or 'gear' (nearly broken); nil in a Hub or off a ring.
+-- Food, water, ammo and reagents never count (owner, 2026-12-04: GF doesn't nag about things the player doesn't track).
+function R.Home(s, b)
+    if not (b and b.ringHub) or R.HubAt(s and s.position) then return nil end
+    local bags = P.BagState()
+    if bags and bags.low then return 'bags' end
+    if gearLow() then return 'gear' end
+end
+local function key(rows)
+    local ids = {}
+    for _, row in ipairs(rows) do ids[#ids + 1] = tostring(row.id) end
+    sort(ids)
+    return table.concat(ids, ',')
+end
+-- Kept with the order held (P.locked.ring): the Hub it was planned at (while the player is still there), and from
+-- which quest log. A refit in a Hub (a side trip mid-Petal) is not a plan made there.
+function R.Lock(plan, rows, s)
+    local b = plan and plan.blocks and plan.blocks[1]
+    if not (b and b.ringHub) then return nil end
+    local here, old = R.HubAt(s and s.position), P.locked and P.locked.ring
+    return {hub = (not plan.refitted or old and old.hub == here) and here or nil, key = key(rows)}
+end
+-- Stage 2's decision on a ring (QuestPlan.lua, S2.decision): nil when the order held is not a ring's, 'dungeon' after a
+-- dungeon run, 'hub' to plan afresh in a Hub (back with the Petal done or sent home; or, still in the Hub the plan was
+-- made in, quests handed in or picked up there), else false (the order holds: nothing else moves it).
+function R.Decide(lock, rows, s)
+    local first = lock and lock.plan and lock.plan.blocks[1]
+    if not (first and first.ringHub) then return nil end
+    if (P.clears or 0) ~= lock.clears then return 'dungeon' end
+    local r = lock.ring or {}
+    lock.ring = r
+    if R.Home(s, first) then r.home = true end
+    local hub = R.HubAt(s and s.position)
+    if not hub or s.position.mapID ~= first.mapID then return false end
+    local now = key(rows)
+    if r.hub == hub and r.key == now then return false end
+    local done = true
+    for _, row in ipairs(rows) do if row.kind == 'objective' and first.quests[row.quest] then done = false break end end
+    if r.home or done or r.hub == hub then return 'hub' end
+    return false
+end
+-- Questing on the ring under way is never "questing elsewhere", whichever Petal the quest is on.
+function R.Within(journey, s)
+    return journey ~= nil and journey.ring ~= nil and type(s) == 'table' and type(s.position) == 'table' and s.position.mapID == journey.ring
+end
+-- Before a plan from scratch: where on the ring to start (R.Route reads R.from). A new session in the ring's zone
+-- resumes the Petal under way; any other plan from scratch, except at a Hub, rejoins at the nearest Stop going the
+-- same way round.
+function R.Prepare(why, s)
+    R.from = nil
+    local saved = E.db and E.db.ringPlace
+    if type(saved) ~= 'table' or why == 'hub' or not saved.map or not saved.dir then return end
+    local here = s and s.position and s.position.mapID
+    if why == 'start' then
+        if here == saved.map then R.from = {mode = 'resume', map = saved.map, hub = saved.hub, petal = saved.petal, dir = saved.dir} end
+    else
+        R.from = {mode = 'rejoin', map = saved.map, dir = saved.dir}
+    end
+end
+-- After each plan: the place on the ring is kept (the character's saved settings), for a /reload, relog or detour.
+function R.Hold(plan)
+    R.from = nil
+    local b = plan and plan.blocks and plan.blocks[1]
+    if not (b and b.ringHub and b.ringWalk) then return end
+    if E.db then E.db.ringPlace = {map = b.mapID, hub = b.ringHubIndex, petal = b.ringPetal, dir = b.ringWalk.dir} end
+    if P.journey then P.journey.ring = b.mapID end
+end
+-- Stage 2's refit on a ring: a step new to the plan (a quest picked up, a hand-in now ready) joins the Petal and Stop
+-- where its work is, in the Petal's order; the steps already listed keep their places. A hand-in at the Hub of the
+-- Petal under way waits at its end (back at the Hub). Returns false when the step is not on a ring of the plan.
+function R.Place(blocks, st)
+    local loc = st.loc
+    local model
+    for _, b in ipairs(blocks) do if b.ringData and b.mapID == loc.mapID then model = b break end end
+    if not model then return false end
+    local ring, w = model.ringData, model.ringWalk
+    local p = placeOf(st.row, loc, places(model.mapID, ring), ring)
+    if not p then return false end
+    st.ringPlace = {hub = p.hub, petal = p.petal, stop = p.stop}
+    local target, current = nil, blocks[1]
+    if current and current.ringData == ring and current.ringHubIndex == p.hub and (not p.stop or current.ringPetal == p.petal) then target = current end
+    for bi = 2, #blocks do
+        local b = blocks[bi]
+        if not target and b.ringData == ring and b.ringHubIndex == p.hub and (not p.stop or b.ringPetal == p.petal) then target = b end
+    end
+    local h = ring.hubs[p.hub]
+    if not target then
+        target = {mapID = model.mapID, zone = model.zone, stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0, upgrades = {},
+            route = {}, hub = h._spot, last = h._spot, ringHub = h.name, ringPetal = p.petal, siblingOf = model.siblingOf, returns = {},
+            ringHubIndex = p.hub, ringData = ring, ringWalk = w, ringName = model.ringName, ringRank = rank(ring, w, p.hub, p.petal), minutes = 0}
+        -- In ring order among the trips after the one under way; a Petal already passed waits for the ring to come round.
+        local at, lastRing = nil, 1
+        for bi = 2, #blocks do
+            local b = blocks[bi]
+            if b.ringData == ring then
+                lastRing = bi
+                if not at and (b.ringRank or 0) > target.ringRank and target.ringRank > (current and current.ringRank or 0) then at = bi end
+            end
+        end
+        table.insert(blocks, at or lastRing + 1, target)
+    end
+    -- Where in the trip: after the steps at Stops before it (a Hub step leads, or ends the Petal under way).
+    local route, dir = target.route, w.dir
+    local pos
+    if not p.stop then
+        if target == current then pos = #route + 1
+        else
+            pos = 1
+            while route[pos] and route[pos].ringPlace and not route[pos].ringPlace.stop
+                and (KIND_ORDER[route[pos].row.kind] or 4) <= (KIND_ORDER[st.row.kind] or 4) do pos = pos + 1 end
+        end
+    else
+        local count = #(h.petals[p.petal].stops)
+        local mine = order(p.stop, count, dir)
+        pos = 1
+        while route[pos] and route[pos].ringPlace and not route[pos].ringPlace.stop do pos = pos + 1 end
+        for i = pos, #route do
+            local op = route[i].ringPlace
+            if not (op and op.stop) then break end
+            if order(op.stop, count, dir) <= mine then pos = i + 1 end
+        end
+    end
+    table.insert(route, pos, st)
+    target.stops[#target.stops + 1] = st
+    target.minutes = (target.minutes or 0) + (st.work or 0) / 60
+    if st.row.kind == 'objective' and target.returns and has(h.turnin, st.row.quest) then target.returns[st.row.quest] = true end
+    return true
+end
+-- Fresh Steps on a ring: let go of the order and the place on the ring, so the plan joins at the nearest Hub at once.
+local Q = ns.ForeverQuestPlanner
+if type(Q) == 'table' and type(Q.Fresh) == 'function' then
+    local fresh = Q.Fresh
+    Q.Fresh = function(...)
+        if P.journey and P.journey.ring then
+            P.journey, P.locked, P.cache, P.bagRun = nil, nil, nil, nil
+            if E.db then E.db.ringPlace = nil end
+        end
+        return fresh(...)
+    end
+end
