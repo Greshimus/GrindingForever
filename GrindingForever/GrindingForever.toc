@@ -64,6 +64,7 @@ Data\ClientDungeonMapArt.lua
 ClientDungeonMaps.lua
 ProfessionProgression.lua
 ProfessionLevelingData.lua
+HolidayQuestData.lua
 Main.lua
 GatheringMemory.lua
 DungeonLandmarks.lua
