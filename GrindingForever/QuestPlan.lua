@@ -1243,26 +1243,21 @@ local function questTitle(id, row)
     local facts = questFacts(id)
     return facts and facts.title or type(row) == 'table' and type(row.title) == 'string' and row.title:gsub('^Accept ', '') or ('Quest ' .. id)
 end
--- A quest window opened (GF_OPT_IN in Main.lua): the warning for an obsolete quest, or nil. GF never auto-accepts these.
-function P.AcceptWarning(id, autoAccept)
+-- A quest window opened (GF_OPT_IN in Main.lua): true for a quest that no longer helps leveling, which auto-accept
+-- leaves to the player. GF says nothing about it (owner, 2026-12-04): WoW already shows it gray in the giver's list and
+-- the quest log. Completionist mode (planner off) accepts every quest; Critical quests never count as obsolete.
+function P.SkipAutoAccept(id)
     local s = E.state
-    if not (enabled() and num(id) and type(s) == 'table' and questFacts(id)) then return nil end
+    if not (enabled() and num(id) and type(s) == 'table' and questFacts(id)) then return false end
     local live = s.quests and s.quests[id]
-    if type(live) == 'table' and (live.inLog == true or live.inLog == 1) then return nil end
-    local why = P.Obsolete(id, s, P.IsGray(id, s), P.Pace(s))
-    if not why then return nil end
-    local tail = autoAccept and 'GF did not accept it; accept it yourself if you want it for Completionist.' or 'Accept it only if you want it for Completionist.'
-    -- Second value: the wording for GF's note on the quest window itself, which already names the quest.
-    return format('"%s" no longer helps your leveling (%s). %s', questTitle(id), why, tail), format('No longer helps your leveling (%s). %s', why, tail)
+    if type(live) == 'table' and (live.inLog == true or live.inLog == 1) then return false end
+    return P.Obsolete(id, s, P.IsGray(id, s), P.Pace(s)) ~= nil
 end
--- A quest selected in the quest log (GF's log note, Main.lua GF_PAGES): set aside by the plan, or waiting for its dungeon run.
-local SET_ASIDE = '|cffffaa50Set aside: no longer helps your leveling (%s). Abandon it to make room; Completionist still lists it.|r'
+-- A quest selected in the quest log (GF's log note, Main.lua GF_PAGES): waiting for its dungeon run.
+-- Quests the plan set aside get no note (owner, 2026-12-04); the Completionist list still names them.
 function P.LogStatus(id)
     id = num(id)
     if not (id and enabled()) then return nil end
-    for _, o in ipairs(P.left or EMPTY) do
-        if o.quest == id then return format(SET_ASIDE, o.why) end
-    end
     for name, list in pairs(P.awaiting or EMPTY) do
         if list.seen[id] then return format('Waits for your %s run.', name) end
     end

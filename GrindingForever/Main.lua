@@ -12134,18 +12134,9 @@ local pendingGossip
 local f=CreateFrame('Frame')
 f:SetScript('OnEvent',function(_,event)
  if event=='QUEST_DETAIL' then
-  -- A quest that no longer helps leveling: a warning, never an automatic accept (QuestPlan.lua).
-  -- The warning shows as GF's note under the quest window (GF_PAGES), not in chat.
-  local plan,pages=ns.QuestPlan,ns.GFPages
-  local auto=enabled('autoAcceptQuests')
-  local warning,short
-  if plan and plan.AcceptWarning then warning,short=call(plan.AcceptWarning,number(call(GetQuestID)),auto)end
-  if type(warning)=='string' then
-   if not(pages and call(pages.QuestNote,short or warning))then ns.Print(warning)end
-  else
-   if pages then call(pages.HideQuestNote)end
-   if auto then call(AcceptQuest)end
-  end
+  -- A quest that no longer helps leveling is left to the player, with no note (QuestPlan.lua, SkipAutoAccept).
+  local plan=ns.QuestPlan
+  if enabled('autoAcceptQuests') and not(plan and call(plan.SkipAutoAccept,number(call(GetQuestID))))then call(AcceptQuest)end
  elseif event=='QUEST_PROGRESS' and enabled('autoTurnInQuests') then
   local ready=call(IsQuestCompletable)
   if E.Public(ready) and (ready==true or ready==1)then call(CompleteQuest)end
@@ -12163,7 +12154,6 @@ f:SetScript('OnEvent',function(_,event)
   if C_Timer and C_Timer.After then C_Timer.After(.25,pick)else pick()end
  elseif event=='GOSSIP_CLOSED' or event=='QUEST_FINISHED' then
   pendingGossip=nil
-  if event=='QUEST_FINISHED' and ns.GFPages then call(ns.GFPages.HideQuestNote)end
  end
 end)
 for _,event in ipairs({'QUEST_DETAIL','QUEST_PROGRESS','QUEST_COMPLETE','GOSSIP_SHOW','GOSSIP_CLOSED','QUEST_GREETING','QUEST_FINISHED'})do
@@ -16410,10 +16400,9 @@ function G.Hide()
 end
 function G.IsShown()return G.page and G.page:IsShown()or false end
 
--- GF's notes: one fixed under the game's quest window (at a quest giver), one under the quest log for the selected
--- quest (owner, 2026-12-04: "Build it as shown"). Each holds parts from QuestPlan.lua and QuestValue.lua, in order.
+-- GF's note under the quest log for the selected quest (owner, 2026-12-04: "Build it as shown"). It holds parts from
+-- QuestPlan.lua, in order. The quest window has no note (owner, 2026-12-04).
 local NOTES={
- giver={order={'warning'},parts={}},
  log={order={'status'},parts={},maxWidth=400},
 }
 -- The quest log: the classic window, its detached details, or the map's quest details.
@@ -16424,7 +16413,6 @@ local function logHost()
  local details=_G.QuestMapFrame and _G.QuestMapFrame.DetailsFrame
  if isShown(_G.WorldMapFrame)and isShown(details)then return _G.WorldMapFrame end
 end
-NOTES.giver.host=function()return _G.QuestFrame end
 NOTES.log.host=logHost
 local function noteFrame(n,host)
  if n.frame then return n.frame end
@@ -16481,8 +16469,6 @@ local function setNote(key,part,message)
  renderNote(key)
  return n.parts[part]~=nil and n.frame~=nil and n.frame:IsShown()
 end
-function G.QuestNote(message)return setNote('giver','warning',message)end
-function G.HideQuestNote()setNote('giver','warning',nil)end
 function G.LogNote(part,message)return setNote('log',part,message)end
 function G.LogShown()return logHost()~=nil end
 -- The quest selected in the quest log.
@@ -16495,7 +16481,7 @@ local function selectedQuest()
  id=select(8,E.Call(_G.GetQuestLogTitle,index))
  return type(id)=='number'and id>0 and id or nil
 end
--- The planner's word on the selected quest: set aside (abandon it) or waiting for its dungeon run.
+-- The planner's word on the selected quest: waiting for its dungeon run.
 function G.RefreshLogStatus()
  local plan=ns.QuestPlan
  local id=logHost()and selectedQuest()
