@@ -61,4 +61,10 @@ ns.HolidayQuestData = {
   [9320]=true,[9321]=true,[9333]=true,[9334]=true,[9335]=true,[9336]=true,[9337]=true,[9341]=true,[9343]=true,[97065]=true,
   [97066]=true,[97067]=true,[98977]=true,[98983]=true,[99145]=true,
  },
+ -- The Holidays in the order players see them (GF's options page): the yearly holidays through the year, then the
+ -- Darkmoon Faire, the Fishing Extravaganza and Scourge Invasion.
+ order = {
+  "Lunar Festival","Love is in the Air","Children's Week","Midsummer Fire Festival","Harvest Festival","Hallow's End",
+  "Feast of Winter Veil","Darkmoon Faire","Stranglethorn Fishing Extravaganza","Scourge Invasion",
+ },
 }

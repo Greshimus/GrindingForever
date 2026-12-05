@@ -124,6 +124,17 @@ local function farmingRoute()
     if not ok and why and ns.Print then ns.Print(why) end
 end
 local function reload() if C_UI and C_UI.Reload then C_UI.Reload() elseif ReloadUI then ReloadUI() end end
+-- Holidays (holiday rings ticket 04): one box per Holiday, saved on the character as holidays[name] = true. All start
+-- off. The step list reads them once Holiday rings ship.
+local function holidayBox(name)
+    return function() local d = db() return d ~= nil and type(d.holidays) == 'table' and d.holidays[name] == true end,
+        function(on)
+            local d = db()
+            if not d then return end
+            if type(d.holidays) ~= 'table' then d.holidays = {} end
+            d.holidays[name] = on or nil
+        end
+end
 
 local function build()
     category = Settings.RegisterVerticalLayoutCategory(TITLE)
@@ -144,6 +155,14 @@ local function build()
         {{'auto', 'Automatic'}, {'ek', 'Eastern Kingdoms'}, {'kalimdor', 'Kalimdor'}},
         function() local Q = planner() return CONTINENT[Q and call(Q.PreferredContinent) or ''] or 'auto' end,
         function(value) local Q = planner() call(Q and Q.SetContinentPreference, value) end)
+
+    O.Section('Holidays')
+    local holidays = ns.HolidayQuestData and ns.HolidayQuestData.order or {}
+    for _, name in ipairs(holidays) do
+        O.Checkbox('holiday_' .. name:gsub('%W', ''), name,
+            'While ' .. name .. ' is on, GF takes you round its quests from your next Hub, then back to where you left off.',
+            holidayBox(name))
+    end
 
     O.Section('Quest map')
     for _, row in ipairs(MAP) do
