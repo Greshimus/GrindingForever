@@ -15663,6 +15663,10 @@ local noOutdoorRoute={
  [5373]=true,[3182]=true,[7191]=true,[12804]=true,[248821]=true,
  -- Power Crystals: four colours share the same 32 spots
  [11184]=true,[11185]=true,[11186]=true,[11188]=true,
+ -- clam meat and pearls come from opening clams, Swiftthistle only from
+ -- chests: no route can be built for them (farm routes ticket 16, 2026-12-06)
+ [5503]=true,[5504]=true,[7974]=true,[4655]=true,[4611]=true,
+ [7971]=true,[13926]=true,[5500]=true,[5498]=true,[2452]=true,
 }
 R.NoOutdoorRouteIDs=noOutdoorRoute
 local function idOf(value)return type(value)=='table'and value.id or value end
