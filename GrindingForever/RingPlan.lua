@@ -1018,11 +1018,63 @@ function R.Inside(s)
     end
     return here
 end
+-- The quests each dungeon gives out inside (a giver GF places nowhere out in the world, like Maur Grimtotem's corpse
+-- in Ragefire Chasm), by dungeon name. Item starts are left out: their pickups come from the bags.
+local pickupMemo
+function R.InsidePickups()
+    if pickupMemo then return pickupMemo end
+    local data = ns.ForeverQuestData
+    local byName = {}
+    for q, f in pairs(data and data.quests or EMPTY) do
+        if type(q) == 'number' and type(f) == 'table' and not f.repeatable and not startsWithItem(f) then
+            local d = R.StepDungeon({quest = q, kind = 'accept'})
+            if d then
+                byName[d.name] = byName[d.name] or {}
+                table.insert(byName[d.name], q)
+            end
+        end
+    end
+    for _, list in pairs(byName) do sort(list) end
+    pickupMemo = byName
+    return byName
+end
+-- Never planned: the real-money quests and holiday quests.
+local NEVER = {[60860] = true, [60870] = true}
+-- Pickup steps inside the dungeons in `here` for quests the character can take now and has no step for yet.
+local function insidePickups(out, s, here)
+    local planner, data = ns.ForeverQuestPlanner, ns.ForeverQuestData
+    if not (planner and planner.Eligible) then return {} end
+    local have, rows = {}, {}
+    for _, row in ipairs(out) do if type(row) == 'table' and row.quest then have[row.quest] = true end end
+    local names = data and data.names or EMPTY
+    for name in pairs(here) do
+        for _, q in ipairs(R.InsidePickups()[name] or EMPTY) do
+            local f, live = questFacts(q), s.quests and s.quests[q]
+            local seasonal = planner.seasonalQuests and planner.seasonalQuests[q]
+            if not have[q] and not NEVER[q] and not seasonal and not (live and live.inLog) then
+                local ok, eligible = pcall(planner.Eligible, q, s)
+                if ok and eligible then
+                    local st = f.starts[1]
+                    local giver = names[tostring(st.kind) .. ':' .. tostring(st.id)]
+                    local title = 'Accept ' .. (f.title or ('quest ' .. q))
+                    rows[#rows + 1] = {id = 'fq:' .. q .. ':accept:0', quest = q, kind = 'accept', slot = nil, title = title,
+                        body = type(giver) == 'string' and format('%s from %s, inside %s.', title, giver, name) or format('%s inside %s.', title, name),
+                        category = 'Questing', questStep = true, level = f.level, minLevel = f.min_level, xp = f.xp,
+                        source = 'Bundled quest facts', insidePickup = true}
+                    have[q] = true
+                end
+            end
+        end
+    end
+    return rows
+end
 -- QuestPlan's P.Apply, inside a dungeon: takes that dungeon's steps out of the list (they are no part of the plan)
--- and returns them in order, hand-ins first, then pickups, then objectives; nil outside.
+-- and returns them in order, hand-ins first, then pickups, then objectives; nil outside. Adds a pickup step for each
+-- quest the dungeon gives out inside that the character can take now (R.InsidePickups).
 function R.TakeInside(out, s)
     local here = R.Inside(s)
     if not here then return nil end
+    for _, row in ipairs(insidePickups(out, s, here)) do out[#out + 1] = row end
     local taken, kept = {}, {}
     for i, row in ipairs(out) do
         local d = type(row) == 'table' and (row.questStep or row.groupObjectives) and not row.dungeonPrep and R.StepDungeon(row, true)
