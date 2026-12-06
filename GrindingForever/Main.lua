@@ -15565,7 +15565,7 @@ local _,ns=ADDON,GF
 local R,F=ns.MaterialRoutes,ns.FarmingPlanner
 if not(R and F and R.IsSelectableMaterial and R.IsCatalogueOffering)then return end
 local read=ns.Forever.Call
-local removed={
+local noOutdoorRoute={
  -- dungeon-only
  [12735]=true,[12607]=true,[12753]=true,[13180]=true,[18240]=true,
  [215430]=true,[273125]=true,[273127]=true,[273129]=true,[273131]=true,
@@ -15576,10 +15576,10 @@ local removed={
  -- Power Crystals: four colours share the same 32 spots
  [11184]=true,[11185]=true,[11186]=true,[11188]=true,
 }
-R.FarmTabRemovedIDs=removed
+R.NoOutdoorRouteIDs=noOutdoorRoute
 local function idOf(value)return type(value)=='table'and value.id or value end
 local offering=R.IsFarmOffering
-R.IsFarmOffering=function(value)return not removed[idOf(value)]and offering(value)==true end
+R.IsFarmOffering=function(value)return not noOutdoorRoute[idOf(value)]and offering(value)==true end
 R.IsSelectableMaterial=function(value)
  local id=idOf(value);return R.IsFarmOffering(id)and R.IsCatalogueOffering(id)
 end
@@ -15591,12 +15591,9 @@ R.FarmLevelNote=function(m,values)
  local note=levelNote(m,values)
  return type(note)=='string'and(note:gsub('\n?Previous exact target%. Click its selected icon to remove it%.',''))or note
 end
-local function unavailable(id)
- local A=ns.Availability
- if A and type(A.IsItemAvailable)=='function'then return A.IsItemAvailable(id)==false end
- return id==239016
-end
--- No skill or tool check: a player may guide a friend who has the profession.
+local function unavailable(id)return ns.Availability.IsItemAvailable(id)==false end
+-- Replaces the layered checks rather than wrapping them, because the skill and
+-- tool gates sit inside them: a player may guide a friend who has the profession.
 R.ValidateStartMaterials=function(materials,choice,snapshotFresh)
  if #materials==0 then return false,'Select at least one resource.'end
  if #materials>4 then return false,'Max 4 materials per route.'end
