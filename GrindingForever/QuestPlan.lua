@@ -45,8 +45,11 @@ for _, span in ipairs(NOT_ON_FOREVER) do
 end
 
 local function num(v) if public(v) and type(v) == 'number' then return v end end
--- Leveling only: Completionist mode keeps its own world-wide order.
-local function enabled() return not (E.db and (E.db.questPlanOff or E.db.journey == 'Completionist')) end
+-- Leveling, and Completionist in a zone with a Zone ring (ticket zone-rings 09, RingPlan.lua R.Completionist); elsewhere
+-- Completionist mode keeps its own world-wide order.
+local function enabled(s)
+    return not (E.db and (E.db.questPlanOff or E.db.journey == 'Completionist' and not (ns.RingPlan and ns.RingPlan.Completionist(s))))
+end
 local function dismissed(id)
     if E.db and E.db.manual and E.db.manual[id] then return true end
     local untilTime = E.StepDeferredUntil and E.StepDeferredUntil(id)
@@ -1248,7 +1251,7 @@ end
 -- the quest log. Completionist mode (planner off) accepts every quest; Critical quests never count as obsolete.
 function P.SkipAutoAccept(id)
     local s = E.state
-    if not (enabled() and num(id) and type(s) == 'table' and questFacts(id)) then return false end
+    if not (enabled() and num(id) and type(s) == 'table' and questFacts(id)) or E.db.journey == 'Completionist' then return false end
     local live = s.quests and s.quests[id]
     if type(live) == 'table' and (live.inLog == true or live.inLog == 1) then return false end
     return P.Obsolete(id, s, P.IsGray(id, s), P.Pace(s)) ~= nil
@@ -1816,13 +1819,18 @@ function P.Build(rows, s, pace, bags)
         elseif S3.holdsOff(row, bags) then
             st.holds = true
             tail[#tail + 1] = st
-        elseif type(loc) ~= 'table' or not loc.mapID or not world(loc) or row._questRisk or (qv.value < S1.WORTHLESS and not row._critical) then
+        elseif type(loc) ~= 'table' or not loc.mapID or not world(loc) or row._questRisk
+            or (qv.value < S1.WORTHLESS and not row._critical and not (E.db and E.db.journey == 'Completionist')) then
             tail[#tail + 1] = st
         else
-            local b = byZone[loc.mapID]
+            -- A quest on its zone's Waiting list (above the ring's Band) never joins the ring: until its Bridge ring is
+            -- walked (ticket zone-rings 15) it is an ordinary trip of its own in that zone.
+            local key = ns.RingPlan and ns.RingPlan.Waits(loc.mapID, q) and (loc.mapID .. ':waits') or loc.mapID
+            local b = byZone[key]
             if not b then
                 b = newBlock(loc.mapID, zoneName(loc))
-                byZone[loc.mapID] = b
+                b.waits = key ~= loc.mapID or nil
+                byZone[key] = b
                 blocks[#blocks + 1] = b
             end
             if not addStop(b, st) then tail[#tail + 1] = st end
@@ -1832,10 +1840,10 @@ function P.Build(rows, s, pace, bags)
     local split = {}
     for _, b in ipairs(blocks) do
         -- A zone with a Zone ring is one block, routed round the ring (RingPlan.lua) and cut into Petals at the end.
-        b.ring = not b.bagRun and ns.RingPlan and ns.RingPlan.Has(b.mapID) or nil
+        b.ring = not b.bagRun and not b.waits and ns.RingPlan and ns.RingPlan.Has(b.mapID) or nil
         for i, part in ipairs(b.ring and {b} or S2.split(b, newBlock, addStop)) do
             split[#split + 1] = part
-            if i == 1 then byZone[b.mapID] = part end
+            if i == 1 and not b.waits then byZone[b.mapID] = part end
         end
     end
     blocks = split
@@ -1859,6 +1867,13 @@ function P.Build(rows, s, pace, bags)
                 table.insert(blocks, 1, b)
                 break
             end
+        end
+    end
+    -- Completionist: the ring of the zone the player is in goes first, and is left only when its quests are done
+    -- (ticket zone-rings 09); nothing else outscores it.
+    if here and E.db and E.db.journey == 'Completionist' then
+        for i, b in ipairs(blocks) do
+            if b.ring and b.mapID == here then table.insert(blocks, 1, table.remove(blocks, i)) break end
         end
     end
     -- The bag trip goes first; the other trips follow from where it ends.
@@ -2151,7 +2166,8 @@ local function sortOut(out, s, pace)
                 if row._questRisk == 'gray' then row._questRisk = nil end
                 setReason(row, {criticalLine(critical)})
             else
-                local why = P.Obsolete(q, s, row._questRisk == 'gray', pace)
+                -- Completionist drops nothing as gray (ticket zone-rings 09).
+                local why = not (E.db and E.db.journey == 'Completionist') and P.Obsolete(q, s, row._questRisk == 'gray', pace)
                 if why then
                     drop = true
                     if not seen[q] then
@@ -2368,8 +2384,10 @@ function S2.refit(old, rows, s, pace)
                 -- A hand-in that became ready in the zone of the trip under way joins that trip (owner, 2026-12-03:
                 -- Alliance Relations, ready next to you in Orgrimmar, waited for a later trip).
                 local first = blocks[1]
-                if row.kind == 'turnin' and first and first.mapID == map and not first.bagRun then home = first end
-                for bi = 2, #blocks do if not home and blocks[bi].mapID == map and not blocks[bi].bagRun then home = blocks[bi] break end end
+                if row.kind == 'turnin' and first and first.mapID == map and not first.bagRun and not first.ringData then home = first end
+                for bi = 2, #blocks do
+                    if not home and blocks[bi].mapID == map and not blocks[bi].bagRun and not blocks[bi].ringData then home = blocks[bi] break end
+                end
                 if not home then
                     home = newBlock(map, zoneName(st.loc))
                     home.route, home.minutes = {}, 0
@@ -2440,8 +2458,8 @@ end
 
 function P.Apply(out, s)
     P.trips, P.bagFrees, P.recipesNearby = nil, nil, nil
-    if not enabled() or type(out) ~= 'table' then return out end
     s = s or E.state
+    if not enabled(s) or type(out) ~= 'table' then return out end
     if type(s) ~= 'table' then return out end
     P.flightState = s
     if not P.offersMerged and E.db then P.MergeOffers() end
@@ -2659,7 +2677,7 @@ end
 local baseOrder = E.Order
 E.Order = function(rows, s, ...)
     local out = baseOrder(rows, s, ...)
-    if not enabled() then P.trips = nil return out end
+    if not enabled(s or E.state) then P.trips = nil return out end
     -- P.Apply changes the list in place; on an error GF falls back to the usual order, untouched.
     local usual = {}
     for i, row in ipairs(out) do usual[i] = row end

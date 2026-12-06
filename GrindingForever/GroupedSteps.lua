@@ -861,7 +861,7 @@ end
 function Steps.RouteGroups(rows, state)
  local view = N.model and N.model.view
  if not state or not state.position or state.questLogAvailable == false or (view and view ~= 'All' and view ~= 'Questing')
-  or E.db and E.db.journey == 'Completionist' then return rows end
+  or E.db and E.db.journey == 'Completionist' and not (ns.RingPlan and ns.RingPlan.Completionist(state)) then return rows end
  -- On a Zone ring (RingPlan.lua) the card is the Petal under way, "Durotar ring", in the planner's order.
  local ring = ns.RingPlan and ns.RingPlan.Now()
  if ring then
@@ -871,6 +871,8 @@ function Steps.RouteGroups(rows, state)
   return routeRows(rows, state, route) or rows
  end
  if route and route.ring then route = nil end
+ -- Completionist gets the ring card only (ticket zone-rings 09), never hub route cards.
+ if E.db and E.db.journey == 'Completionist' then return rows end
  if route and not route.class and not fits(route.anchor, state.position, fieldRadius + hubRadius) then route = nil end
  if not route then route = beginRoute(rows, state) end
  if not route then return rows end

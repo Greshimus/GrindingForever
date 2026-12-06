@@ -6450,7 +6450,7 @@ E.Order=function(rows,s)
  -- Keep the current objective only when both choices are comparable and
  -- close together. It must yield to a higher tier or a new local hub.
  -- With GF's plan on, the plan's order is the only order (it holds by itself, QuestPlan.lua): no second hold here.
- local planLeads=ns.QuestPlan and E.db and not E.db.questPlanOff and E.db.journey~='Completionist'
+ local planLeads=ns.QuestPlan and E.db and not E.db.questPlanOff and(E.db.journey~='Completionist'or ns.RingPlan and ns.RingPlan.Completionist(s))
  if not planLeads and heldIndex and heldIndex>1 and not first.overworldTravel and not first.localCampIntro and first.questStep and first.kind=='objective'
     and heldRow.questStep and heldRow.kind=='objective' and first._questRisk==heldRow._questRisk and first._questPriority==heldRow._questPriority
     and first._questCluster==heldRow._questCluster
@@ -14119,7 +14119,7 @@ local function canOffer()
  local finished=g and not g.paused and prep.planGoal==g and prep.plan and prep.plan.phase=='Complete'
  -- Dungeons are never recommended while GF's plan leads (Stage 1): only its level reminder. Preparing one stays the
  -- player's own choice in the Dungeons tab.
- local planLeads=ns.QuestPlan and E.db and not E.db.questPlanOff and E.db.journey~='Completionist'
+ local planLeads=ns.QuestPlan and E.db and not E.db.questPlanOff and(E.db.journey~='Completionist'or ns.RingPlan and ns.RingPlan.Completionist())
  return not planLeads and N.model and N.model.goals.Dungeons and (not g or finished) and not E.Call(IsInInstance)
   and not (ns.FarmingPlanner and ns.FarmingPlanner.route)
   and (N.model.view=='All' or N.model.view=='Questing' or N.model.view=='Dungeons')

@@ -30,6 +30,24 @@ function R.Has(mapID)
     local ring = all and mapID and all[mapID]
     return type(ring) == 'table' and type(ring.hubs) == 'table' and ring.hubs[1] ~= nil
 end
+-- A quest on a ring's Waiting list (above its Band, no level or no place): never a Stop on that ring (ticket 09).
+function R.Waits(mapID, q)
+    local all = rings()
+    local ring = all and mapID and all[mapID]
+    if type(ring) ~= 'table' or type(ring.waiting) ~= 'table' or not q then return false end
+    if not ring._waits then
+        ring._waits = {}
+        for _, w in ipairs(ring.waiting) do if type(w) == 'table' and w[1] then ring._waits[w[1]] = true end end
+    end
+    return ring._waits[q] == true
+end
+-- The Completionist journey on a ring (ticket 09): GF's planner walks the ring of the zone the player stands in (gray
+-- quests kept, the ring left only when its quests are done); elsewhere Completionist keeps its world-wide order.
+function R.Completionist(s)
+    s = s or E.state
+    local pos = type(s) == 'table' and s.position
+    return E.db ~= nil and E.db.journey == 'Completionist' and not E.db.questPlanOff and type(pos) == 'table' and R.Has(pos.mapID)
+end
 local function yards(a, b)
     local p, q = P.World(a), P.World(b)
     if p and q and p[1] == q[1] then return math.sqrt((p[2] - q[2]) ^ 2 + (p[3] - q[3]) ^ 2) end
@@ -408,6 +426,7 @@ end
 -- Petal under way waits at its end (back at the Hub). Returns false when the step is not on a ring of the plan.
 function R.Place(blocks, st)
     local loc = st.loc
+    if R.Waits(loc.mapID, st.row.quest) then return false end
     local model
     for _, b in ipairs(blocks) do if b.ringData and b.mapID == loc.mapID then model = b break end end
     if not model then return false end
