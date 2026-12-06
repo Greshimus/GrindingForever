@@ -1844,16 +1844,20 @@ function P.Build(rows, s, pace, bags)
             or (qv.value < S1.WORTHLESS and not row._critical and not (E.db and E.db.journey == 'Completionist')) then
             tail[#tail + 1] = st
         else
-            -- A quest on its zone's Waiting list (above the ring's Band) never joins the ring: until its Bridge ring is
-            -- walked (ticket zone-rings 15) it is an ordinary trip of its own in that zone.
-            -- A quest on the Bridge ring for the character's level: its trips are weighed together (ticket 07).
-            local bridge = ns.RingPlan and ns.RingPlan.OnBridge(q, s)
-            local key = bridge and (loc.mapID .. ':bridge') or ns.RingPlan and ns.RingPlan.Waits(loc.mapID, q) and (loc.mapID .. ':waits') or loc.mapID
+            -- A step on a Bridge ring the character can use goes on its bridge Hub's trip (RingPlan.lua, tickets
+            -- zone-rings 07 and 15). A quest on its zone's Waiting list (above the ring's Band) never joins the ring:
+            -- until its bridge Hub is built it is an ordinary trip of its own in that zone (the old loops).
+            local hub = ns.RingPlan and ns.RingPlan.BridgeHub(row, loc, s)
+            local key = hub and ('bridge:' .. hub.key) or ns.RingPlan and ns.RingPlan.Waits(loc.mapID, q) and (loc.mapID .. ':waits') or loc.mapID
             local b = byZone[key]
             if not b then
-                b = newBlock(loc.mapID, zoneName(loc))
+                b = newBlock(hub and hub.mapID or loc.mapID, hub and (hub.trip or format('%s (%s)', hub.label, zoneName(loc))) or zoneName(loc))
                 b.waits = key ~= loc.mapID or nil
-                b.bridge = bridge or nil
+                if hub then
+                    b.bridge, b.bridgeHub, b.bridgeName = true, hub, hub.label
+                    -- A town Hub's trip is a loop from the Hub; in a capital the stops are the NPCs themselves.
+                    b.hubHint = not hub.capital and hub.spot or nil
+                end
                 byZone[key] = b
                 blocks[#blocks + 1] = b
             end
@@ -1865,12 +1869,14 @@ function P.Build(rows, s, pace, bags)
     for _, b in ipairs(blocks) do
         -- A zone with a Zone ring is one block, routed round the ring (RingPlan.lua) and cut into Petals at the end.
         b.ring = not b.bagRun and not b.waits and ns.RingPlan and ns.RingPlan.Has(b.mapID) or nil
-        for i, part in ipairs(b.ring and {b} or S2.split(b, newBlock, addStop)) do
+        for i, part in ipairs((b.ring or b.bridge) and {b} or S2.split(b, newBlock, addStop)) do
             split[#split + 1] = part
             if i == 1 and not b.waits then byZone[b.mapID] = part end
         end
     end
     blocks = split
+    -- Bridge quests in a town a trip already passes through go on that trip (RingPlan.lua, ticket zone-rings 15).
+    if ns.RingPlan then blocks = ns.RingPlan.Bundle(blocks, newBlock, addStop) end
     local here, home = start and start.mapID, start and world(start)
     local committed = committedTrip(byZone)
     local homeMap = committed or here
@@ -1895,7 +1901,7 @@ function P.Build(rows, s, pace, bags)
             end
         end
     end
-    -- The Bridge ring for the character's level, scored like a zone (RingPlan.lua, ticket zone-rings 07).
+    -- The usable Bridge rings, scored like a zone (RingPlan.lua, ticket zone-rings 07).
     if ns.RingPlan and blocks[1] then ns.RingPlan.Weigh(blocks, s, KEEP_BLOCK, committed) end
     -- Completionist: the ring of the zone the player is in goes first, and is left only when its quests are done
     -- (ticket zone-rings 09); nothing else outscores it.
@@ -1944,6 +1950,11 @@ function P.Build(rows, s, pace, bags)
             laterTravel(blocks, start, speed, faction)
         end
     end
+    -- On a bridge the trips go Hub to Hub (RingPlan.lua, ticket zone-rings 15).
+    if ns.RingPlan and ns.RingPlan.WalkBridge(blocks, start, speed, faction) then
+        routeBlock(blocks[1], start, speed, faction, P.firstRow)
+        if #blocks > 1 then laterTravel(blocks, start, speed, faction) end
+    end
     if ns.RingPlan then blocks = ns.RingPlan.Explode(blocks) end
     sort(tail, function(a, b) return (a.row._priority or 0) > (b.row._priority or 0) end)
     local order = {}
@@ -1991,7 +2002,8 @@ local function spaces(n) return format('%d bag %s', n, n == 1 and 'space' or 'sp
 local function firstStopLine(b)
     if not b.bagRun then
         return format('Plan: stop 1 of %d in %s. This trip: about %d min, %s.%s', #b.route, b.zone, floor(b.minutes + 0.5), blockGains(b),
-            b.hub and ' A loop: hand-ins and pickups at the hub first, one circuit through the field, then back to the hub.' or '')
+            (b.hub and ' A loop: hand-ins and pickups at the hub first, one circuit through the field, then back to the hub.' or '')
+            .. (b.legLine and (' ' .. b.legLine) or ''))
     end
     local why = b.free <= LOW_BAG_SLOTS and format('Your bags are nearly full (%d free)', b.free) or 'Finishing the trip to free bag space'
     return format('Plan: %s: these %d hand-ins free %s. This trip: about %d min, %s.', why, #b.route, spaces(b.freed), floor(b.minutes + 0.5), blockGains(b))

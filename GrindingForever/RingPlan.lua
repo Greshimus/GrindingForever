@@ -440,6 +440,7 @@ end
 -- Petal under way waits at its end (back at the Hub). Returns false when the step is not on a ring of the plan.
 function R.Place(blocks, st)
     local loc = st.loc
+    if R.PlaceBridge(blocks, st, E.state) then return true end
     if R.Waits(loc.mapID, st.row.quest) then return false end
     local model
     for _, b in ipairs(blocks) do if b.ringData and b.mapID == loc.mapID then model = b break end end
@@ -544,31 +545,117 @@ function R.Leave(lock, rows)
     if not any then return 'loop' end
     if not (lock.ring and lock.ring.gray) and R.MostlyGray(first.mapID, present) then return 'gray' end
 end
--- The Bridge ring for the character's level and faction (ZoneRings.lua, ns.BridgeRings), and its quests.
-local function bridgeFor(s)
+-- ---------------------------------------------------------------- walking a bridge (ticket 15)
+-- The Bridge rings a character can use: its level's bridge and the ones below it (their quests that aren't gray are
+-- still worth doing; gray ones leave the steps as usual), never a higher one (those quests wait). A Hub shared by two
+-- bridges is one Hub, named by the higher bridge. index[q] = the Hub where quest q is picked up.
+local TOWN_YARDS = 250
+local bridgeMemo = {}
+local function bridgeHubs(s)
     local level, faction = type(s) == 'table' and tonumber(s.level), type(s) == 'table' and s.faction
     if not (level and faction) or type(ns.BridgeRings) ~= 'table' then return nil end
+    local memoKey = faction .. ':' .. level
+    local memo = bridgeMemo[memoKey]
+    if memo and memo.data == ns.BridgeRings then return memo end
+    local usable = {}
     for _, br in ipairs(ns.BridgeRings) do
-        if br.faction == faction and type(br.band) == 'table' and level >= br.band[1] and level <= br.band[2] then
-            if not br._quests then
-                br._quests = {}
-                for _, leg in ipairs(br.legs or {}) do
-                    for _, h in ipairs(leg.hubs or {}) do for _, q in ipairs(h.pickup or {}) do br._quests[q] = true end end
+        if br.faction == faction and type(br.band) == 'table' and br.band[1] <= level then usable[#usable + 1] = br end
+    end
+    sort(usable, function(a, b) return a.band[1] > b.band[1] end)
+    local list, byKey, index = {}, {}, {}
+    for _, br in ipairs(usable) do
+        local label = format('Bridge %d-%d', br.band[1], br.band[2])
+        for _, leg in ipairs(br.legs or {}) do
+            for _, h in ipairs(leg.hubs or {}) do
+                if h.mapID and h.x and h.y then
+                    local k = h.mapID .. ':' .. tostring(h.name)
+                    local hub = byKey[k]
+                    if not hub then
+                        hub = {key = k, name = h.name, mapID = h.mapID, capital = h.kind == 'capital', label = label,
+                            trip = format('%s (%s)', label, tostring(h.name)), spot = spot(h.mapID, h.x, h.y, h.name)}
+                        byKey[k], list[#list + 1] = hub, hub
+                    end
+                    for _, q in ipairs(h.pickup or {}) do index[q] = index[q] or hub end
                 end
             end
-            return br
         end
     end
+    memo = {data = ns.BridgeRings, list = list, index = index, zones = {}}
+    bridgeMemo[memoKey] = memo
+    return memo
 end
--- A quest on the Bridge ring for the character's level (until ticket 15 walks bridges, its steps are trips of their own).
+-- In a bridge Hub's town: anywhere in a capital (its stops are NPCs, no terrain), else within TOWN_YARDS of the Hub.
+local function inTown(hub, loc)
+    if type(loc) ~= 'table' then return false end
+    if hub.capital then return loc.mapID == hub.mapID end
+    local d = yards(hub.spot, loc)
+    return d ~= nil and d <= TOWN_YARDS
+end
+local function nearestBridgeHub(list, loc)
+    local best, bestD
+    for _, hub in ipairs(list) do
+        local d = hub.capital and loc.mapID == hub.mapID and 0 or yards(hub.spot, loc)
+        if d and (not bestD or d < bestD) then best, bestD = hub, d end
+    end
+    return best
+end
+-- A quest on a Bridge ring the character can use.
 function R.OnBridge(q, s)
-    local br = bridgeFor(s)
-    return br ~= nil and br._quests[q] == true
+    local b = bridgeHubs(s)
+    return b ~= nil and b.index[q] ~= nil
 end
--- Where next (QuestPlan's P.Build, after its trips are scored): the bridge for the character's level is scored like a
--- zone, its trips together (value per minute over all of them). When it beats the best trip (by the keep margin when
--- that trip is the one under way), or one of its trips already does, the bridge's trips go first, back to back, best
--- first.
+-- The bridge Hub a step belongs to, or nil (then it is planned as before: its zone's ring, or the old loops for a
+-- waiting quest whose bridge Hub isn't built yet). A bridge quest's pickup goes to the Hub that gives it, its other
+-- steps to a bridge Hub when they are in its town; elsewhere they are a bridge trip in their own zone (no spot: the
+-- trip is named by QuestPlan, "Bridge 30-39 (Stranglethorn Vale)"). Another zone's quest handed in at a bridge Hub on
+-- a Zone ring (1839, from the Barrens, handed in at Sen'jin) is a bridge step too, never a Stop on that ring.
+function R.BridgeHub(row, loc, s)
+    local b = bridgeHubs(s)
+    local q = type(row) == 'table' and row.quest
+    if not (b and q and type(loc) == 'table') then return nil end
+    local own = b.index[q]
+    if own then
+        if row.kind == 'accept' then return own end
+        local hub = nearestBridgeHub(b.list, loc)
+        if hub and inTown(hub, loc) then return hub end
+        local key = format('zone:%s:%s', tostring(loc.mapID), own.label)
+        b.zones[key] = b.zones[key] or {key = key, label = own.label, mapID = loc.mapID}
+        return b.zones[key]
+    end
+    if row.kind == 'turnin' and R.Has(loc.mapID) and not questSet(loc.mapID)[q] then
+        for _, hub in ipairs(b.list) do if not hub.capital and inTown(hub, loc) then return hub end end
+    end
+end
+-- Bridge quests in a town a trip already passes through go on that trip (QuestPlan's P.Build, before routing): the
+-- town's pickups and hand-ins, never objectives. A trip passes through a town when it has a step there. A Zone ring's
+-- trips never take them: a waiting quest is never on its zone's ring (ticket 09), and step 2 of a chain on a bridge is
+-- never pulled onto the ring where step 1 finished. `make` and `add` build blocks.
+local function passes(o, hub)
+    if o.bridge or o.bagRun or o.ring then return false end
+    for _, st in ipairs(o.stops) do if inTown(hub, st.loc) then return true end end
+    return false
+end
+function R.Bundle(blocks, make, add)
+    local out = {}
+    for _, b in ipairs(blocks) do
+        local hub, into = b.bridge and b.bridgeHub and b.bridgeHub.spot and b.bridgeHub, nil
+        if hub then for _, o in ipairs(blocks) do if not into and passes(o, hub) then into = o end end end
+        if into then
+            local rest = make(b.mapID, b.zone)
+            rest.bridge, rest.waits, rest.bridgeHub, rest.bridgeName, rest.hubHint = true, true, hub, b.bridgeName, b.hubHint
+            for _, st in ipairs(b.stops) do
+                if st.row.kind == 'objective' or not inTown(hub, st.loc) or not add(into, st) then add(rest, st) end
+            end
+            if rest.stops[1] then out[#out + 1] = rest end
+        else
+            out[#out + 1] = b
+        end
+    end
+    return out
+end
+-- Where next (QuestPlan's P.Build, after its trips are scored): the usable bridges are scored like a zone, their trips
+-- together (value per minute over all of them). When they beat the best trip (by the keep margin when that trip is the
+-- one under way), or one of their trips already does, the bridge's trips go first; they always run back to back.
 function R.Weigh(blocks, s, keep, committed)
     local value, minutes, list, top = 0, 0, {}, nil
     for _, b in ipairs(blocks) do
@@ -578,17 +665,103 @@ function R.Weigh(blocks, s, keep, committed)
         elseif not top then top = b end
     end
     if not list[1] then return end
+    local marker = {}
+    for _, b in ipairs(list) do b.siblingOf = marker end
     local score = value / math.max(1, minutes)
     if top and not blocks[1].bridge and score <= top.score * (top.mapID == committed and keep or 1) then return end
     sort(list, function(a, b) return (a.score or 0) > (b.score or 0) end)
-    local marker, br = {}, bridgeFor(s)
     local kept = {}
     for _, b in ipairs(blocks) do if not b.bridge then kept[#kept + 1] = b end end
-    for i, b in ipairs(list) do
-        b.siblingOf, b.bridgeName = marker, br and format('Bridge %d-%d', br.band[1], br.band[2]) or 'Bridge'
-        blocks[i] = b
-    end
+    for i, b in ipairs(list) do blocks[i] = b end
     for i, b in ipairs(kept) do blocks[#list + i] = b end
+end
+-- Walking the bridge (QuestPlan's P.Build, once the trips are in order): its trips go Hub to Hub, each time to the
+-- Hub soonest reached on this continent (by a known flight path when that's quicker, else walking or riding), the
+-- other continent's Hubs after, and end at a Hub shared
+-- with the Zone ring that comes next, so the player steps onto that ring there. Each trip says how its leg is made.
+-- Returns true when the order changed (the trips are then routed again).
+local NO_FLIGHTS = {}
+function R.WalkBridge(blocks, start, speed, faction)
+    local i0
+    for i, b in ipairs(blocks) do if b.bridge and b.bridgeHub then i0 = i break end end
+    if not i0 then return false end
+    local run, i1 = {}, i0
+    while blocks[i1] and blocks[i1].bridge and blocks[i1].bridgeHub and blocks[i1].siblingOf == blocks[i0].siblingOf do
+        run[#run + 1], i1 = blocks[i1], i1 + 1
+    end
+    local from0 = i0 > 1 and blocks[i0 - 1].last or start
+    local function anchor(b) return b.bridgeHub.spot or b.last or b.stops[1] and b.stops[1].loc end
+    local order, from = {}, from0
+    while #run > 0 do
+        -- This continent's Hubs first; the sea is crossed once they are done.
+        local bestI, bestT, bestHere
+        for i, b in ipairs(run) do
+            local here = not from or yards(from, anchor(b)) ~= nil
+            local t = from and P.TravelSeconds(from, anchor(b), speed, faction) or 0
+            if t and (not bestT or here and not bestHere or here == bestHere and t < bestT) then bestI, bestT, bestHere = i, t, here end
+        end
+        local b = table.remove(run, bestI or 1)
+        order[#order + 1], from = b, anchor(b)
+    end
+    -- The Zone ring next: end the walk at a Hub it shares (unless that Hub's trip is the one under way).
+    local nextUp = blocks[i1]
+    local ring = nextUp and (nextUp.ring or nextUp.ringData) and rings()[nextUp.mapID]
+    if ring and #order > 1 then
+        for k = #order, 1, -1 do
+            local shared = false
+            for _, h in ipairs(ring.hubs) do
+                if order[k].bridgeHub.spot and inTown(order[k].bridgeHub, spot(nextUp.mapID, h.x, h.y)) then shared = true end
+            end
+            if shared and not (k == 1 and i0 == 1) then
+                table.insert(order, table.remove(order, k))
+                break
+            end
+        end
+    end
+    local changed = false
+    from = from0
+    for k, b in ipairs(order) do
+        if blocks[i0 + k - 1] ~= b then changed = true end
+        blocks[i0 + k - 1] = b
+        local to, name = anchor(b), b.bridgeHub.name
+        b.legBy, b.legLine = nil, nil
+        if from and to and b.bridgeHub.spot and not inTown(b.bridgeHub, from) then
+            local by = P.TravelSeconds(from, to, speed, faction)
+            local walk = P.TravelSeconds(from, to, speed, faction, NO_FLIGHTS)
+            if not yards(from, to) then b.legBy = 'sea'
+            elseif by and walk and by < walk - 1 then b.legBy = 'fly'
+            else b.legBy = 'walk' end
+            b.legLine = b.legBy == 'fly' and format('Fly to %s: you have the flight path, and it\'s quicker.', name)
+                or b.legBy == 'walk' and format('Walk or ride to %s.', name)
+                or format('Take the boat or zeppelin toward %s.', name)
+        end
+        from = to
+    end
+    return changed
+end
+
+-- Stage 2's refit (R.Place): a bridge step new to the plan joins its Hub's bridge trip, else a new bridge trip after
+-- the others, never a Zone ring (step 2 of a chain, on a bridge, isn't pulled onto the ring where step 1 finished).
+function R.PlaceBridge(blocks, st, s)
+    local hub = R.BridgeHub(st.row, st.loc, s)
+    if not hub then return false end
+    local target, lastAt, marker
+    for bi, b in ipairs(blocks) do
+        if b.bridge then
+            lastAt, marker = bi, marker or b.siblingOf
+            if not target and b.bridgeHub and b.bridgeHub.key == hub.key then target = b end
+        end
+    end
+    if not target then
+        target = {mapID = hub.mapID, zone = hub.trip, stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0, upgrades = {},
+            route = {}, minutes = 0, bridge = true, waits = true, bridgeHub = hub, bridgeName = hub.label, siblingOf = marker or {},
+            hubHint = not hub.capital and hub.spot or nil, last = st.loc}
+        table.insert(blocks, lastAt and lastAt + 1 or #blocks + 1, target)
+    end
+    target.route[#target.route + 1], target.stops[#target.stops + 1] = st, st
+    target.quests[st.row.quest] = true
+    target.minutes = (target.minutes or 0) + (st.work or 0) / 60
+    return true
 end
 
 -- Fresh Steps on a ring: let go of the order and the place on the ring, so the plan joins at the nearest Hub at once.
