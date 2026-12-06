@@ -1217,6 +1217,26 @@ function P.IsGray(id, s)
     local delta = level - (num(s.level) or 1)
     return delta < -2 and delta < -range
 end
+-- A gray quest whose chain opens a quest still worth doing stays (owner, 2026-12-04; ticket zone-rings 07): a
+-- follow-up (any steps on) that is not gray, not too high yet (red: 5+ levels above) and worth more than almost
+-- nothing. Returns that follow-up, or nil.
+function S1.unlocks(id, s, pace, level)
+    local links, seen = chainLinks(), {}
+    local function walk(q, depth)
+        if seen[q] or depth > CHAIN_DEPTH then return nil end
+        seen[q] = true
+        for _, f in ipairs(links[q] or EMPTY) do
+            local facts = questFacts(f)
+            if facts and not facts.repeatable and allowedFor(facts, s) and not (s.completed and s.completed[f]) then
+                local lv = num(facts.level) or num(facts.min_level)
+                if lv and lv > 0 and lv < level + 5 and not P.IsGray(f, s) and P.QuestValue(f, s, pace, level).value >= WORTHLESS then return f end
+                local deeper = walk(f, depth + 1)
+                if deeper then return deeper end
+            end
+        end
+    end
+    return walk(id, 0)
+end
 local obsoleteMemo = {}
 -- Why a quest no longer helps (outleveled, worth almost nothing), or nil. A quest ready to hand in is still worth the stop.
 function P.Obsolete(id, s, gray, pace)
@@ -1231,6 +1251,7 @@ function P.Obsolete(id, s, gray, pace)
         local qv = P.QuestValue(id, s, pace, level)
         if (qv.chainGear or 0) < CHAIN_GEAR then
             why = gray and 'outleveled' or qv.value < WORTHLESS and 'worth almost nothing' or nil
+            if why == 'outleveled' and S1.unlocks(id, s, pace, level) then why = nil end
         end
     end
     obsoleteMemo[id] = {key = key, why = why}
@@ -1825,11 +1846,14 @@ function P.Build(rows, s, pace, bags)
         else
             -- A quest on its zone's Waiting list (above the ring's Band) never joins the ring: until its Bridge ring is
             -- walked (ticket zone-rings 15) it is an ordinary trip of its own in that zone.
-            local key = ns.RingPlan and ns.RingPlan.Waits(loc.mapID, q) and (loc.mapID .. ':waits') or loc.mapID
+            -- A quest on the Bridge ring for the character's level: its trips are weighed together (ticket 07).
+            local bridge = ns.RingPlan and ns.RingPlan.OnBridge(q, s)
+            local key = bridge and (loc.mapID .. ':bridge') or ns.RingPlan and ns.RingPlan.Waits(loc.mapID, q) and (loc.mapID .. ':waits') or loc.mapID
             local b = byZone[key]
             if not b then
                 b = newBlock(loc.mapID, zoneName(loc))
                 b.waits = key ~= loc.mapID or nil
+                b.bridge = bridge or nil
                 byZone[key] = b
                 blocks[#blocks + 1] = b
             end
@@ -1853,7 +1877,9 @@ function P.Build(rows, s, pace, bags)
     for _, b in ipairs(blocks) do
         routeBlock(b, start, speed, faction, P.firstRow)
         b.score = b.value / max(1, b.minutes)
-        if b.mapID == homeMap then b.score = b.score * HOME_ZONE end
+        -- A ring whose quests have mostly gone gray loses its pull (ticket zone-rings 07): the best place wins.
+        b.leaving = b.ring and ns.RingPlan.MostlyGray(b.mapID, b.quests) or nil
+        if b.mapID == homeMap and not b.leaving then b.score = b.score * HOME_ZONE end
         -- The first trip, like later ones, finishes this continent unless the other side is clearly (CROSS_SEA times) better.
         local w = world(b.stops[1].loc)
         if home and w and w[1] == home[1] then b.score = b.score * CROSS_SEA end
@@ -1862,13 +1888,15 @@ function P.Build(rows, s, pace, bags)
     -- Keep the trip under way unless another one is clearly better (with the home bonus above, about 60% better).
     if committed and blocks[1] and blocks[1].mapID ~= committed then
         for i, b in ipairs(blocks) do
-            if b.mapID == committed and b.score * KEEP_BLOCK >= blocks[1].score then
+            if b.mapID == committed and not b.leaving and b.score * KEEP_BLOCK >= blocks[1].score then
                 table.remove(blocks, i)
                 table.insert(blocks, 1, b)
                 break
             end
         end
     end
+    -- The Bridge ring for the character's level, scored like a zone (RingPlan.lua, ticket zone-rings 07).
+    if ns.RingPlan and blocks[1] then ns.RingPlan.Weigh(blocks, s, KEEP_BLOCK, committed) end
     -- Completionist: the ring of the zone the player is in goes first, and is left only when its quests are done
     -- (ticket zone-rings 09); nothing else outscores it.
     if here and E.db and E.db.journey == 'Completionist' then
@@ -2168,6 +2196,8 @@ local function sortOut(out, s, pace)
             else
                 -- Completionist drops nothing as gray (ticket zone-rings 09).
                 local why = not (E.db and E.db.journey == 'Completionist') and P.Obsolete(q, s, row._questRisk == 'gray', pace)
+                -- A gray quest kept for its chain (a gear upgrade, or a quest still worth doing) is planned like any other.
+                if why == nil and row._questRisk == 'gray' then row._questRisk = nil end
                 if why then
                     drop = true
                     if not seen[q] then

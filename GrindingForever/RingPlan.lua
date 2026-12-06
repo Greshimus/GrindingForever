@@ -217,6 +217,13 @@ function R.Route(block, start, speed, faction)
             local d = yards(start, h._spot)
             if d and (not joinD or d < joinD) then join, joinD = hi, d end
         end
+        -- From another continent (a capital across the sea, ticket 07): the Hub soonest reached by boat or zeppelin.
+        if not joinD then
+            for hi, h in ipairs(ring.hubs) do
+                local t = P.TravelSeconds(start, h._spot, speed, faction)
+                if t and (not joinD or t < joinD) then join, joinD = hi, t end
+            end
+        end
     end
     local keep = R.from and R.from.map == mapID and R.from or nil
     local dir, from, parts = 1, nil, nil
@@ -374,7 +381,12 @@ function R.Lock(plan, rows, s)
     local b = plan and plan.blocks and plan.blocks[1]
     if not (b and b.ringHub) then return nil end
     local here, old = R.HubAt(s and s.position), P.locked and P.locked.ring
-    return {hub = (not plan.refitted or old and old.hub == here) and here or nil, key = key(rows)}
+    -- Whether the ring was already mostly gray when planned (ticket 07): then only a new leave condition moves on.
+    local present = {}
+    for _, row in ipairs(rows) do if type(row.quest) == 'number' then present[row.quest] = true end end
+    local gray = plan.refitted and old and old.gray
+    if gray == nil then gray = R.MostlyGray(b.mapID, present) end
+    return {hub = (not plan.refitted or old and old.hub == here) and here or nil, key = key(rows), gray = gray}
 end
 -- Stage 2's decision on a ring (QuestPlan.lua, S2.decision): nil when the order held is not a ring's, 'dungeon' after a
 -- dungeon run, 'hub' to plan afresh in a Hub (back with the Petal done or sent home; or, still in the Hub the plan was
@@ -383,6 +395,8 @@ function R.Decide(lock, rows, s)
     local first = lock and lock.plan and lock.plan.blocks[1]
     if not (first and first.ringHub) then return nil end
     if (P.clears or 0) ~= lock.clears then return 'dungeon' end
+    local leave = R.Leave(lock, rows)
+    if leave then return leave end
     local r = lock.ring or {}
     lock.ring = r
     if R.Home(s, first) then r.home = true end
@@ -479,10 +493,104 @@ function R.Place(blocks, st)
     end
     table.insert(route, pos, st)
     target.stops[#target.stops + 1] = st
+    if target.quests then target.quests[st.row.quest] = true end
     target.minutes = (target.minutes or 0) + (st.work or 0) / 60
     if st.row.kind == 'objective' and target.returns and has(h.turnin, st.row.quest) then target.returns[st.row.quest] = true end
     return true
 end
+-- ---------------------------------------------------------------- leaving the ring (ticket 07)
+-- Every quest a ring holds (picked up, handed in or worked at its Hubs and Stops), not its Waiting list.
+local function questSet(mapID)
+    local all = rings()
+    local ring = all and mapID and all[mapID]
+    if not (ring and R.Has(mapID)) then return nil end
+    if ring._quests then return ring._quests end
+    local set = {}
+    local function add(list) for _, v in ipairs(list or {}) do set[type(v) == 'table' and v[1] or v] = true end end
+    for _, h in ipairs(ring.hubs) do
+        add(h.pickup) add(h.turnin) add(h.work)
+        for _, petal in ipairs(h.petals or {}) do for _, st in ipairs(petal.stops or {}) do add(st.work) end end
+    end
+    for q in pairs(set) do if R.Waits(mapID, q) then set[q] = nil end end
+    ring._quests = set
+    return set
+end
+-- The ring's quests have mostly gone gray: of the player's quests on the ring, more than half left the steps as
+-- outleveled (P.left; the kept gray quests, Critical or worth it for their chain, are not among them). `present` =
+-- the quests still planned (a set). Completionist drops nothing as gray, so its ring never goes gray.
+function R.MostlyGray(mapID, present)
+    local set = questSet(mapID)
+    if not set then return false end
+    local gray, left = 0, 0
+    for q in pairs(present or {}) do if set[q] then left = left + 1 end end
+    for _, e in ipairs(P.left or {}) do if e.why == 'outleveled' and set[e.quest] and not (present and present[e.quest]) then gray = gray + 1 end end
+    return gray > left
+end
+-- The leave conditions, before the Hub rules (R.Decide): 'loop' when none of the player's steps is on the ring any
+-- more (its quests done or dropped), 'gray' when a level-up has just turned most of its quests gray (mid-Petal too).
+function R.Leave(lock, rows)
+    local first = lock.plan.blocks[1]
+    local onRing, present = {}, {}
+    for _, b in ipairs(lock.plan.blocks) do
+        if b.ringData == first.ringData then for q in pairs(b.quests or {}) do onRing[q] = true end end
+    end
+    local any = false
+    for _, row in ipairs(rows) do
+        if type(row.quest) == 'number' then
+            present[row.quest] = true
+            if onRing[row.quest] then any = true end
+        end
+    end
+    if not any then return 'loop' end
+    if not (lock.ring and lock.ring.gray) and R.MostlyGray(first.mapID, present) then return 'gray' end
+end
+-- The Bridge ring for the character's level and faction (ZoneRings.lua, ns.BridgeRings), and its quests.
+local function bridgeFor(s)
+    local level, faction = type(s) == 'table' and tonumber(s.level), type(s) == 'table' and s.faction
+    if not (level and faction) or type(ns.BridgeRings) ~= 'table' then return nil end
+    for _, br in ipairs(ns.BridgeRings) do
+        if br.faction == faction and type(br.band) == 'table' and level >= br.band[1] and level <= br.band[2] then
+            if not br._quests then
+                br._quests = {}
+                for _, leg in ipairs(br.legs or {}) do
+                    for _, h in ipairs(leg.hubs or {}) do for _, q in ipairs(h.pickup or {}) do br._quests[q] = true end end
+                end
+            end
+            return br
+        end
+    end
+end
+-- A quest on the Bridge ring for the character's level (until ticket 15 walks bridges, its steps are trips of their own).
+function R.OnBridge(q, s)
+    local br = bridgeFor(s)
+    return br ~= nil and br._quests[q] == true
+end
+-- Where next (QuestPlan's P.Build, after its trips are scored): the bridge for the character's level is scored like a
+-- zone, its trips together (value per minute over all of them). When it beats the best trip (by the keep margin when
+-- that trip is the one under way), or one of its trips already does, the bridge's trips go first, back to back, best
+-- first.
+function R.Weigh(blocks, s, keep, committed)
+    local value, minutes, list, top = 0, 0, {}, nil
+    for _, b in ipairs(blocks) do
+        if b.bridge then
+            list[#list + 1] = b
+            value, minutes = value + (b.value or 0), minutes + (b.minutes or 0)
+        elseif not top then top = b end
+    end
+    if not list[1] then return end
+    local score = value / math.max(1, minutes)
+    if top and not blocks[1].bridge and score <= top.score * (top.mapID == committed and keep or 1) then return end
+    sort(list, function(a, b) return (a.score or 0) > (b.score or 0) end)
+    local marker, br = {}, bridgeFor(s)
+    local kept = {}
+    for _, b in ipairs(blocks) do if not b.bridge then kept[#kept + 1] = b end end
+    for i, b in ipairs(list) do
+        b.siblingOf, b.bridgeName = marker, br and format('Bridge %d-%d', br.band[1], br.band[2]) or 'Bridge'
+        blocks[i] = b
+    end
+    for i, b in ipairs(kept) do blocks[#list + i] = b end
+end
+
 -- Fresh Steps on a ring: let go of the order and the place on the ring, so the plan joins at the nearest Hub at once.
 local Q = ns.ForeverQuestPlanner
 if type(Q) == 'table' and type(Q.Fresh) == 'function' then
