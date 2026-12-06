@@ -110,9 +110,11 @@ local function closestTrainer(state, name)
     return best or bestLocal, nearest
 end
 
+-- Returns true when a manual arrived, left or changed count (the only thing in the bags this module reads).
 local function readBooks()
-    if not E.db then return end
+    if not E.db then return false end
     booksRead = true
+    local changed = false
     local countItem = C_Item and C_Item.GetItemCount or GetItemCount
     local dismissed = E.db.professionBooksLater
     for _, book in ipairs(books) do
@@ -123,12 +125,15 @@ local function readBooks()
                 bookSequence = bookSequence + 1
                 bookState[book.id] = {count=count, sequence=bookSequence}
                 if old and dismissed then dismissed[book.id] = nil end
+                changed = true
             elseif old then
+                if old.count ~= count then changed = true end
                 old.count = count
             end
-            if count == 0 and dismissed then dismissed[book.id] = nil end
+            if count == 0 and dismissed and dismissed[book.id] then dismissed[book.id] = nil; changed = true end
         end
     end
+    return changed
 end
 
 local function exactTrainer(name, id, position, faction)
@@ -804,7 +809,9 @@ watch:SetScript('OnEvent',function(_,event)
     elseif event=='TRAINER_CLOSED' then trainerOpen=false;liveQuote=nil
     elseif event=='PLAYER_ENTERING_WORLD' then trainerOpen=false;liveQuote=nil;quotes={};deferredTrainers={};readBooks()
     elseif event=='UPDATE_FACTION' then quotes={};liveQuote=nil;if trainerOpen then readTraining()end
-    elseif event=='BAG_UPDATE_DELAYED' then readBooks() end
+    -- Loot that brings or takes no manual changes nothing here (perf capture, Feralheart 2026-12-06: this line set off
+    -- 46 of 62 full plans while questing, nearly all on bag updates).
+    elseif event=='BAG_UPDATE_DELAYED' and not readBooks() then return end
     P.dirty=true
 end)
 for _,event in ipairs({'TRAINER_SHOW','TRAINER_UPDATE','TRAINER_CLOSED','PLAYER_MONEY','UPDATE_FACTION',
