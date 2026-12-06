@@ -846,22 +846,9 @@ function P.LookAhead(plan, s, out, at)
     local nextUp = firstAhead(road)
     plan.road, plan.nextUp = road, nextUp
     if not nextUp then return end
-    local firstBlock = plan.blocks and plan.blocks[1]
-    if firstBlock then
-        local function append(row, line)
-            local reason = type(row.recommendationReason) == 'string' and row.recommendationReason or nil
-            row.recommendationReason = (reason and (reason .. '\n') or '') .. line
-        end
-        -- On the first stop when it has room for another note, and on the trip's last stop when no other trip follows.
-        local firstStop, lastStop = firstBlock.route[1], firstBlock.route[#firstBlock.route]
-        if firstStop and #(plan.notes or {}) < 2 then
-            append(firstStop.row, 'Plan: next on the road to 60: ' .. aheadText(nextUp) .. ' ("Show the road to 60" on GF\'s options page shows the whole route).')
-        end
-        if lastStop and lastStop ~= firstStop and #plan.blocks == 1 and nextUp.mapID ~= firstBlock.mapID then
-            append(lastStop.row, 'Plan: after this trip, the road to 60 goes to ' .. aheadText(nextUp) .. '.')
-        end
-        return
-    end
+    -- While there is a trip, the step list never previews where to quest next: the next zone simply arrives when this
+    -- one is done (owner, 2026-12-04; zone-rings ticket 10). "Show the road to 60" on the options page still shows it.
+    if plan.blocks and plan.blocks[1] then return end
     if P.Dismissed('gf-plan:road') then return end
     -- Quests to pick up in a capital first: the step points there before the zone.
     local pick = nextUp.cityPickups and #nextUp.cityPickups.ids > 0 and nextUp.cityPickups

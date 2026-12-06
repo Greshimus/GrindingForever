@@ -276,13 +276,45 @@ function R.Explode(blocks)
     return out
 end
 
+-- The one-line flight-path mention under a Hub's heading (ticket 10): a flight master at this Hub whose flight path
+-- the character lacks (P.FlightErrand, measured from the Hub, not the player). Never a step. Kept per Hub until the
+-- known flight paths change.
+local flightMemo = {}
+function R.FlightLine(spotAt, key, s)
+    s = s or E.state
+    if type(s) ~= 'table' or type(spotAt) ~= 'table' or not P.FlightErrand then return nil end
+    local stamp = format('%s:%s:%s', tostring(P.flightStamp), tostring(s.faction), tostring(s.race))
+    local memo = flightMemo[key]
+    if memo and memo.stamp == stamp then return memo.line or nil end
+    local here = setmetatable({position = spotAt}, {__index = s})
+    local ok, errand = pcall(P.FlightErrand, here)
+    local line = false
+    if ok and errand then
+        local name = (tostring(errand.title or ''):gsub('^Get the flight path: ', ''))
+        line = format('Flight path here (%s): you don\'t have it yet.', name)
+    end
+    flightMemo[key] = {stamp = stamp, line = line}
+    return line or nil
+end
+
 -- The ring Petal under way, for the step list's card (GroupedSteps.lua): nil unless the plan just applied is on a ring.
+-- places[row id] = 'hub' or 'stop' (where the ring put that step), petal = the Petal's name ("Out to <petal>"), flight =
+-- the Hub's flight-path line or nil.
 function R.Now()
     local trips, last = P.trips, P.last
     local b = trips and last and last.blocks and last.blocks[1]
     if not (b and b.ringHub and b.quests) then return nil end
+    local places = {}
+    for _, st in ipairs(b.route or {}) do
+        if st.row and st.row.id ~= nil and st.ringPlace then places[st.row.id] = st.ringPlace.stop and 'stop' or 'hub' end
+    end
+    local ring, hi = b.ringData, b.ringHubIndex
+    local h = ring and hi and ring.hubs[hi]
+    local petal = h and b.ringPetal and h.petals and h.petals[b.ringPetal]
+    local name = petal and type(petal.name) == 'string' and petal.name ~= '' and petal.name or nil
     return {key = format('%d:%s:%s', b.mapID, b.ringHub, tostring(b.ringPetal or 0)), name = b.zone, hub = b.ringHub,
-        anchor = b.hub, quests = b.quests}
+        anchor = b.hub, quests = b.quests, places = places, petal = name,
+        flight = R.FlightLine(b.hub, format('%d:%s', b.mapID, b.ringHub))}
 end
 
 -- ---------------------------------------------------------------- the Hub rules (ticket 05)

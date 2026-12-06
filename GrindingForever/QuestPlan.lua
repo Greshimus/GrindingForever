@@ -1974,8 +1974,14 @@ local function annotate(plan)
             else
                 lines = {format('Plan: later, trip %d in %s.', bi, b.zone)}
             end
-            if st.row._critical then lines[#lines + 1] = S1.criticalLine(st.row._critical) end
-            setReason(st.row, lines)
+            if b.ringHub then
+                -- On a Zone ring the order is fixed, so a row says nothing about why it was picked: only the Critical
+                -- quest line stays (ticket zone-rings 10, owner 2026-12-04).
+                st.row.recommendationReason = st.row._critical and S1.criticalLine(st.row._critical) or nil
+            else
+                if st.row._critical then lines[#lines + 1] = S1.criticalLine(st.row._critical) end
+                setReason(st.row, lines)
+            end
         end
     end
     for _, st in ipairs(plan.tail) do

@@ -7143,7 +7143,7 @@ local function layoutStepDetails(step,body,content,width)
   layoutActionDetails()
  else
   for _,section in ipairs(route.sections) do
-   if #section.actions>0 then
+   if #section.actions>0 or section.note then
     local expanded=section.kind~='return'
     if not expanded then
      for _,action in ipairs(section.actions) do
@@ -7163,6 +7163,17 @@ local function layoutStepDetails(step,body,content,width)
     header.marker:SetRotation(expanded and -math.pi/2 or 0)
     header.marker:SetShown(section.kind=='return')
     local height=math.max(24,header.label:GetStringHeight()+8)
+    -- One small line under a ring Hub's heading: the flight path there that you lack (ticket zone-rings 10).
+    if section.note then
+     header.note=header.note or text(header,12)
+     header.note:SetWordWrap(true)
+     ns.UIStyle.Text(header.note,"mutedInk",.36,.23,.13)
+     header.note:SetText(section.note)
+     point(header.note,header,7,height-4,width-24)
+     header.note:SetHeight(0)
+     header.note:Show()
+     height=height+header.note:GetStringHeight()+2
+    elseif header.note then header.note:Hide() end
     point(header,details,0,y,width,height)
     header:Show();y=y+height+2
     if expanded then

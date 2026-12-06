@@ -717,19 +717,34 @@ function Steps.SelectRouteAction(parent, id)
  return false
 end
 
-local function role(row)
+local function roleOf(row)
  if row.kind == 'accept' then return 'pickup' end
  if row.kind == 'turnin' then return 'return' end
  return 'field'
 end
 
+-- On a Zone ring the card's headings are the ring's own (ticket zone-rings 10): "At <Hub>" (the Hub's hand-ins, then
+-- pick-ups, with the flight-path line when the character lacks the one there), "Out to <Petal>" (the Stops' work;
+-- "Out from <Hub>" for a Petal with no name) and "Back to <Hub>". A step sits where the ring put it.
+local function ringSections(current)
+ return {
+  pickup={kind='pickup',name='At '..current.hub,note=current.flight,actions={}},
+  field={kind='field',name=current.petal and 'Out to '..current.petal or 'Out from '..current.hub,actions={}},
+  ['return']={kind='return',name='Back to '..current.hub,actions={}},
+ }
+end
+local RING_ROLE = {hub='pickup', stop='field'}
+
 local function routeRows(rows, state, current)
  local located, ranked, consumed = {}, {}, {}
- local sections = {
+ local sections = current.ring and ringSections(current) or {
   pickup={kind='pickup',name=current.hub and 'Pick up at '..current.hub or 'Pick up the quest',actions={}},
   field={kind='field',name=current.field and 'Complete in '..current.field or 'Complete objectives',actions={}},
   ['return']={kind='return',name=current.hub and 'Return to '..current.hub or 'Turn in the quest',actions={}},
  }
+ local function role(row)
+  return current.ring and RING_ROLE[current.places and current.places[row.id]] or roleOf(row)
+ end
  local function add(kind, action)
   sections[kind].actions[#sections[kind].actions+1] = action
  end
@@ -769,7 +784,7 @@ local function routeRows(rows, state, current)
     local display = child.kind == 'objective' and not child.materialBoard and Steps.Instruction(child, live, child.destination)
     local title = display and ((display.action and display.action..' ' or '')..display.label) or child.title
     local detail
-    if role(row) ~= 'field' then detail = child.destination and child.destination.name
+    if roleOf(row) ~= 'field' then detail = child.destination and child.destination.name
     elseif child.quest and not phase then detail = D.quests[child.quest] and D.quests[child.quest].title
     elseif row.craftReady then detail = row.profession end
     local action = {id=phase and child.id..':'..phase.id or child.id, title=title, detail=detail,
@@ -826,11 +841,11 @@ local function routeRows(rows, state, current)
  end
  if current.picked and selected.id ~= current.picked then current.picked = nil end
  local order = {'pickup','field','return'}
- if first.row.starterTurnIn or first.row.localQuestTurnIn then order = {'return','pickup','field'} end
+ if not current.ring and (first.row.starterTurnIn or first.row.localQuestTurnIn) then order = {'return','pickup','field'} end
  local view = {}
  for _, kind in ipairs(order) do
   local section = sections[kind]
-  if #section.actions > 0 then view[#view+1] = section end
+  if #section.actions > 0 or section.note then view[#view+1] = section end
  end
  local parent = {id=current.id,kind='objective',category='Questing',questStep=true,title=current.name,
   areaTask=false,routeGroup={sections=view}}
@@ -851,8 +866,8 @@ function Steps.RouteGroups(rows, state)
  local ring = ns.RingPlan and ns.RingPlan.Now()
  if ring then
   local id = 'quest-route:ring:'..ring.key
-  if route and route.id == id then route.quests = ring.quests
-  else route = {id=id, name=ring.name, hub=ring.hub, anchor=ring.anchor, quests=ring.quests, ring=true} end
+  if not (route and route.id == id) then route = {id=id, name=ring.name, hub=ring.hub, anchor=ring.anchor, ring=true} end
+  route.quests, route.places, route.petal, route.flight = ring.quests, ring.places, ring.petal, ring.flight
   return routeRows(rows, state, route) or rows
  end
  if route and route.ring then route = nil end
