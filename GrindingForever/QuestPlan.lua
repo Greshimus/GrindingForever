@@ -1880,6 +1880,9 @@ function P.Build(rows, s, pace, bags)
     local here, home = start and start.mapID, start and world(start)
     local committed = committedTrip(byZone)
     local homeMap = committed or here
+    -- Critical quests elsewhere whose dungeon is near: a trip of their own, with the errands in their town (RingPlan.lua,
+    -- ticket zone-rings 08).
+    if ns.RingPlan then blocks = ns.RingPlan.Critical(blocks, s, newBlock, addStop, homeMap) end
     for _, b in ipairs(blocks) do
         routeBlock(b, start, speed, faction, P.firstRow)
         b.score = b.value / max(1, b.minutes)
@@ -1910,6 +1913,8 @@ function P.Build(rows, s, pace, bags)
             if b.ring and b.mapID == here then table.insert(blocks, 1, table.remove(blocks, i)) break end
         end
     end
+    -- The dungeon trips go first (ticket zone-rings 08).
+    if ns.RingPlan then ns.RingPlan.CriticalFirst(blocks) end
     -- The bag trip goes first; the other trips follow from where it ends.
     if run and run.stops[1] then
         routeBlock(run, start, speed, faction, P.firstRow)
@@ -2019,6 +2024,9 @@ local function annotate(plan)
                 lines = {k == 1 and firstStopLine(b)
                     or format(b.bagRun and 'Plan: stop %d of %d on the trip to free bag space.' or 'Plan: stop %d of %d in %s.', k, #b.route, b.zone)}
                 if k == 1 then
+                    -- A dungeon trip says why it goes now, and trains while in town (ticket zone-rings 08).
+                    lines[#lines + 1] = b.criticalLine
+                    lines[#lines + 1] = b.trainLine
                     local savings = P.PaceText(plan.pace)
                     if savings then lines[#lines + 1] = savings end
                     for _, note in ipairs(plan.notes or {}) do lines[#lines + 1] = note end

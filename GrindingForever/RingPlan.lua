@@ -386,7 +386,9 @@ function R.Lock(plan, rows, s)
     for _, row in ipairs(rows) do if type(row.quest) == 'number' then present[row.quest] = true end end
     local gray = plan.refitted and old and old.gray
     if gray == nil then gray = R.MostlyGray(b.mapID, present) end
-    return {hub = (not plan.refitted or old and old.hub == here) and here or nil, key = key(rows), gray = gray}
+    -- The due Critical quests already weighed (ticket 08); a refit keeps the plan's own set.
+    local due = plan.refitted and old and old.due or not plan.refitted and R.DueSet(rows, s) or {}
+    return {hub = (not plan.refitted or old and old.hub == here) and here or nil, key = key(rows), gray = gray, due = due}
 end
 -- Stage 2's decision on a ring (QuestPlan.lua, S2.decision): nil when the order held is not a ring's, 'dungeon' after a
 -- dungeon run, 'hub' to plan afresh in a Hub (back with the Petal done or sent home; or, still in the Hub the plan was
@@ -402,6 +404,8 @@ function R.Decide(lock, rows, s)
     if R.Home(s, first) then r.home = true end
     local hub = R.HubAt(s and s.position)
     if not hub or s.position.mapID ~= first.mapID then return false end
+    -- A Critical quest elsewhere came due: leave the ring here (ticket 08).
+    if R.DueElsewhere(lock, rows, s, r.due) then return 'hub' end
     local now = key(rows)
     if r.hub == hub and r.key == now then return false end
     local done = true
@@ -762,6 +766,149 @@ function R.PlaceBridge(blocks, st, s)
     target.quests[st.row.quest] = true
     target.minutes = (target.minutes or 0) + (st.work or 0) / 60
     return true
+end
+
+-- ---------------------------------------------------------------- Critical quests off the ring (ticket 08)
+-- A Critical quest (a dungeon breadcrumb or a step of a dungeon's quest series, QuestPlan's P.Critical) is due once
+-- the character is within about DUE_LEVELS of its dungeon's lowest level (and hasn't outleveled it). On the ring under
+-- way it just keeps its Stop (never dropped as gray). Elsewhere it is a reason to leave that ring at the next Hub: a
+-- trip of its own goes first, taking along the other errands in the same town (other quests' steps, a bridge's pickups
+-- and hand-ins, a class training line when the trainer is there). Further from its dungeon it waits, like any quest,
+-- for a trip that goes there. Completionist stays on its ring (ticket 09). Steps inside the dungeon: ticket 16.
+local DUE_LEVELS = 3
+local CAPITAL = {[1453] = true, [1454] = true, [1455] = true, [1456] = true, [1457] = true, [1458] = true}
+-- The dungeon a due Critical quest leads to, or nil.
+function R.Due(q, s)
+    local level = type(s) == 'table' and tonumber(s.level)
+    local c = level and type(q) == 'number' and P.DungeonChains()[q]
+    local d = c and c.dungeon
+    if not (d and d.lo) or level < d.lo - DUE_LEVELS or (d.hi and level > d.hi) then return nil end
+    return P.Critical(q, s) and d or nil
+end
+local function completionist() return E.db ~= nil and E.db.journey == 'Completionist' end
+-- In the town of a due quest's steps: anywhere in a capital, else within TOWN_YARDS of one of them.
+local function inTownOf(loc, spots)
+    if type(loc) ~= 'table' then return false end
+    for _, sp in ipairs(spots) do
+        if CAPITAL[sp.mapID] and loc.mapID == sp.mapID then return true end
+        local d = yards(sp, loc)
+        if d and d <= TOWN_YARDS then return true end
+    end
+    return false
+end
+-- The class trainer in that town, when there is training to do: "Plan: train at Grezz Ragefist while you're in
+-- Orgrimmar (8 new abilities)."
+local function trainLine(s, spots, zone)
+    local D = ns.PlanData
+    local list = D and D.classTrainers and D.classTrainers[tostring(s.class or ''):upper()]
+    local training = list and P.Training and P.Training(s)
+    if not (training and (#(training.list or {}) > 0 or training.guess)) then return nil end
+    for _, t in ipairs(list) do
+        if (not t.faction or t.faction == s.faction) and inTownOf(t, spots) then
+            local n = #(training.list or {})
+            return format('Plan: train at %s while you\'re in %s%s.', t.name, zone,
+                n > 0 and format(' (%d new %s)', n, n == 1 and 'ability' or 'abilities') or '')
+        end
+    end
+end
+-- QuestPlan's P.Build, before routing: the due Critical quests' steps away from the ring under way (`homeMap`'s ring)
+-- become one trip per zone (`make`/`add` build blocks), and the errands in their towns move onto it: every step of an
+-- ordinary trip, only pickups and hand-ins from a bridge's or another Zone ring's trip. Mid-ring (a plan from scratch
+-- away from a Hub) nothing moves: the Petal finishes first and the next Hub plans the trip (R.Decide).
+local TRIP_KEYS = {stops = true, work = true, value = true, quests = true, xp = true, gold = true, upgrades = true, estimated = true, chainEnds = true}
+function R.Critical(blocks, s, make, add, homeMap)
+    R.held = nil
+    if completionist() then return blocks end
+    local current
+    for _, b in ipairs(blocks) do if b.ring and b.mapID == homeMap then current = b end end
+    if current and R.from and R.from.map == homeMap and not R.MostlyGray(current.mapID, current.quests) then
+        R.held = true
+        return blocks
+    end
+    local trips, zones = {}, {}
+    for _, b in ipairs(blocks) do
+        if b ~= current and not b.bagRun then
+            for _, st in ipairs(b.stops) do
+                local d = type(st.loc) == 'table' and R.Due(st.row.quest, s)
+                if d then
+                    local t = trips[st.loc.mapID]
+                    if not t then
+                        t = {spots = {}, due = {}, dungeon = d, quest = st.row.quest, block = make(st.loc.mapID, P.ZoneName(st.loc))}
+                        trips[st.loc.mapID], zones[#zones + 1] = t, st.loc.mapID
+                    end
+                    t.spots[#t.spots + 1], t.due[st] = st.loc, true
+                end
+            end
+        end
+    end
+    if not zones[1] then return blocks end
+    local function tripFor(st, from)
+        local t = trips[type(st.loc) == 'table' and st.loc.mapID]
+        if t and t.due[st] then return t end
+        if from.bridge or from.ring or from.critical then if st.row.kind == 'objective' then return nil end end
+        for _, k in ipairs(zones) do if inTownOf(st.loc, trips[k].spots) then return trips[k] end end
+    end
+    local out, marker = {}, {}
+    for _, b in ipairs(blocks) do
+        local rest
+        if b ~= current and not b.bagRun then
+            for _, st in ipairs(b.stops) do
+                local t = tripFor(st, b)
+                if not (t and add(t.block, st)) then
+                    if not rest then
+                        rest = make(b.mapID, b.zone)
+                        for k, v in pairs(b) do if not TRIP_KEYS[k] then rest[k] = v end end
+                    end
+                    add(rest, st)
+                end
+            end
+            if rest and #rest.stops == #b.stops then rest = b end
+        else
+            rest = b
+        end
+        if rest then out[#out + 1] = rest end
+    end
+    for _, k in ipairs(zones) do
+        local t, b = trips[k], trips[k].block
+        local d, data = t.dungeon, ns.ForeverQuestData
+        local q = data and data.quests and data.quests[t.quest]
+        b.critical, b.siblingOf = true, marker
+        b.criticalLine = format('Plan: you\'re within %d levels of %s (%s-%s), so GF goes for %s now, with the other errands in %s.',
+            DUE_LEVELS, d.name, tostring(d.lo), tostring(d.hi or '?'), q and q.title or ('quest ' .. t.quest), b.zone)
+        b.trainLine = trainLine(s, t.spots, b.zone)
+        out[#out + 1] = b
+    end
+    return out
+end
+-- QuestPlan's P.Build, once the trips are scored and the bridge weighed: the dungeon trips go first, best first.
+function R.CriticalFirst(blocks)
+    local list, kept = {}, {}
+    for _, b in ipairs(blocks) do if b.critical then list[#list + 1] = b else kept[#kept + 1] = b end end
+    if not list[1] then return end
+    for i, b in ipairs(list) do blocks[i] = b end
+    for i, b in ipairs(kept) do blocks[#list + i] = b end
+end
+-- R.Decide, standing in a Hub of the ring under way: a Critical quest elsewhere has come due since the order was
+-- planned (a level-up out on a Petal, a plan made mid-ring), so the Hub plans afresh. `known` = the quests due when it
+-- was planned at a Hub.
+function R.DueElsewhere(lock, rows, s, known)
+    if completionist() then return false end
+    local first, onRing = lock.plan.blocks[1], {}
+    for _, b in ipairs(lock.plan.blocks) do
+        if b.ringData == first.ringData then for q in pairs(b.quests or {}) do onRing[q] = true end end
+    end
+    for _, row in ipairs(rows) do
+        local q = row.quest
+        if type(q) == 'number' and not onRing[q] and not (known and known[q]) and type(row.destination) == 'table' and R.Due(q, s) then return true end
+    end
+    return false
+end
+-- R.Lock: the due Critical quests a plan made at a Hub already weighed (none when the plan was made mid-ring).
+function R.DueSet(rows, s)
+    local due = {}
+    if R.held then return due end
+    for _, row in ipairs(rows) do if type(row.quest) == 'number' and R.Due(row.quest, s) then due[row.quest] = true end end
+    return due
 end
 
 -- Fresh Steps on a ring: let go of the order and the place on the ring, so the plan joins at the nearest Hub at once.
