@@ -356,6 +356,7 @@ ns.HowLineData = {
   [5581]="Use the Hand of Iruxos at the portals in Mannoroc Coven to summon and banish the guardians.",
   [5713]="Protect Sentinel Aynasha from the attackers. Spot: 46, 90 in Darkshore.",
   [5721]="Place the Relic Bundle at the Darrowshire town square, keep Davil and Captain Redpath alive, defeat Redpath the Corrupted.",
+  [5722]="Find Maur Grimtotem's corpse in Ragefire Chasm and click it to hand in the quest.",
   [5727]="Take the Lieutenant's Insignia to Neeru Fireblade and talk to him.",
   [5742]="Talk to Tirion Fordring and listen.",
   [5781]="Dig in the Loose Dirt Mound in the Undercroft for Taelan's Hammer.",

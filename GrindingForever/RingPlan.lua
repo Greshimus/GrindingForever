@@ -413,8 +413,10 @@ function R.Decide(lock, rows, s)
     if r.home or done or r.hub == hub then return 'hub' end
     return false
 end
--- Questing on the ring under way is never "questing elsewhere", whichever Petal the quest is on.
+-- Questing on the ring under way is never "questing elsewhere", whichever Petal the quest is on; nor is questing inside
+-- a dungeon (ticket 16): its steps are on top while there, and the order under way waits for the player to come out.
 function R.Within(journey, s)
+    if journey ~= nil and R.Inside(s) then return true end
     return journey ~= nil and journey.ring ~= nil and type(s) == 'table' and type(s.position) == 'table' and s.position.mapID == journey.ring
 end
 -- Before a plan from scratch: where on the ring to start (R.Route reads R.from). A new session in the ring's zone
@@ -874,7 +876,7 @@ function R.Critical(blocks, s, make, add, homeMap)
         local t, b = trips[k], trips[k].block
         local d, data = t.dungeon, ns.ForeverQuestData
         local q = data and data.quests and data.quests[t.quest]
-        b.critical, b.siblingOf = true, marker
+        b.critical, b.siblingOf, b.dungeon = true, marker, d
         b.criticalLine = format('Plan: you\'re within %d levels of %s (%s-%s), so GF goes for %s now, with the other errands in %s.',
             DUE_LEVELS, d.name, tostring(d.lo), tostring(d.hi or '?'), q and q.title or ('quest ' .. t.quest), b.zone)
         b.trainLine = trainLine(s, t.spots, b.zone)
@@ -911,6 +913,142 @@ function R.DueSet(rows, s)
     if R.held then return due end
     for _, row in ipairs(rows) do if type(row.quest) == 'number' and R.Due(row.quest, s) then due[row.quest] = true end end
     return due
+end
+
+-- ---------------------------------------------------------------- dungeon steps, inside and ahead (ticket 16)
+-- A quest step picked up or handed in inside a dungeon or raid, and a dungeon quest's objective there, belongs to that
+-- dungeon's trip, never a ring or bridge. Outside it waits for the run (QuestPlan's S1.awaits): one line under Later,
+-- and the dungeon trip's first stop lists it ahead of time. Inside, the dungeon's steps go first (hand-ins, pickups,
+-- then objectives), each with its How line; a quest started by an item that drops there is picked up first. Questing
+-- inside never lets go of the order under way (R.Within). The outside steps of a dungeon's series stay where they are.
+local NEAR_ENTRANCE, EMPTY = 300, {}
+local function questFacts(q) local data = ns.ForeverQuestData return data and data.quests and data.quests[q] end
+local function nameKey(name)
+    if type(name) ~= 'string' then return nil end
+    return (name:lower():gsub('^the ', ''):gsub('[^%w]', ''))
+end
+local function asSpot(e)
+    if type(e) ~= 'table' then return nil end
+    if e.mapID then return e end
+    if type(e[1]) == 'number' then return spot(e[1], e[2], e[3], e[4]) end
+end
+-- Each dungeon's own map (where its quests are filed): the map most of its quests name that is not a zone of the world
+-- (zones and capitals are maps 1400-1499).
+local mapMemo
+function R.DungeonMaps()
+    local all, n = P.DungeonFacts(), 0
+    for _ in pairs(all) do n = n + 1 end
+    if mapMemo and mapMemo.n == n then return mapMemo end
+    local byMap = {}
+    for name, d in pairs(all) do
+        local count, best = {}, nil
+        for _, ref in ipairs(type(d.quests) == 'table' and d.quests or EMPTY) do
+            local f = questFacts(type(ref) == 'table' and tonumber(ref.id) or tonumber(ref))
+            local m = f and tonumber(f.zoneMapID)
+            if m and not (m >= 1400 and m < 1500) then
+                count[m] = (count[m] or 0) + 1
+                if not best or count[m] > count[best] then best = m end
+            end
+        end
+        if best and not byMap[best] then byMap[best] = name end
+    end
+    mapMemo = {n = n, byMap = byMap}
+    return mapMemo
+end
+-- Whether GF places someone (a quest's starts or ends) anywhere out in the world.
+local function placedOutside(list, points)
+    if type(points) == 'table' and points[1] then return true end
+    local data = ns.ForeverQuestData
+    local spawns = data and data.spawns or EMPTY
+    for _, w in ipairs(list or EMPTY) do
+        local l = spawns[tostring(w.kind) .. ':' .. tostring(w.id)]
+        if type(l) == 'table' and l[1] then return true end
+    end
+    return false
+end
+local function startsWithItem(f)
+    for _, st in ipairs(f and f.starts or EMPTY) do if st.kind == 'item' then return true end end
+    return false
+end
+-- The dungeon a step happens inside, or nil. `inside` (the player is in a dungeon): a pickup from an item in the bags
+-- counts too when the quest is that dungeon's (its item drops there).
+function R.StepDungeon(row, inside)
+    local q = type(row) == 'table' and tonumber(row.quest)
+    if not q then return nil end
+    local all, f = P.DungeonFacts(), questFacts(q)
+    local h = P.HANDIN and P.HANDIN[q]
+    if row.kind == 'turnin' and h and h.inside and all[h.inside] then return all[h.inside] end
+    local chain = P.DungeonChains()[q]
+    local own = f and R.DungeonMaps().byMap[tonumber(f.zoneMapID)]
+    local d = own and all[own] or chain and chain.final and chain.dungeon and all[chain.dungeon.name]
+    if not d then return nil end
+    local ev = ns.QuestLocationEvidence and ns.QuestLocationEvidence[q]
+    if row.kind == 'turnin' then
+        return own and f.ends and f.ends[1] and not placedOutside(f.ends, ev and ev.endPoints) and d or nil
+    elseif row.kind == 'accept' then
+        if row.questStarterItem or startsWithItem(f) then return inside and d or nil end
+        return own and f.starts and f.starts[1] and not placedOutside(f.starts, ev and ev.startPoints) and d or nil
+    elseif row.kind == 'objective' then
+        -- Objectives GF places out in the world, away from the entrance, stay steps.
+        local dest, entrance = row.destination, asSpot(d.entrance)
+        if type(dest) ~= 'table' or dest.mapID == tonumber(f and f.zoneMapID) and own then return d end
+        local i, x, y = E.World(dest.mapID, dest.x, dest.y)
+        local j, u, v
+        if entrance then j, u, v = E.World(entrance.mapID, entrance.x, entrance.y) end
+        if i and j and (i ~= j or math.sqrt((u - x) ^ 2 + (v - y) ^ 2) > NEAR_ENTRANCE) then return nil end
+        return d
+    end
+end
+-- The dungeons the player is in (a dungeon with wings matches each wing), as a set of names, or nil.
+function R.Inside(s)
+    local inside, kind = E.Call(IsInInstance)
+    if inside ~= true or kind and kind ~= 'party' and kind ~= 'raid' then return nil end
+    local here, k = {}, nameKey((E.Call(GetInstanceInfo)))
+    if k and k ~= '' then
+        for name in pairs(P.DungeonFacts()) do
+            local nk = nameKey(name)
+            if nk == k or nk:sub(1, #k) == k then here[name] = true end
+        end
+    end
+    if not next(here) then
+        local m = type(s) == 'table' and type(s.position) == 'table' and tonumber(s.position.mapID)
+        local name = m and R.DungeonMaps().byMap[m]
+        if not name then return nil end
+        here[name] = true
+    end
+    return here
+end
+-- QuestPlan's P.Apply, inside a dungeon: takes that dungeon's steps out of the list (they are no part of the plan)
+-- and returns them in order, hand-ins first, then pickups, then objectives; nil outside.
+function R.TakeInside(out, s)
+    local here = R.Inside(s)
+    if not here then return nil end
+    local taken, kept = {}, {}
+    for i, row in ipairs(out) do
+        local d = type(row) == 'table' and (row.questStep or row.groupObjectives) and not row.dungeonPrep and R.StepDungeon(row, true)
+        if d and here[d.name] then
+            row.insideStep, row._insideAt = d.name, i
+            taken[#taken + 1] = row
+        else
+            kept[#kept + 1] = row
+        end
+    end
+    if not taken[1] then return nil end
+    for i = 1, math.max(#out, #kept) do out[i] = kept[i] end
+    sort(taken, function(a, b)
+        local ka, kb = KIND_ORDER[a.kind] or 4, KIND_ORDER[b.kind] or 4
+        if ka ~= kb then return ka < kb end
+        return a._insideAt < b._insideAt
+    end)
+    return taken
+end
+-- The dungeon trip's first stop, ahead of time: "Plan: inside Ragefire Chasm: hand in Searching for the Lost Satchel;
+-- Testing an Enemy's Strength." (the steps waiting for that run, QuestPlan's P.awaiting).
+function R.InsideLine(b)
+    local d = b and b.critical and b.dungeon
+    local list = d and P.awaiting and P.awaiting[d.name]
+    if not (list and list.titles[1]) then return nil end
+    return format('Plan: inside %s: %s.', d.name, table.concat(list.titles, '; '))
 end
 
 -- Fresh Steps on a ring: let go of the order and the place on the ring, so the plan joins at the nearest Hub at once.

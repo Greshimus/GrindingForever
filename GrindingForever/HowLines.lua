@@ -18,9 +18,19 @@ local UNCHECKED = '|cff573b21%s (unchecked)|r'
 local TOOLTIP_LABEL = '|cffe8be46How:|r '
 local LONG = 200
 
+-- Inside a dungeon, a quest whose only task is the hand-in (Searching for the Lost Satchel: click Maur Grimtotem's
+-- corpse) has its "do it" on the hand-in step (ticket zone-rings 16).
+local function handInOnly(step)
+    if step.kind ~= 'turnin' or not step.insideStep then return false end
+    local data = ns.ForeverQuestData
+    local q = data and data.quests and data.quests[step.quest]
+    return q ~= nil and not (q.objectives and q.objectives[1])
+end
+
 -- Only a quest's own "do it" step gets a How line, and never a quest GF already guides with hand-written steps.
 local function stepLine(step, procedures)
-    if type(step) ~= 'table' or step.kind ~= 'objective' or step.procedure or step.materialBoard then return end
+    if type(step) ~= 'table' or step.procedure or step.materialBoard then return end
+    if step.kind ~= 'objective' and not handInOnly(step) then return end
     if procedures and procedures.Has(step.quest) then return end
     return HowLines.For(step.quest)
 end

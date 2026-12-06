@@ -2074,6 +2074,8 @@ local function annotate(plan)
                 if k == 1 then
                     -- A dungeon trip says why it goes now, and trains while in town (ticket zone-rings 08).
                     lines[#lines + 1] = b.criticalLine
+                    -- ... and lists the steps inside the dungeon ahead of time (ticket zone-rings 16).
+                    lines[#lines + 1] = ns.RingPlan and ns.RingPlan.InsideLine(b)
                     lines[#lines + 1] = b.trainLine
                     local savings = P.PaceText(plan.pace)
                     if savings then lines[#lines + 1] = savings end
@@ -2239,15 +2241,12 @@ local criticalLine, questTitle = S1.criticalLine, S1.title
 -- Changing Tastes are occupying the top steps"): its objectives inside the dungeon are no steps until the player chooses
 -- to run it (Prepare in GF's Dungeons tab: those steps are GF's dungeon preparation and stay) or is inside an instance.
 -- Objectives GF places out in the world, away from the entrance, stay steps. Outleveled and gray, the quest goes to
--- Completionist as before.
-local AWAY_FROM_ENTRANCE = 300
-function S1.awaits(row, q)
-    local chain = P.DungeonChains()[q]
-    if not (chain and chain.final) or row.kind ~= 'objective' or call(IsInInstance) then return nil end
-    local entrance, d = chain.dungeon.entrance, row.destination
-    local w1, w2 = world(d), entrance and world(entrance)
-    if w1 and w2 and (w1[1] ~= w2[1] or sqrt((w1[2] - w2[2]) ^ 2 + (w1[3] - w2[3]) ^ 2) > AWAY_FROM_ENTRANCE) then return nil end
-    return chain.dungeon
+-- Completionist as before. Hand-ins and pickups inside a dungeon wait for the run too (ticket zone-rings 16,
+-- RingPlan.lua's R.StepDungeon): they belong to the dungeon's trip, never a ring or bridge.
+function S1.awaits(row)
+    if type(row.quest) ~= 'number' or not (row.questStep or row.groupObjectives) or row.dungeonPrep or row.dungeonPrerequisite
+        or call(IsInInstance) or not ns.RingPlan then return nil end
+    return ns.RingPlan.StepDungeon(row)
 end
 local function sortOut(out, s, pace)
     local kept, left, seen, awaiting = {}, {}, {}, {}
@@ -2277,12 +2276,15 @@ local function sortOut(out, s, pace)
                 end
             end
         end
-        local dungeon = not drop and q and S1.awaits(row, q)
+        local dungeon = not drop and type(row) == 'table' and S1.awaits(row)
         if dungeon then
             drop = true
             local list = awaiting[dungeon.name]
             if not list then list = {dungeon = dungeon, titles = {}, seen = {}}; awaiting[dungeon.name] = list end
-            if not list.seen[q] then list.seen[q], list.titles[#list.titles + 1] = true, (questTitle(q, row)) end
+            q = row.quest
+            if not list.seen[q] then
+                list.seen[q], list.titles[#list.titles + 1] = true, (row.kind == 'turnin' and 'hand in ' or row.kind == 'accept' and 'pick up ' or '') .. questTitle(q, row)
+            end
         end
         if not drop then kept[#kept + 1] = row end
     end
@@ -2569,6 +2571,8 @@ function P.Apply(out, s)
     local bags = P.BagState()
     -- Obsolete quests leave the leveling steps; critical ones stay (Stage 1).
     P.left, P.awaiting = S1.sortOut(out, s, pace)
+    -- Inside a dungeon its steps are no part of the plan: they go first, once the plan is made (ticket zone-rings 16).
+    local insideSteps = ns.RingPlan and ns.RingPlan.TakeInside(out, s)
     -- A hand-in step GF has no spot for says so (or names the NPC) instead of staying blank.
     for _, row in ipairs(out) do
         if type(row) == 'table' and row.kind == 'turnin' and type(row.quest) == 'number' and type(row.destination) ~= 'table' then
@@ -2667,8 +2671,9 @@ function P.Apply(out, s)
     plan.upgradeCraft = P.CraftUpgrade(s)
     plan.weapon = P.WeaponTraining(s, plan)
     annotate(plan)
+    for i, row in ipairs(insideSteps or EMPTY) do table.insert(out, i, row) end
     local at = 1
-    while out[at] and (out[at].urgentBags or out[at].kind == 'train' or out[at].trainingRequired) do at = at + 1 end
+    while out[at] and (out[at].insideStep or out[at].urgentBags or out[at].kind == 'train' or out[at].trainingRequired) do at = at + 1 end
     local rider = riderRow(s, pace)
     if rider then
         table.insert(out, at, rider)
