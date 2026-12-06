@@ -35,18 +35,20 @@ local function questID(log, index)
 end
 -- One quest's part of the signature: its id, whether it is ready to hand in, and which objectives are finished. A quest
 -- outside the trip under way also counts each kill or item, because questing elsewhere lets go of the trip (QuestPlan's
--- questedElsewhere).
-local function questMark(log, id, trip)
+-- questedElsewhere). During a bag trip (started), a trip quest also marks whether each objective has anything yet: its
+-- first item takes a bag space, which decides whether the hand-in frees any (QuestPlan's spacesFreed).
+local function questMark(log, id, trip, started)
     local marks = {tostring(id), call(log.IsComplete or IsQuestComplete, id) and 'R' or '-'}
     local counted = not (trip and trip[id])
     local objectives = call(log.GetQuestObjectives, id)
     for _, o in ipairs(type(objectives) == 'table' and objectives or {}) do
         marks[#marks + 1] = type(o) == 'table' and o.finished and '1' or '0'
-        if counted and type(o) == 'table' then marks[#marks + 1] = tostring(number(o.numFulfilled) or 0) .. ';' end
+        if counted and type(o) == 'table' then marks[#marks + 1] = tostring(number(o.numFulfilled) or 0) .. ';'
+        elseif started and type(o) == 'table' then marks[#marks + 1] = (number(o.numFulfilled) or 0) > 0 and '+' or '.' end
     end
     return concat(marks)
 end
-local function bagMark(exact)
+local function bagMark()
     local numFree = C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
     local free, valid = 0, false
     for bag = 0, NUM_BAG_SLOTS or 4 do
@@ -58,25 +60,23 @@ local function bagMark(exact)
         end
     end
     if not valid then return 'bags?' end
-    if exact then return 'free' .. free end
     return free == 0 and 'full' or free <= G.LOW_BAG_SLOTS and 'low' or 'ok'
 end
 
 -- What a light event can change in the plan, as one string: quests in the log, their finished objectives, bag state.
 -- trip is the quest set of the trip under way ({[questID] = true}); without one, every count matters. During a bag trip
--- (bagRun), which hand-ins free space and which drops still fit depend on every quest's item counts and the exact number
--- of free spaces (QuestPlan's bagRun and waitsForSpace), so those all count and nothing else does.
+-- (bagRun) a trip quest's objective going from nothing to something also counts (see questMark); kills, more of an item
+-- already carried, and free spaces within low or full do not change which hand-ins free space.
 function G.Signature(trip, bagRun)
     local log = C_QuestLog or {}
     local parts = {}
     local count = number(call(log.GetNumQuestLogEntries or GetNumQuestLogEntries)) or 0
-    if bagRun then trip = nil end
     for index = 1, min(count, 200) do
         local id = questID(log, index)
-        if id then parts[#parts + 1] = questMark(log, id, trip) end
+        if id then parts[#parts + 1] = questMark(log, id, trip, bagRun) end
     end
     sort(parts)
-    parts[#parts + 1] = bagMark(bagRun)
+    parts[#parts + 1] = bagMark()
     return concat(parts, ',')
 end
 
