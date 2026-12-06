@@ -4873,7 +4873,8 @@ local function gateDecision()
  local gate,planner=ns.RefreshGate,ns.QuestPlan
  if not gate then return'plan'end
  local trip=planner and planner.journey and planner.journey.quests
- return gate.Decide(gate.Signature(trip),call(InCombatLockdown)==true,planner and planner.bagRun~=nil)
+ local bagRun=planner and planner.bagRun~=nil
+ return gate.Decide(gate.Signature(trip,bagRun),call(InCombatLockdown)==true,bagRun)
 end
 local function refresh()
  if not started then return end
@@ -5205,8 +5206,26 @@ function Q.SeasonalAvailable(id)
  local disabled=E.Call(C_QuestLog and C_QuestLog.IsQuestDisabledForSession,id)
  return not E.Public(disabled) or disabled~=true
 end
+-- What the plan reads from an open dialog: a holiday quest offered or under way, or a quest that counts only while it
+-- is offered (a profession quest's liveOffer, Completionist's liveOfferOnly). Other dialogs and the end of a fight
+-- change nothing the plan reads (perf capture, Feralheart 2026-12-06: 7 full plans from ordinary NPC chats and fights).
+local function dialogQuestMatters(id)
+ if not id then return false end
+ if Q.seasonalQuests[id] then return true end
+ local p=Q.professionQuests[id];if p and p.liveOffer then return true end
+ local q=D and D.quests and D.quests[id]
+ return q and q.eligibility and q.eligibility.liveOfferOnly and true or false
+end
+function Q.SeasonMark()
+ local parts={}
+ if dialogQuestMatters(season.questID)then parts[1]=season.questID..':'..tostring(season.questMode)end
+ for id,mode in pairs(season.gossip or {})do parts[#parts+1]=id..':'..tostring(mode)end
+ table.sort(parts)
+ return table.concat(parts,',')
+end
 local holidayEvents=CreateFrame('Frame')
 holidayEvents:SetScript('OnEvent',function(_,event)
+ local before=Q.SeasonMark()
  if event=='GOSSIP_SHOW' or event=='GOSSIP_OPTIONS_REFRESHED' then
   season.questID=nil;season.questMode=nil;season.gossip={}
   if not E.Call(InCombatLockdown) then
@@ -5229,6 +5248,8 @@ holidayEvents:SetScript('OnEvent',function(_,event)
  if event=='CALENDAR_UPDATE_EVENT_LIST' or event=='PLAYER_ENTERING_WORLD' or event=='PLAYER_REGEN_ENABLED' then
   season.checked=nil
  end
+ -- A new calendar or a new world can open or close a holiday; otherwise only a dialog change the plan reads counts.
+ if event~='CALENDAR_UPDATE_EVENT_LIST' and event~='PLAYER_ENTERING_WORLD' and Q.SeasonMark()==before then return end
  if Q.InvalidateRefreshCache then Q.InvalidateRefreshCache() end
  if ns.ProfessionGuide then ns.ProfessionGuide.dirty=true end
 end)

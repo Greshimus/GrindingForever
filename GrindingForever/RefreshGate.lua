@@ -46,7 +46,7 @@ local function questMark(log, id, trip)
     end
     return concat(marks)
 end
-local function bagMark()
+local function bagMark(exact)
     local numFree = C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
     local free, valid = 0, false
     for bag = 0, NUM_BAG_SLOTS or 4 do
@@ -58,21 +58,25 @@ local function bagMark()
         end
     end
     if not valid then return 'bags?' end
+    if exact then return 'free' .. free end
     return free == 0 and 'full' or free <= G.LOW_BAG_SLOTS and 'low' or 'ok'
 end
 
 -- What a light event can change in the plan, as one string: quests in the log, their finished objectives, bag state.
--- trip is the quest set of the trip under way ({[questID] = true}); without one, every count matters.
-function G.Signature(trip)
+-- trip is the quest set of the trip under way ({[questID] = true}); without one, every count matters. During a bag trip
+-- (bagRun), which hand-ins free space and which drops still fit depend on every quest's item counts and the exact number
+-- of free spaces (QuestPlan's bagRun and waitsForSpace), so those all count and nothing else does.
+function G.Signature(trip, bagRun)
     local log = C_QuestLog or {}
     local parts = {}
     local count = number(call(log.GetNumQuestLogEntries or GetNumQuestLogEntries)) or 0
+    if bagRun then trip = nil end
     for index = 1, min(count, 200) do
         local id = questID(log, index)
         if id then parts[#parts + 1] = questMark(log, id, trip) end
     end
     sort(parts)
-    parts[#parts + 1] = bagMark()
+    parts[#parts + 1] = bagMark(bagRun)
     return concat(parts, ',')
 end
 
@@ -82,9 +86,9 @@ function G.Note(event)
     if not G.light[event] then pending = true end
 end
 -- 'plan' works the plan out again; 'redraw' only redraws the step list; 'defer' redraws now and plans when combat
--- ends. A bag trip under way always plans, since which items fill the bags decides its stops.
+-- ends. A bag trip under way is covered by its own signature (G.Signature(trip, true)); bagRun is kept for callers.
 function G.Decide(signature, inCombat, bagRun)
-    local changed = pending or bagRun or signature ~= last
+    local changed = pending or signature ~= last
     pending, last = false, signature
     if not changed then return 'redraw' end
     return inCombat and 'defer' or 'plan'
