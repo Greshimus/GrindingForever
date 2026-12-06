@@ -65,6 +65,7 @@ ClientDungeonMaps.lua
 ProfessionProgression.lua
 ProfessionLevelingData.lua
 HolidayQuestData.lua
+RefreshGate.lua
 Main.lua
 GatheringMemory.lua
 DungeonLandmarks.lua

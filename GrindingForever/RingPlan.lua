@@ -803,6 +803,8 @@ local function trainLine(s, spots, zone)
     local list = D and D.classTrainers and D.classTrainers[tostring(s.class or ''):upper()]
     local training = list and P.Training and P.Training(s)
     if not (training and (#(training.list or {}) > 0 or training.guess)) then return nil end
+    -- Same rule as the training step: never while the money covers none of the abilities (QuestPlan P.CanAffordTraining).
+    if P.CanAffordTraining and not P.CanAffordTraining(s, training) then return nil end
     for _, t in ipairs(list) do
         if (not t.faction or t.faction == s.faction) and inTownOf(t, spots) then
             local n = #(training.list or {})

@@ -979,6 +979,54 @@ function P.TrainingNote(s, training, speed)
     return {text = format('Plan: %s%s: %s.', what:sub(1, 1):upper(), what:sub(2), where), trainer = t, seconds = seconds}
 end
 
+-- ---------------------------------------------------------------- a new character's first step
+-- A new character's log is empty, so the first step is their starting area's first quest. Skyborne by race ids
+-- (95, 96) whatever the client calls the race, as QuestValue.lua does.
+P.STARTING_QUESTS = {
+    Orc = 4641, Troll = 4641,           -- Your Place in the World (Kaltunk, Valley of Trials)
+    Tauren = 747,                       -- The Hunt Begins (Grull Hawkwind, Camp Narache)
+    Scourge = 363, Undead = 363,        -- Rude Awakening (Undertaker Mordo, Deathknell)
+    Human = 783,                        -- A Threat Within (Deputy Willem, Northshire)
+    Dwarf = 179, Gnome = 179,           -- Dwarven Outfitters (Sten Stoutarm, Coldridge Valley)
+    NightElf = 456,                     -- The Balance of Nature (Conservator Ilthalaine, Shadowglen)
+    Skyborne = 92460,                   -- Coming of Age (Ailee Farheart, Zephras Isle)
+}
+-- Past this level a character who skipped it has moved on; it is not pulled back.
+P.STARTING_LEVEL_MAX = 5
+function P.StartingQuest(s)
+    local race = (s.raceId == 95 or s.raceId == 96) and 'Skyborne' or tostring(s.race or '')
+    local id = P.STARTING_QUESTS[race]
+    if not id or (num(s.level) or 1) > P.STARTING_LEVEL_MAX then return nil end
+    local live = s.quests and s.quests[id]
+    if live and (live.inLog == true or live.inLog == 1) or s.completed and s.completed[id] then return nil end
+    return id
+end
+-- The starting quest's accept step goes first: the planner's own row when it has one, else a row of the same shape.
+function P.StartingStep(s, out)
+    local id = P.StartingQuest(s)
+    if not id then return end
+    for i, row in ipairs(out) do
+        if row.quest == id and row.kind == 'accept' then table.insert(out, 1, table.remove(out, i)) return end
+    end
+    local facts = questFacts(id)
+    local spot = questStartPoint(id)
+    local title = 'Accept ' .. (facts and facts.title or ('quest ' .. id))
+    table.insert(out, 1, {id = 'fq:' .. id .. ':accept:0', quest = id, kind = 'accept', title = title, body = title,
+        category = 'Questing', destination = spot, zone = spot and spot.zone, level = facts and facts.level,
+        questStep = true, source = 'Bundled quest facts'})
+end
+-- The training step only when the money covers at least one ability on the list (a new character has none). Without
+-- a price list (only "abilities are likely at level N") there is nothing to check.
+function P.CanAffordTraining(s, training)
+    if not training or training.guess then return true end
+    local cheapest
+    for _, sv in ipairs(training.list or EMPTY) do
+        local cost = num(sv.cost) or 0
+        if not cheapest or cost < cheapest then cheapest = cost end
+    end
+    return cheapest ~= nil and gold(s) >= cheapest
+end
+
 -- ---------------------------------------------------------------- dungeons
 -- A dungeon is a trip too: its remaining quests' value per minute, with a run of about RUN_MINUTES plus travel.
 -- Boss drops are never the reason to go, so only quest rewards count.
@@ -2064,7 +2112,7 @@ local function riderRow(s, pace)
     for _, m in ipairs(pace.items or {}) do
         if (m.key == 'riding' or m.key == 'epicriding') and m.level <= level and pace.gold >= m.copper and not dismissed('gf-plan:' .. m.key) then
             local t = D.ridingTrainers and D.ridingTrainers[tostring(s.race or '')]
-            local dest = t and P.Spot({mapID = t.mapID, x = t.x, y = t.y, name = t.name}, 'Riding instructor')
+            local dest = t and P.Spot({mapID = t.mapID, x = t.x, y = t.y, name = t.name, zone = t.zone}, 'Riding instructor')
             local where = t and format('%s (%s)', t.name, zoneName(dest)) or 'your race\'s riding instructor near your capital'
             local mountQuest = m.key == 'riding' and FIRST_MOUNT_QUEST[tostring(s.race or '')]
             local facts = mountQuest and questFacts(mountQuest)
@@ -2627,7 +2675,7 @@ function P.Apply(out, s)
         at = at + 1
     end
     if trainingNote and trainingNote.trainer and trainingNote.seconds and trainingNote.seconds <= TRAINER_NEAR_SECONDS
-        and not dismissed('gf-plan:training') then
+        and not dismissed('gf-plan:training') and P.CanAffordTraining(s, plan.training) then
         local t = trainingNote.trainer
         table.insert(out, at, {id = 'gf-plan:training', kind = 'information', category = 'Questing', title = 'Train at your class trainer',
             body = trainingNote.text:gsub('^Plan: ', '') .. (#plan.training.list > 0 and ('\n' .. abilityNames(plan.training.list, 6)) or '')
@@ -2704,6 +2752,7 @@ function P.Apply(out, s)
     end
     -- A dungeon's own quests waiting for the run: one line each, under Later.
     for _, row in ipairs(S1.awaitingRows(P.awaiting)) do out[#out + 1] = row end
+    P.StartingStep(s, out)
     markTrips(out, plan, after)
     -- Every plan step names its destination (a step added later without one would break the guide arrow's text).
     for _, row in ipairs(out) do

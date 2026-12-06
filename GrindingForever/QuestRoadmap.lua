@@ -840,6 +840,26 @@ local function aheadText(c)
     return format('%s %s: %d quests%s%s', levels(c), c.zone, c.quests,
         pick and format(' (pick up %d of them in %s first)', #pick.ids, P.ZoneName({mapID = pick.city})) or '', P.CrossText(c, '; '))
 end
+-- Quests the character can take at this level, in the list's order.
+local function takeableNow(ids, level)
+    local out = {}
+    for _, id in ipairs(ids or {}) do
+        local q = ns.ForeverQuestData and ns.ForeverQuestData.quests and ns.ForeverQuestData.quests[id]
+        if not q or (num(q.min_level) or 1) <= level then out[#out + 1] = id end
+    end
+    return out
+end
+-- Something to accept, do or hand in on the map the character stands on: those come first, and the preview is for
+-- when the quests nearby have run out (a new troll with Gornek 20 yards away was sent to Thrall in Orgrimmar).
+local function questStepsHere(out, s)
+    local here = s.position and s.position.mapID
+    for _, row in ipairs(here and out or {}) do
+        local d = row.destination
+        if row.quest and (row.kind == 'accept' or row.kind == 'objective' or row.kind == 'turnin')
+            and type(d) == 'table' and d.mapID == here then return true end
+    end
+    return false
+end
 -- After the current trips (or when there are none), the next stretch of the road.
 function P.LookAhead(plan, s, out, at)
     local road = P.RoadFor(s, plan)
@@ -850,15 +870,20 @@ function P.LookAhead(plan, s, out, at)
     -- one is done (owner, 2026-12-04; zone-rings ticket 10). "Show the road to 60" on the options page still shows it.
     if plan.blocks and plan.blocks[1] then return end
     if P.Dismissed('gf-plan:road') then return end
-    -- Quests to pick up in a capital first: the step points there before the zone.
-    local pick = nextUp.cityPickups and #nextUp.cityPickups.ids > 0 and nextUp.cityPickups
+    if questStepsHere(out, s) then return end
+    -- Quests to pick up in a capital first: the step points there before the zone. Only quests the character can take
+    -- now are named; the stretch's later quests (Hidden Enemies at level 9) wait for their level.
+    local level = num(s.level) or 1
+    local pickIDs = takeableNow(nextUp.cityPickups and nextUp.cityPickups.ids, level)
+    local pick = #pickIDs > 0 and setmetatable({ids = pickIDs}, {__index = nextUp.cityPickups}) or nil
+    local shown = setmetatable({cityPickups = pick or false}, {__index = nextUp})
     local dest = pick and pick.point or nextUp.hub or nextUp.entrance
     local titles, first = {}, {}
-    for i, id in ipairs(nextUp.ids or {}) do if i <= 5 then titles[#titles + 1] = questTitle(id) end end
-    for i, id in ipairs(pick and pick.ids or {}) do if i <= 5 then first[#first + 1] = questTitle(id) end end
+    for i, id in ipairs(takeableNow(nextUp.ids, level)) do if i <= 5 then titles[#titles + 1] = questTitle(id) end end
+    for i, id in ipairs(pickIDs) do if i <= 5 then first[#first + 1] = questTitle(id) end end
     table.insert(out, at or (#out + 1), {id = 'gf-plan:road', kind = 'information', category = 'Questing',
         title = nextUp.kind == 'dungeon' and ('Next: ' .. nextUp.zone) or ('Next: quest in ' .. tostring(nextUp.zone)),
-        body = format('Road to 60: %s, about %s.%s%s%s', aheadText(nextUp), hours(nextUp.seconds),
+        body = format('Road to 60: %s, about %s.%s%s%s', aheadText(shown), hours(nextUp.seconds),
             #first > 0 and format('\nFirst pick up in %s: %s.', P.ZoneName({mapID = pick.city}), concat(first, ', ')) or '',
             #titles > 0 and ('\nPick up: ' .. concat(titles, ', ') .. '.') or '',
             nextUp.upgrades and nextUp.upgrades[1] and ('\n' .. nextUp.upgrades[1]) or ''),

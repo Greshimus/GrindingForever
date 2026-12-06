@@ -4003,6 +4003,8 @@ professionEvents:SetScript("OnUpdate",function(_,delta)
  professionElapsed=professionElapsed+delta
  if professionElapsed<.5 then return end
  elapsed=elapsed+professionElapsed;professionElapsed=0
+ -- No planning in combat (a 50-180 ms freeze mid-fight); leaving combat marks the plan dirty and it catches up then.
+ if ns.Forever.Call(InCombatLockdown)==true then return end
  local timed=elapsed>=30
  if professionDirty or P.dirty or N.GuidePlanTimeChanged()or timed and N.GuidePlanPositionChanged()then
   -- The pending resync rebuilds the same plan and also refreshes camp observations.
@@ -4843,10 +4845,24 @@ local frame=CreateFrame('Frame');local dirty=true;local waited=0;local started=f
 function E.HasPendingGuideResync()
  return started and dirty and ns.NormalUI and ns.NormalUI.root~=nil
 end
+-- Set by group, rest, combat, death and buff changes; checked out of combat against the plan's reminder rows.
+local reminderCheck=false
+-- RefreshGate.lua decides whether the event batch plans again ('plan'), only redraws the step list ('redraw'), or
+-- redraws now and plans once combat ends ('defer', through ProfessionGuide.dirty).
+local function gateDecision()
+ local gate,planner=ns.RefreshGate,ns.QuestPlan
+ if not gate then return'plan'end
+ local trip=planner and planner.journey and planner.journey.quests
+ return gate.Decide(gate.Signature(trip),call(InCombatLockdown)==true,planner and planner.bagRun~=nil)
+end
 local function refresh()
  if not started then return end
  E.ObserveCamp();E.ReadCampPOIs()
- if ns.NormalUI and ns.NormalUI.root then
+ local decision=gateDecision()
+ local ui=ns.NormalUI and ns.NormalUI.root and ns.NormalUI
+ if decision~='plan'and ui then ui.Refresh()end
+ if decision=='redraw'then return end
+ if decision=='plan'and ui then
   ns.NormalUI.Resync(true)
  else ns.ProfessionGuide.dirty=true end
 end
@@ -4938,12 +4954,12 @@ frame:SetScript('OnEvent',function(_,event,...)
  if event=='PLAYER_ENTERING_WORLD'then E.ClearPartyBags() end
  if event=='ADDON_LOADED'then local name=...;if name=='ForeverDungeonJournal'or name=='AtlasLootClassic'then E.RefreshCatalog();if ns.ForeverUI then ns.ForeverUI.SetPane(E.db.pane or'Recipes')end end;return end
  if event=='UNIT_AURA'then
-  if (...)=='player' and E.CheckEnhancementAuras()then ns.ProfessionGuide.dirty=true end
+  if (...)=='player' and E.CheckEnhancementAuras()then reminderCheck=true end
   return
  end
  if event=='PLAYER_REGEN_DISABLED'or event=='PLAYER_REGEN_ENABLED'or event=='PLAYER_UPDATE_RESTING'or
     event=='PLAYER_DEAD'or event=='PLAYER_ALIVE'or event=='PLAYER_UNGHOST'or event=='GROUP_ROSTER_UPDATE'then
-  ns.ProfessionGuide.dirty=true
+  reminderCheck=true
   return
  end
  if event=='UNIT_SPELLCAST_SUCCEEDED'then
@@ -5012,6 +5028,35 @@ SlashCmdList.GRINDINGFOREVERLIVE=function(message)
  else ns.UI.Showcase.Command(message)end
 end
 E.Initialize=initialize;E.Save=save
+-- Tell RefreshGate.lua which events queued a refresh; events the handler returns early from never reach it.
+do local onEvent=frame:GetScript('OnEvent')
+ frame:SetScript('OnEvent',function(self,event,...)
+  local before=dirty;dirty=false
+  onEvent(self,event,...)
+  if dirty and ns.RefreshGate then ns.RefreshGate.Note(event)end
+  dirty=dirty or before
+ end)
+end
+-- Plan again for a group, rest, combat, death or buff change only when the reminder rows it would show differ from the
+-- plan's. Working the reminders out reads a fresh snapshot, so the plan's own snapshot and party-bag mark are restored.
+local function remindersChanged()
+ local guide,gate=ns.ProfessionGuide,ns.RefreshGate
+ if not gate then return true end
+ local saved,bag=E.state,guide.partyBagReminder
+ local ok,now=pcall(E.EnhancementReminders,E.Snapshot())
+ E.state,guide.partyBagReminder=saved,bag
+ return not ok or gate.ReminderMark(now)~=gate.ReminderMark(guide.enhancementReminders)
+end
+do local checker,waitedCheck=CreateFrame('Frame'),0
+ checker:SetScript('OnUpdate',function(_,dt)
+  waitedCheck=waitedCheck+dt
+  if waitedCheck<.5 then return end;waitedCheck=0
+  if not started or not reminderCheck or call(InCombatLockdown)==true then return end
+  reminderCheck=false
+  if remindersChanged()then ns.ProfessionGuide.dirty=true
+  elseif ns.NormalUI and ns.NormalUI.root then ns.NormalUI.Refresh()end
+ end)
+end
 
 end)(ADDON,GF)
 -- GF_MODULE_END Runtime
@@ -11776,7 +11821,9 @@ local function dungeonQuestRows(d,zone,unfiltered)
   rows[#rows+1]={id=q.id,name=name,source=detail,quest=true,record=q}
  end
  for _,q in ipairs(d and d.quests or{})do add(q)end
- for _,q in ipairs(questsByArea[dungeonAreas[zone] or dungeonAreas[zone:match("^([^:]+):")]]or{})do add(q)end
+ -- A quest filed under the dungeon in the quest log joins too, unless it is a catalog-only record (e.g. 80325 The Mad
+ -- King: no start, no objectives, handed in at Orgrimmar); the dungeon's own list above is kept whole.
+ for _,q in ipairs(questsByArea[dungeonAreas[zone] or dungeonAreas[zone:match("^([^:]+):")]]or{})do if not q.catalogOnly then add(q)end end
  table.sort(rows,function(a,b)return a.name<b.name end)
  return rows
 end
