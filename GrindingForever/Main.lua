@@ -15556,6 +15556,66 @@ end
 end)(ADDON,GF)
 -- GF_FR_APPROVED_CLEANUP_20261121_END
 
+-- GF_FARM_TAB_OFFER_20261205_BEGIN
+-- Farming tab offer (farm routes ticket 05, owner-approved 2026-12-05):
+-- items no outdoor route can serve are no longer offered, Byproducts are
+-- selectable inside their sub-menus, and any character can track any route.
+;(function(...)
+local _,ns=ADDON,GF
+local R,F=ns.MaterialRoutes,ns.FarmingPlanner
+if not(R and F and R.IsSelectableMaterial and R.IsCatalogueOffering)then return end
+local read=ns.Forever.Call
+local removed={
+ -- dungeon-only
+ [12735]=true,[12607]=true,[12753]=true,[13180]=true,[18240]=true,
+ [215430]=true,[273125]=true,[273127]=true,[273129]=true,[273131]=true,
+ -- elite-only
+ [21024]=true,[12809]=true,[15417]=true,[8152]=true,
+ -- almost no spawns
+ [5373]=true,[3182]=true,[7191]=true,[12804]=true,[248821]=true,
+ -- Power Crystals: four colours share the same 32 spots
+ [11184]=true,[11185]=true,[11186]=true,[11188]=true,
+}
+R.FarmTabRemovedIDs=removed
+local function idOf(value)return type(value)=='table'and value.id or value end
+local offering=R.IsFarmOffering
+R.IsFarmOffering=function(value)return not removed[idOf(value)]and offering(value)==true end
+R.IsSelectableMaterial=function(value)
+ local id=idOf(value);return R.IsFarmOffering(id)and R.IsCatalogueOffering(id)
+end
+R.IsPickerOffering=R.IsSelectableMaterial
+R.IsInformationalYield=function()return false end
+R.InformationalYieldNote=function()end
+local levelNote=R.FarmLevelNote
+R.FarmLevelNote=function(m,values)
+ local note=levelNote(m,values)
+ return type(note)=='string'and(note:gsub('\n?Previous exact target%. Click its selected icon to remove it%.',''))or note
+end
+local function unavailable(id)
+ local A=ns.Availability
+ if A and type(A.IsItemAvailable)=='function'then return A.IsItemAvailable(id)==false end
+ return id==239016
+end
+-- No skill or tool check: a player may guide a friend who has the profession.
+R.ValidateStartMaterials=function(materials,choice,snapshotFresh)
+ if #materials==0 then return false,'Select at least one resource.'end
+ if #materials>4 then return false,'Max 4 materials per route.'end
+ for _,m in ipairs(materials)do
+  if unavailable(m.id)then return false,'This material is temporarily unavailable. Remove it from the selection.'end
+  if not R.IsSelectableMaterial(m)then return false,'This material is no longer offered in Farming Routes. Remove it from the selection.'end
+ end
+ if read(IsInInstance)then return false,'Use an outdoor farming route.'end
+ local E=ns.Forever
+ if not snapshotFresh and E.Snapshot then E.Snapshot()end
+ local position=read(ns.Retail and ns.Retail.Client and ns.Retail.Client.PlayerPosition)
+ if type(position)~='table'or position.status~='available'or type(position.mapID)~='number'then return false,'Outdoor position unavailable.'end
+ local ranks={}
+ for _,m in ipairs(materials)do ranks[m.id]=(m.kind~='Cloth'and read(F.Skill,m.kind))or 0 end
+ return true,ranks
+end
+end)(ADDON,GF)
+-- GF_FARM_TAB_OFFER_20261205_END
+
 -- GF_UI_APPROVED_CLEANUP_20261121_BEGIN
 ;(function(_,ns)
 local E,N,W=ns.Forever,ns.NormalUI,ns.WindowWorkflow
