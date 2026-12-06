@@ -15,7 +15,7 @@ G.light = {
 -- QuestPlan's LOW_BAG_SLOTS: at or under this many free spaces the plan weighs a bag trip.
 G.LOW_BAG_SLOTS = 4
 
-local type, tostring, ipairs, sort, concat, min = type, tostring, ipairs, table.sort, table.concat, math.min
+local type, tostring, ipairs, pairs, sort, concat, min = type, tostring, ipairs, pairs, table.sort, table.concat, math.min
 local function call(fn, ...)
     local E = ns.Forever
     if E and E.Call then return E.Call(fn, ...) end
@@ -95,6 +95,47 @@ end
 function G.ReminderMark(reminders)
     if type(reminders) ~= 'table' then return '' end
     return (reminders.food and 'F' or '-') .. (reminders.camp and 'C' or '-') .. tostring(reminders.sleep or '-')
+end
+-- Walking about. The plan loop used to work the whole plan out again every 30 seconds once the character had moved at
+-- all (a 0.1-0.6 s freeze every half minute while travelling). Within this many yards of where the plan was made,
+-- the step list is only redrawn; past it, or on another map, the plan is worked out again.
+G.REPLAN_YARDS = 300
+-- 'same' (not moved), 'near' (redraw only) or 'far' (plan). distance(a, b) gives yards, or nil when they can't be
+-- compared (another continent, no position).
+function G.Moved(from, to, distance)
+    if not from or not to then return (from == nil and to == nil) and 'same' or 'far' end
+    if from.mapID ~= to.mapID then return 'far' end
+    if from.x == to.x and from.y == to.y then return 'same' end
+    local yards = distance and distance(from, to)
+    if type(yards) ~= 'number' then return 'far' end
+    return yards >= G.REPLAN_YARDS and 'far' or 'near'
+end
+-- The recipe-vendor check (every 2 s while moving) works out every buyable recipe's vendors from scratch, about 20 ms.
+-- Its answer only changes when some vendor crosses one of the distances it tests (the 650-yard search radius, the
+-- 150-yard "nearby" mark, the 900 yards that release a skipped vendor). Margin is how far the character can walk
+-- before any vendor in yards ({[vendor] = yards or false}) could cross any of edges; until then the check can be skipped.
+-- With within, two vendors both inside that distance could also swap which is nearer (the step names the nearest), so
+-- the margin is also at most half the gap between any two of them. Vendors at exactly the same distance are taken as
+-- the same spot (one vendor listed under several recipes).
+function G.Margin(yards, edges, within)
+    local margin = math.huge
+    local inside = {}
+    for _, d in pairs(yards or {}) do
+        if type(d) == 'number' then
+            for _, edge in ipairs(edges) do
+                local gap = d - edge
+                if gap < 0 then gap = -gap end
+                if gap < margin then margin = gap end
+            end
+            if within and d <= within then inside[#inside + 1] = d end
+        end
+    end
+    sort(inside)
+    for i = 2, #inside do
+        local half = (inside[i] - inside[i - 1]) / 2
+        if half > 0 and half < margin then margin = half end
+    end
+    return margin
 end
 -- Back to the starting state (tests, and a fresh login).
 function G.Reset()

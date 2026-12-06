@@ -1144,12 +1144,14 @@ function E.DropLines(npcID)
 end
 local P={steps={},skills={},book={},active=true,character={level=1}};ns.ProfessionGuide=P
 local function refreshSkippedRecipeVendors(position,distances)
- for _,entry in pairs(E.db and E.db.recipeDeferred or {})do
+ local still={}
+ for key,entry in pairs(E.db and E.db.recipeDeferred or {})do
   if not entry.left then
    local yards=E.RecipeVendorDistance(position,entry.position,distances)
-   if yards and yards>900 then entry.left=true end
+   if yards and yards>900 then entry.left=true else still[key]=yards or false end
   end
  end
+ return still
 end
 function P.RecipeOpportunities(state,sharedDistances)
  local rows,signature,distances={},{},sharedDistances or{}
@@ -1170,12 +1172,20 @@ function E.CheckRecipeVendorPosition()
  local position=E.CurrentPosition()
  local previous=P.recipeVendorPosition
  if not position or previous and previous.mapID==position.mapID and previous.x==position.x and previous.y==position.y then return false end
+ -- No vendor can have crossed a tested distance until the character walks past the margin (RefreshGate.Margin).
+ local gate=ns.RefreshGate
+ if P.recipeVendorMargin and previous and previous.mapID==position.mapID then
+  local walked=E.Distance(previous,position)
+  if walked and walked<P.recipeVendorMargin then return false end
+ end
  P.recipeVendorPosition=position
  local distances={}
- refreshSkippedRecipeVendors(position,distances)
+ local skipped=refreshSkippedRecipeVendors(position,distances)
  local moved={};for key,value in pairs(state)do moved[key]=value end
  moved.position=position
  local _,signature=P.RecipeOpportunities(moved,distances)
+ P.recipeVendorMargin=gate and gate.Margin and
+  math.min(gate.Margin(distances,{E.RecipeVendorRadius,150},E.RecipeVendorRadius),gate.Margin(skipped,{900}))or nil
  return signature~=P.recipeVendorSignature
 end
 function P.ReadSkills()local s=E.Snapshot();P.skills=s.skills;P.character=s;return P.skills end
@@ -1196,7 +1206,7 @@ function P.BuildSteps()
   if not untilTime or now>untilTime then rows[#rows+1]=row end
  end
  local purchases,signature=P.RecipeOpportunities(s)
- P.recipeVendorPosition,P.recipeVendorSignature=s.position,signature
+ P.recipeVendorPosition,P.recipeVendorSignature,P.recipeVendorMargin=s.position,signature,nil
  for _,opportunity in ipairs(purchases)do rows[#rows+1]=opportunity end
  local camp=E.CampPlan(s)
  local campDeferred=camp and E.StepDeferredUntil(camp.id,false)
@@ -3979,12 +3989,17 @@ end
 function N.GuidePlanTimeChanged()
  return planDeadline~=nil and ns.Forever.Time()>planDeadline
 end
-function N.GuidePlanPositionChanged()
- if not planRecorded then return true end
+-- 'same', 'near' (moved a little: redraw only) or 'far' (another map, indoors/outdoors, or RefreshGate.REPLAN_YARDS).
+function N.GuidePlanMoved()
+ if not planRecorded then return 'far' end
  local E=ns.Forever;local p=E.CurrentPosition()
- return (p~=nil)~=(planPosition~=nil)or p and(p.mapID~=planPosition.mapID or p.x~=planPosition.x or p.y~=planPosition.y)
-  or E.Call(IsIndoors)~=planIndoors
+ if E.Call(IsIndoors)~=planIndoors then return 'far' end
+ local gate=ns.RefreshGate
+ if gate and gate.Moved then return gate.Moved(planPosition,p,E.Distance)end
+ local changed=(p~=nil)~=(planPosition~=nil)or p and(p.mapID~=planPosition.mapID or p.x~=planPosition.x or p.y~=planPosition.y)
+ return changed and 'far' or 'same'
 end
+function N.GuidePlanPositionChanged()return N.GuidePlanMoved()=='far'end
 function N.RefreshGuidePlan()
  return ns.Forever.WithSnapshot(function()P.Refresh();session:Reconcile();N.Refresh(true)end)
 end
@@ -4006,10 +4021,15 @@ professionEvents:SetScript("OnUpdate",function(_,delta)
  -- No planning in combat (a 50-180 ms freeze mid-fight); leaving combat marks the plan dirty and it catches up then.
  if ns.Forever.Call(InCombatLockdown)==true then return end
  local timed=elapsed>=30
- if professionDirty or P.dirty or N.GuidePlanTimeChanged()or timed and N.GuidePlanPositionChanged()then
+ local moved=timed and N.GuidePlanMoved()
+ if professionDirty or P.dirty or N.GuidePlanTimeChanged()or moved=='far'then
   -- The pending resync rebuilds the same plan and also refreshes camp observations.
   if not ns.Forever.HasPendingGuideResync() then N.RefreshGuidePlan() end
- elseif timed then elapsed=0 end
+ elseif timed then elapsed=0
+  -- A short walk keeps the plan; the list is redrawn so its distances follow the character.
+  local ui=moved=='near'and ns.NormalUI and ns.NormalUI.root and ns.NormalUI
+  if ui then ui.Refresh()end
+ end
 end)
 
 ns.RegisterMessage("GF_LOGIN",function()P.Refresh();session:Reconcile();N.Refresh()end)
