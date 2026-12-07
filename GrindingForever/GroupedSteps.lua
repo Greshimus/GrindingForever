@@ -875,7 +875,35 @@ local function routeRows(rows, state, current)
  return output
 end
 
+-- A Gathering trip under way (GatheringTrips.lua, farm routes ticket 13): one card, "Gathering trip", with one section
+-- headed "Gathering trip · <route>" and the goal and progress under it ("Herbalism 72/100"), then its rows (trainer, go
+-- to the route, gather round it, back to the Hub) where the planner put them.
+local function gatheringCard(rows, state)
+ local trips = ns.GatheringTrips
+ local trip = trips and trips.Card and trips.Card(state)
+ if not trip then return rows end
+ local out, actions, at = {}, {}, nil
+ for _, row in ipairs(rows) do
+  if type(row) == 'table' and row._gathering then
+   at = at or #out + 1
+   actions[#actions+1] = {id=row.id, title=row.title, detail=row.detail, row=row, state='ready', destination=row.destination}
+  else
+   out[#out+1] = row
+  end
+ end
+ if not at then return rows end
+ local parent = {id='quest-route:gathering:'..trip.key, kind='objective', category='Gathering', questStep=true, title=trip.title,
+  areaTask=false, routeGroup={sections={{kind='field', name=trip.heading, note=trip.progress, actions=actions}}}}
+ applyActive(parent, actions[1])
+ table.insert(out, at, parent)
+ return out
+end
+
+local routeGroups
 function Steps.RouteGroups(rows, state)
+ return gatheringCard(routeGroups(rows, state), state)
+end
+function routeGroups(rows, state)
  local view = N.model and N.model.view
  if not state or not state.position or state.questLogAvailable == false or (view and view ~= 'All' and view ~= 'Questing')
   or E.db and E.db.journey == 'Completionist' and not (ns.RingPlan and ns.RingPlan.Completionist(state)) then return rows end

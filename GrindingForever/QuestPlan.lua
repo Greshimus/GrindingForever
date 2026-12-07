@@ -18,7 +18,7 @@ local WAIT_SECONDS, RIDE_SECONDS, UNREACHABLE = 150, 150, 3600
 local KEEP_FIRST, KEEP_BLOCK, HOME_ZONE, CROSS_SEA = 1.15, 1.25, 1.3, 3
 local MAX_STOPS = 40
 local SMALL_TRIP_SECONDS, MOVE_GAIN_SECONDS, MAX_FIT_BLOCKS = 600, 30, 10 -- a trip this short fits in on the way
-local MUST_DO = {'localQuestTurnIn', 'localQuestPickup', 'starterTurnIn', 'localCampIntro', 'dungeonPrep', 'urgentBags', 'questStarterItem', 'planPace'}
+local MUST_DO = {'localQuestTurnIn', 'localQuestPickup', 'starterTurnIn', 'localCampIntro', 'dungeonPrep', 'urgentBags', 'questStarterItem'}
 
 local MAX_PLANNED = 120
 
@@ -2375,25 +2375,15 @@ function P.ReminderText(r)
         r.name, r.quests, r.quests == 1 and 'is' or 'are', r.hi)
 end
 
--- Profession pickups that keep a profession on pace are must-do: a recipe to buy on the way, and gathering on the trip
--- under way (instead of a farming trip later).
-local function onRoute(dest, s)
-    if type(dest) ~= 'table' or not num(dest.mapID) then return false end
-    local j = P.journey
-    return dest.mapID == (s.position and s.position.mapID) or j ~= nil and (dest.mapID == j.first or dest.mapID == j.second)
-end
--- Other recipe purchases are not steps (owner, 2026-12-02, seven "Buy ..." steps in Booty Bay): the nearby ones show as the
+-- Recipe purchases are not steps (owner, 2026-12-02, seven "Buy ..." steps in Booty Bay): the nearby ones show as the
 -- "Recipe vendor nearby" line on the current step (P.recipesNearby, read by Main.lua), and Recipe Sources lists them all.
-local function pacePickups(out, s, behind)
+-- No recipe is a step for keeping a profession on pace either, and there is no "Gather on this trip" step: Wayside nodes
+-- and Gathering trips (GatheringTrips.lua) do that job (farm routes ticket 13).
+local function recipeRows(out)
     local promoted, kept, nearby = false, {}, {}
     for _, row in ipairs(out) do
         local r = type(row) == 'table' and row.kind == 'recipe' and type(row.recipe) == 'table' and row.recipe
-        local by = r and behind[r.profession]
-        if by and onRoute(row.destination, s) then
-            row.planPace, row._priority, promoted = true, max(row._priority or 0, 1150), true
-            setReason(row, {format('Plan: keeps %s on pace (%d behind): pick it up on the way.', r.profession, by)})
-            kept[#kept + 1] = row
-        elseif r then
+        if r then
             if row.nearbyRecipeVendor then nearby[#nearby + 1] = row end
             promoted = true
         else
@@ -2404,27 +2394,8 @@ local function pacePickups(out, s, behind)
     P.recipesNearby = nearby[1] and nearby or nil
     return promoted
 end
--- Gathering on this trip: a goal of materials counted from what was in the bags when it was set. Done when reached (a new
--- goal starts with the next trip) or once the profession is back on pace.
-local function gatherRow(catch)
-    if not E.db then return nil end
-    if not catch or not catch.item then E.db.planGather = nil return nil end
-    local count = C_Item and C_Item.GetItemCount or GetItemCount
-    local have = num(call(count, catch.item)) or 0
-    local trip = P.journey and P.journey.first
-    local g = E.db.planGather
-    if type(g) ~= 'table' or g.item ~= catch.item or (have >= (num(g.goal) or 0) and g.trip ~= trip) then
-        g = {item = catch.item, goal = have + catch.need, trip = trip}
-        E.db.planGather = g
-    end
-    if have >= g.goal then return nil end
-    local row = catch.row
-    row.title = format('Gather on this trip: %d %s', g.goal - have, catch.material)
-    row.planPace = true
-    return row
-end
 
-S1.sortOut, S1.abandonRow, S1.pacePickups, S1.gatherRow, S1.awaitingRows = sortOut, abandonRow, pacePickups, gatherRow, awaitingRows
+S1.sortOut, S1.abandonRow, S1.recipeRows, S1.awaitingRows = sortOut, abandonRow, recipeRows, awaitingRows
 end
 
 -- ---------------------------------------------------------------- Stage 2: the order holds until a decision point
@@ -2604,14 +2575,15 @@ function P.Apply(out, s)
     if ns.RingPlan then ns.RingPlan.ClassPickups(out, s) end
     -- A ticked, live Holiday's current Leg goes first, from the next Hub (holiday rings ticket 05).
     if ns.RingPlan then ns.RingPlan.HolidayRows(out, s) end
+    -- A Gathering trip carries on, ends (back to the ring at the nearest Hub) or starts at a Hub (farm routes ticket 13).
+    if ns.GatheringTrips then ns.GatheringTrips.Update(s) end
     -- A hand-in step GF has no spot for says so (or names the NPC) instead of staying blank.
     for _, row in ipairs(out) do
         if type(row) == 'table' and row.kind == 'turnin' and type(row.quest) == 'number' and type(row.destination) ~= 'table' then
             setReason(row, {P.HandInText(row.quest)})
         end
     end
-    local behind = P.BehindProfessions(s.skills, num(s.level) or 1)
-    local promoted = S1.pacePickups(out, s, behind)
+    local promoted = S1.recipeRows(out)
     -- Pickups nearby for somewhere else leave the top to the steps that stay there (the trip fills in after those).
     local top, rest, demoted = {}, {}, false
     for _, row in ipairs(out) do
@@ -2700,7 +2672,6 @@ function P.Apply(out, s)
     if firstBlock and firstBlock.last then inn, innSeconds = P.StoppingPoint(firstBlock.last, s, plan.speed) end
     plan.stop = inn and innSeconds and {inn = inn, seconds = innSeconds} or nil
     plan.farm = P.FarmPlan(s, pace, plan)
-    plan.catchUp = P.CatchUpPlan(s)
     plan.upgradeCraft = P.CraftUpgrade(s)
     plan.weapon = P.WeaponTraining(s, plan)
     annotate(plan)
@@ -2769,15 +2740,9 @@ function P.Apply(out, s)
     if plan.farm and not dismissed('gf-plan:farm') then after[#after + 1] = plan.farm.row end
     local abandon = S1.abandonRow(P.left)
     if abandon then after[#after + 1] = abandon end
-    -- Gathering to stay on pace: the last step of the trip under way, before leaving its zone (or now, with no trip).
-    local gather = plan.catchUp and not dismissed(plan.catchUp.row.id) and S1.gatherRow(plan.catchUp) or nil
-    if not plan.catchUp then S1.gatherRow(nil) end
-    if gather and firstBlock and not (gather.destination and gather.destination.mapID == firstBlock.mapID) then
-        gather.destination = P.Spot(firstBlock.last, firstBlock.zone)
-    end
     -- The loop under way ends back at its hub (Stage 2).
     local returnRow = S2.returnRow(firstBlock, s)
-    if gather or returnRow or #after > 0 then
+    if returnRow or #after > 0 then
         -- Sent home mid-Petal (bags nearly full, gear nearly broken): the return comes first.
         local early = returnRow and returnRow.ringHome
         local lastRow = firstBlock and firstBlock.route[early and 1 or #firstBlock.route] and firstBlock.route[early and 1 or #firstBlock.route].row
@@ -2786,16 +2751,16 @@ function P.Apply(out, s)
             if lastRow and row == lastRow then pos = early and i or i + 1 break end
         end
         pos = pos or at
-        for _, row in ipairs({gather or false, returnRow or false}) do
-            if row then
-                table.insert(out, pos, row)
-                pos = pos + 1
-            end
+        if returnRow then
+            table.insert(out, pos, returnRow)
+            pos = pos + 1
         end
         for k, row in ipairs(after) do table.insert(out, pos + k - 1, row) end
     end
     -- A dungeon's own quests waiting for the run: one line each, under Later.
     for _, row in ipairs(S1.awaitingRows(P.awaiting)) do out[#out + 1] = row end
+    -- A Gathering trip under way: its rows just before the ring's own (GatheringTrips.lua, farm routes ticket 13).
+    if ns.GatheringTrips then ns.GatheringTrips.Insert(out, plan, s, at) end
     P.StartingStep(s, out)
     markTrips(out, plan, after)
     -- Every plan step names its destination (a step added later without one would break the guide arrow's text).
@@ -2999,10 +2964,10 @@ end
 
 -- ---------------------------------------------------------------- professions behind pace, craft upgrades
 -- A profession 15+ points behind its pace: crafting professions may plan a craft before its materials are at hand
--- (GF's craft planner in Main.lua asks QuestGathering.BehindPace), gathering professions get a must-do gathering goal on
--- the trip under way (Stage 1: never a farming trip later). A known recipe whose product is a gear upgrade becomes a step
--- of its own (gear beats XP).
-local CATCH_UP_BEHIND, CATCH_MIN, CATCH_MAX, POINTS_PER_GATHER, GATHER_GOAL = 15, 15, 60, 0.8, 20
+-- (GF's craft planner in Main.lua asks QuestGathering.BehindPace). Gathering professions are Wayside nodes' and
+-- Gathering trips' job (GatheringTrips.lua, farm routes ticket 13). A known recipe whose product is a gear upgrade
+-- becomes a step of its own (gear beats XP).
+local CATCH_UP_BEHIND = 15
 local GATHERING = {Herbalism = true, Mining = true, Skinning = true}
 local GEAR_UPGRADE = 0.15
 function P.BehindProfessions(skills, level)
@@ -3024,42 +2989,6 @@ if type(gathering) == 'table' then
         for name in pairs(GATHERING) do behind[name] = nil end
         return behind
     end
-end
--- Where to gather a material: GF's own farming route for it, when it has one near enough.
-local function gatherSpot(item)
-    local routes = ns.MaterialRoutes
-    local m = routes and routes.byID and routes.byID[item]
-    if not (m and routes.Recommend) then return nil end
-    local ok, best = pcall(routes.Recommend, m)
-    local ref = ok and type(best) == 'table' and best.reference
-    local point = ref and ref.points and ref.points[best.start or 1]
-    if type(point) == 'table' and best.mapID then return {mapID = best.mapID, x = point[1], y = point[2], zone = ref.zone} end
-end
--- The gathering profession furthest behind its pace: a session gathering at the character's own skill.
-function P.CatchUpPlan(s)
-    local level = num(s.level) or 1
-    local best, gap
-    for name, by in pairs(P.BehindProfessions(s.skills, level)) do
-        if GATHERING[name] and (not gap or by > gap) then best, gap = name, by end
-    end
-    if not best then return nil end
-    local rank = num(s.skills[best].rank)
-    local m
-    for _, band in ipairs(MATERIALS[best] or EMPTY) do if rank >= band[1] then m = band end end
-    if not m then return nil end
-    local perHour = best == 'Skinning' and 3600 / (P.KillSeconds() * FARM_KILL_FACTOR) * FARM_BEAST_SHARE or FARM_GATHERS[best]
-    local minutes = max(CATCH_MIN, min(CATCH_MAX, gap / (perHour * POINTS_PER_GATHER / 60)))
-    minutes = floor(minutes / 5 + 0.5) * 5
-    local material = itemName(m[2], best == 'Mining' and 'ore' or best == 'Skinning' and 'leather' or 'herbs')
-    local how = best == 'Skinning' and format('skinning beasts up to level %d (%s)', max(10, floor(rank / 5)), material)
-        or format('%s %s and nodes near your skill', best == 'Mining' and 'mining' or 'gathering', material)
-    local where = gatherSpot(m[2])
-    local need = min(GATHER_GOAL, math.ceil(gap / POINTS_PER_GATHER * m[3]))
-    local text = format('%s is %d behind its pace (%d; pace %d). Pick up %s as you quest here (about %d minutes of %s in all), so it never needs a farming trip later%s.',
-        best, gap, rank, rank + gap, material, minutes, how, where and where.zone and (' (GF\'s farming route in ' .. where.zone .. ' if you want more)') or '')
-    return {name = best, minutes = minutes, text = text, item = m[2], need = need, material = material,
-        row = {id = 'gf-plan:catchup:' .. best, kind = 'information', category = 'Gathering', title = format('Gather on this trip: %d %s', need, material),
-            body = text, destination = P.Spot(where, best .. ' route'), planCatchUp = true, questStep = false}}
 end
 -- The best gear upgrade among recipes the character knows (cached until the recipe snapshot or level changes).
 function P.CraftUpgrade(s)
@@ -3408,7 +3337,6 @@ function P.ReportSections()
     if #profs > 0 then say('Professions', 'Professions: ' .. concat(profs, '; ') .. '.', concat(profs, '\n')) end
     local note = P.ProfessionNote(s, plan.level)
     if note then say('Professions', '  ' .. (note:gsub('^Plan: ', ''))) end
-    if plan.catchUp then say('Professions', 'Gather on this trip: ' .. plan.catchUp.text, plan.catchUp.text) end
     for name, by in pairs(P.BehindProfessions(s.skills, plan.level)) do
         if not GATHERING[name] then
             say('Professions', format('Catch up: %s is %d behind its pace; GF may list a craft before you have its materials (the tracker shows what is missing).', name, by))

@@ -52,6 +52,9 @@ end
 
 local function passesAll(line, picks)
     local yields = "," .. (match(line, ";([^;]*);[%d,]*;%d+$") or "") .. ","
+-- Gathering trips (GatheringTrips.lua) read every route of a kind.
+Lookup.Decode = decode
+
     for i = 1, #picks do
         if not find(yields, "," .. picks[i] .. ":", 1, true) then return false end
     end

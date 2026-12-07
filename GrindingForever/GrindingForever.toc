@@ -101,6 +101,7 @@ QuestPlan.lua
 ZoneRings.lua
 ClassChains.lua
 RingPlan.lua
+GatheringTrips.lua
 WaysideNodes.lua
 QuestRoadmap.lua
 QuestMap.lua
