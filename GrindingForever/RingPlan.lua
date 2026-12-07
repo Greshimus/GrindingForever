@@ -1454,8 +1454,9 @@ end
 -- order (the Leg on the player's continent first, else the ring's order), with one heading and progress on the card
 -- ("Lunar Festival · Kalimdor · 23/41 Elders"). Doable: not done (the game's quest-completed flags), the quest's level
 -- met, live; a repeatable quest (Faire prizes, decks) only with every item it asks for in the bags. Unticked, ended or
--- with nothing doable left, it lets go at once and the plan goes on. Two live at once: the options page's order (the
--- rarest-first order is holiday rings ticket 07).
+-- with nothing doable left, it lets go at once and the plan goes on. Several live at once (ticket 07): the rarest first,
+-- yearly Holidays (the one ending sooner first), then Scourge Invasion, the Darkmoon Faire and the Fishing Extravaganza;
+-- they run back to back, and it is ahead of Critical quests and Gathering trips (its trip goes first in the plan).
 -- Going back (ticket 06): starting at a Hub saves a Return point (that Hub and the Petal the ring was about to do); when
 -- the Holiday is over the plan goes straight back there, with a flight row when flying is quicker on the same continent.
 -- Nowhere else (ticket 08): a holiday quest is a step only as one of the current Leg's rows.
@@ -1465,6 +1466,8 @@ local FAIRE_SITE = {elwynn = 1429, mulgore = 1412}
 local IS_FAIRE_SITE = {}
 for _, map in pairs(FAIRE_SITE) do IS_FAIRE_SITE[map] = true end
 local PROGRESS_UNIT = {['Lunar Festival'] = 'Elders'}
+-- How rarely each event comes (ticket 07): every other Holiday is yearly (1).
+local RARITY = {['Scourge Invasion'] = 2, [FAIRE] = 3, ['Stranglethorn Fishing Extravaganza'] = 4}
 local FAIRE_PROOF_SECONDS = 7 * 24 * 3600
 -- The calendar's Darkmoon Faire entries (Main.lua's holidayIDs).
 local FAIRE_EVENTS = {[1] = true, [263] = true, [264] = true, [374] = true, [375] = true}
@@ -1601,12 +1604,32 @@ local function progress(name, leg, s)
     if total == 0 then return nil end
     return format('%d/%d %s', done, total, PROGRESS_UNIT[name] or 'quests')
 end
+-- The Holidays, rarest first (ticket 07): yearly ones by when they end (Main.lua's Q.HolidayEnds from the calendar;
+-- unknown last), then Scourge Invasion, the Darkmoon Faire and the Fishing Extravaganza; ties keep the options order.
+function R.HolidayOrder()
+    local list = ns.HolidayQuestData
+    local Q = ns.ForeverQuestPlanner
+    local get = Q and Q.HolidayEnds
+    local names, at, ends = {}, {}, {}
+    for i, name in ipairs(list and list.order or NONE) do
+        names[i], at[name] = name, i
+        local ok, t = false, nil
+        if get then ok, t = pcall(get, name) end
+        ends[name] = ok and tonumber(t) or huge
+    end
+    sort(names, function(a, b)
+        local ra, rb = RARITY[a] or 1, RARITY[b] or 1
+        if ra ~= rb then return ra < rb end
+        if ra == 1 and ends[a] ~= ends[b] then return ends[a] < ends[b] end
+        return at[a] < at[b]
+    end)
+    return names
+end
 -- The Holiday to do now, or nil: {name, leg, work = the Leg's doable work in order, heading}.
 function R.HolidayNow(s)
-    local list = ns.HolidayQuestData
     if type(s) ~= 'table' or not s.faction then return nil end
     local here = type(s.position) == 'table' and E.World(s.position.mapID, s.position.x, s.position.y)
-    for _, name in ipairs(list and list.order or NONE) do
+    for _, name in ipairs(R.HolidayOrder()) do
         local ring = ticked(name) and holidayLive(name) and ringFor(name, s)
         if ring then
             local pick, pickWork

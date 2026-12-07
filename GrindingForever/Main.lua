@@ -5152,17 +5152,23 @@ local holidayIDs={
  [374]="Darkmoon Faire",
  [375]="Darkmoon Faire",
 }
-local season={open={}}
+local season={open={},ends={}}
 local function calendarNumber(v)
  if E.Public(v) and type(v)=='number' then return v end
 end
 local function calendarTable(v)
  return E.Public(v) and type(v)=='table'
 end
+-- A calendar time as one number that sorts like the time itself (minutes, months counted as 31 days).
+local function calendarStamp(t)
+ local y,m,d=calendarNumber(t.year),calendarNumber(t.month),calendarNumber(t.monthDay)
+ if not(y and m and d) then return nil end
+ return (((y*12+m)*31+d)*24+(calendarNumber(t.hour) or 0))*60+(calendarNumber(t.minute) or 0)
+end
 local function activeHolidays()
  local tick=E.Time()
  if season.checked and tick-season.checked<10 then return season.open end
- season.checked=tick;season.open={}
+ season.checked=tick;season.open={};season.ends={}
  local calendar,clock=C_Calendar,C_DateAndTime
  if not calendar or not clock then return season.open end
  local now=E.Call(clock.GetCurrentCalendarTime)
@@ -5186,11 +5192,21 @@ local function activeHolidays()
     -- CompareCalendarTime is positive when its second argument is later.
     local begins=calendarNumber(E.Call(clock.CompareCalendarTime,first,now))
     local ends=calendarNumber(E.Call(clock.CompareCalendarTime,now,last))
-    if begins and begins>=0 and ends and ends>0 then season.open[name]=true end
+    if begins and begins>=0 and ends and ends>0 then
+     season.open[name]=true
+     local stamp=calendarStamp(last)
+     if stamp and(not season.ends[name] or stamp<season.ends[name]) then season.ends[name]=stamp end
+    end
    end
   end
  end
  return season.open
+end
+-- When a live holiday ends, as a number that sorts like the time (nil when the calendar doesn't show it): the Holiday
+-- ending sooner goes first (RingPlan.lua, holiday rings ticket 07).
+function Q.HolidayEnds(name)
+ activeHolidays()
+ return season.ends[name]
 end
 local function liveSeasonal(id)
  -- An open conversation can prove availability even with no usable calendar.
