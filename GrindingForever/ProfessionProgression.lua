@@ -487,6 +487,38 @@ local function professionRank(state, profession)
     return base,base,known and number(known.cap,1)
 end
 
+-- Where a recipe stands for this character right now, or nil for a profession the character
+-- does not know or a recipe without skill bands. kind: 'red' (needs more skill), 'capped'
+-- (rank cap reached, next rank untrained), 'orange', 'yellow', 'green' or 'gray'.
+Progression.DifficultyColors={orange='ff8040',yellow='ffff00',green='40bf40',gray='808080',capped='808080',red='ff2020'}
+function Progression.Standing(recipe, state)
+    if type(recipe)~='table' or type(recipe.profession)~='string' then return end
+    if not state then state=ns.Forever and ns.Forever.state end
+    local base,rank,cap=professionRank(state,recipe.profession)
+    if not base or base<1 or not rank then return end
+    local required=number(recipe.requiredSkill,1) or number(recipe.skill,1)
+    if required and rank<required then return {kind='red',required=required,rank=rank} end
+    if cap and base>=cap then return {kind='capped',chance=0,required=required,rank=rank} end
+    local threshold=Progression.Thresholds(recipe)
+    if not threshold then return end
+    local chance=Progression.SkillChance(threshold,math.max(rank,threshold.orange))
+    if not chance then return end
+    local kind=chance<=0 and 'gray' or rank<threshold.yellow and 'orange'
+        or rank<(number(threshold.green,0) or threshold.gray) and 'yellow' or 'green'
+    return {kind=kind,chance=chance,required=required,rank=rank}
+end
+
+-- The standing as short text ("73% skill-up"), colored in the game's difficulty color.
+function Progression.StandingText(standing)
+    if type(standing)~='table' then return end
+    local text
+    if standing.kind=='red' then text='Learn at '..standing.required..' (you: '..standing.rank..')'
+    elseif standing.kind=='capped' then text='No skill-up until you train the next rank'
+    elseif standing.kind=='gray' then text='No skill-up (gray)'
+    else text=math.floor(standing.chance*100+.5)..'% skill-up' end
+    return text,Progression.DifficultyColors[standing.kind]
+end
+
 function Progression.IsRankUnlock(recipe, itemID)
     local data=ns.ProfessionLevelingData
     local training=data and data.Training and data.Training[recipe.profession]
@@ -618,8 +650,39 @@ local function reagentPrice(itemID, state)
         market=number(read(TSM_API.GetCustomPriceValue,'first(DBRecent, DBMinBuyout, DBMarket)','i:'..itemID),1)
         if market then marketSource='TradeSkillMaster cache' end
     end
+    if not api and not TSM_API then market,marketSource,marketAge=Progression.SavedAuctionPrice(itemID) end
     if market and (not cheapest or market<cheapest) then cheapest,source,ageDays=market,marketSource,marketAge end
     return cheapest,source,ageDays
+end
+
+-- The lowest buyout GF saw for an item at the auction house in the last two weeks (QuestPlan saves
+-- these while the player browses). Used only when no auction addon supplies prices.
+local AUCTION_DAYS=14
+function Progression.SavedAuctionPrice(itemID)
+    local E=ns.Forever
+    local prices=E and type(E.db)=='table' and type(E.db.auctionPrices)=='table' and E.db.auctionPrices
+    local seen=prices and prices[itemID]
+    local price=type(seen)=='table' and number(seen.p,1)
+    if not price then return end
+    local now=number(read(time),0)
+    local age=now and number(seen.t,0) and (now-seen.t)/86400
+    if age and age>AUCTION_DAYS then return end
+    return price,'GF auction prices',age
+end
+
+-- What a crafted item fetches: the auction price less the 5% cut when one is known, else its vendor sell price.
+function Progression.ItemValue(itemID)
+    if not number(itemID,1) then return end
+    local market
+    local api=Auctionator and Auctionator.API and Auctionator.API.v1
+    if api then market=number(read(api.GetAuctionPriceByItemID,'GrindingForever',itemID),1)
+    elseif TSM_API then market=number(read(TSM_API.GetCustomPriceValue,'first(DBRecent, DBMinBuyout, DBMarket)','i:'..itemID),1)
+    else market=Progression.SavedAuctionPrice(itemID) end
+    if market then return market*0.95,'auction' end
+    local getInfo=C_Item and C_Item.GetItemInfo or GetItemInfo
+    local info=type(getInfo)=='function' and {pcall(getInfo,itemID)} or {}
+    local sell=info[1] and number(info[12],1)
+    if sell then return sell,'vendor' end
 end
 
 function Progression.UnitPrice(itemID, state)
@@ -646,6 +709,76 @@ local function reagentAmounts(recipe, id)
         end
         return amounts
     end
+    -- The client's own schematic, for a recipe GF has no reagent facts for (basic reagents only).
+    local schematic=C_TradeSkillUI and read(C_TradeSkillUI.GetRecipeSchematic,id,false)
+    if type(schematic)=='table' and type(schematic.reagentSlotSchematics)=='table' then
+        amounts={}
+        for _,slot in ipairs(schematic.reagentSlotSchematics) do
+            local reagent=type(slot)=='table' and type(slot.reagents)=='table' and slot.reagents[1]
+            local quantity=type(slot)=='table' and number(slot.quantityRequired,1)
+            if reagent and number(reagent.itemID,1) and quantity and (slot.required~=false) then
+                amounts[reagent.itemID]=(amounts[reagent.itemID] or 0)+quantity
+            end
+        end
+        if next(amounts) then return amounts end
+    end
+end
+
+-- The item a recipe makes: the client's schematic, else GF's recipe facts.
+function Progression.ProductID(recipe)
+    local id=recipeID(recipe)
+    if not id then return end
+    if type(recipe)=='table' and number(recipe.productID,1) then return recipe.productID end
+    local E=ns.Forever
+    local record=E and E.recipes and E.recipes[id]
+    if record and number(record.productID,1) then return record.productID end
+    local schematic=C_TradeSkillUI and read(C_TradeSkillUI.GetRecipeSchematic,id,false)
+    if type(schematic)=='table' and number(schematic.outputItemID,1) then return schematic.outputItemID end
+end
+
+-- Sort values for the game's profession window. Each is nil when it cannot be worked out.
+-- chance: 0..1 now. costPerPoint: copper per expected skill point. profit: copper per craft.
+function Progression.SortValues(recipe, state)
+    local id=recipeID(recipe)
+    if not id then return {} end
+    local standing=Progression.Standing(recipe,state)
+    local chance=standing and standing.chance
+    if standing and standing.kind=='red' then chance=nil end
+    local described=Progression.Describe(recipe,state,nil,1) or {}
+    local values={chance=chance,costPerPoint=chance and chance>0 and described.costPerSkillCopper or nil}
+    local value=Progression.ItemValue(Progression.ProductID(recipe))
+    if value and described.costCopper then values.profit=value-described.costCopper end
+    return values
+end
+
+-- Orders recipes for a sort mode: 'chance' (best first), 'cost' (cheapest skill point first) or
+-- 'profit' (most first). Recipes without a value go last, gray recipes last of all for chance and
+-- cost; ties keep name order. entries: {name=..., values=SortValues(...)}; sorted in place.
+function Progression.SortEntries(entries, mode)
+    local function key(entry)
+        local v=entry.values or {}
+        if mode=='chance' then
+            if v.chance==nil then return 2,0 end
+            if v.chance<=0 then return 1,0 end
+            return 0,-v.chance
+        elseif mode=='cost' then
+            if v.chance~=nil and v.chance<=0 then return 2,0 end
+            if v.costPerPoint==nil then return 1,0 end
+            return 0,v.costPerPoint
+        elseif mode=='profit' then
+            if v.profit==nil then return 1,0 end
+            return 0,-v.profit
+        end
+        return 0,0
+    end
+    table.sort(entries,function(a,b)
+        local ag,av=key(a)
+        local bg,bv=key(b)
+        if ag~=bg then return ag<bg end
+        if av~=bv then return av<bv end
+        return tostring(a.name or '')<tostring(b.name or '')
+    end)
+    return entries
 end
 
 local function totals(result, amounts, state)

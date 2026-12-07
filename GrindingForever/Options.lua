@@ -177,6 +177,12 @@ local function build()
         function() local V = nodes() return V ~= nil and call(V.Mode) == 'World Map' end,
         function(on) local V = nodes() call(V and V.SetMode, on and 'World Map' or 'Off') end)
 
+    O.Section('Professions')
+    O.Checkbox('professionWindow', 'Skill-up chance and sorting in the profession window',
+        'GF shows each recipe\'s skill-up chance in the game\'s profession window and adds "Sort by" to its Filter menu. Off while SkillUp Forever is loaded.',
+        function() return not saved('professionWindowOff', true)() end,
+        function(on) local W = ns.ProfessionWindow if W then W.SetEnabled(on) else local d = db() if d then d.professionWindowOff = not on or nil end end end)
+
     O.Section('Appearance')
     O.Choice('look', 'Look', 'The style of GF\'s windows. A new look shows after the interface reloads.',
         {{'forever', 'Forever'}, {'natural', 'Natural'}},

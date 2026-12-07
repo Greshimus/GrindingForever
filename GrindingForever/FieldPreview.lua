@@ -979,9 +979,30 @@ local function showRecipes()
         if not value or value<=0 then value=tonumber(recipe.skill) end
         return value and value>0 and value or math.huge
     end
-    local function skillLabel(recipe)
+    local function plainSkillLabel(recipe)
         local value=rank(recipe)
         return value<math.huge and ((recipe.profession or "Recipe").." "..value) or (recipe.profession or "Recipe")
+    end
+    -- In a profession the character knows, the line takes the game's difficulty color and says
+    -- what crafting it does for the character's skill now. Cleared when skills or recipes change.
+    local standingCache,standingStamp={},nil
+    local function skillLabel(recipe)
+        local plain=plainSkillLabel(recipe)
+        -- Short-lived too, so a skill-up shows even if GF's character state catches up after the event.
+        local now=E.Call(GetTime)
+        if type(now)~="number" or not standingStamp or now-standingStamp>2 then wipe(standingCache);standingStamp=now end
+        local key=recipeKey(recipe)
+        local cached=key~=nil and standingCache[key]
+        if cached==nil then
+            local progression=ns.ProfessionProgression
+            local ok,text,color=false
+            if progression and progression.Standing and progression.StandingText then
+                ok,text,color=pcall(function() return progression.StandingText(progression.Standing(recipe,E.state)) end)
+            end
+            cached=ok and type(text)=="string" and type(color)=="string" and ("|cff"..color..plain.." · "..text.."|r") or false
+            if key~=nil then standingCache[key]=cached end
+        end
+        return cached or plain
     end
     local function stateNow() return E.state or {} end
     local function matchesLocation(loc,current)
@@ -1189,7 +1210,7 @@ local function showRecipes()
         end
         local req=requirements(recipe)
         local shownRequirements={}
-        local skill=skillLabel(recipe)
+        local skill=plainSkillLabel(recipe)
         local function addRequirement(line)
             if line~=skill and line~=skill.." required" and not shownRequirements[line] then
                 shownRequirements[line]=true;add("requirements",line,13)
@@ -1878,7 +1899,7 @@ local function showRecipes()
         state.resetting=true;previousQuery="";search:SetText("");state.resetting=nil
         state.browseOpen=true;state.browseActivated=true;state.how="world";state.ordinaryLocation=nil
         state.profession,state.zone,state.continent="mine",openingZone(),nil
-        state.myProfessions,state.professionKnowledgeAvailable=readLearnedProfessions();resetResults()
+        state.myProfessions,state.professionKnowledgeAvailable=readLearnedProfessions();resetResults();wipe(standingCache)
         panel:RegisterEvent("GET_ITEM_INFO_RECEIVED");pcall(panel.RegisterEvent,panel,"ITEM_DATA_LOAD_RESULT");watchKnowledge(true);refresh()
     end)
     panel:HookScript("OnHide",function()

@@ -3,6 +3,7 @@
 ## Notes: Quest steps, dungeon maps, and profession guidance for WoW: Forever.
 ## Version: Forever-55
 ## SavedVariablesPerCharacter: GrindingForeverLiveCharacterDB
+## SavedVariables: GrindingForeverAccountDB
 ## X-GF-Client: FOREVER
 QuestData.lua
 QuestLocationEvidence.lua
@@ -78,6 +79,8 @@ DungeonBrowser.lua
 RecipeSourceFacts.lua
 RecipeCatalog.lua
 FieldPreview.lua
+ProfessionWindow.lua
+AuctionPrices.lua
 StepObjectiveEvidence.lua
 QuestProcedureData.lua
 QuestProcedures.lua
