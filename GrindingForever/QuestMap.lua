@@ -648,7 +648,7 @@ function M.UpdateWorld()
     drawWorld(frame, map, s)
 end
 
--- The minimap: nearby pickups, hand-ins and objective spots around the player. Which markers to show, and where each
+-- The minimap: nearby objective spots around the player (no pickups or hand-ins: the game draws those). Which markers to show, and where each
 -- stands in the world, is worked out a few times a second (and again when the quest state changes); where they sit on
 -- the minimap follows the player every frame, so they glide with the ground instead of stepping along.
 local mini = {pins = {}, key = nil, markers = nil, map = nil, here = nil, rotate = false, axes = nil, last = {}}
@@ -670,7 +670,7 @@ end
 function M.RefreshMinimap()
     local s = E.state
     local here = type(s) == 'table' and (E.CurrentPosition and E.CurrentPosition() or s.position)
-    local map = Minimap and Minimap:IsShown() and M.Enabled() and not settings().minimapOff and type(here) == 'table'
+    local map = Minimap and Minimap:IsShown() and M.Enabled() and type(here) == 'table'
         and num(here.mapID)
     if not map or isContinent(map) then hideMini() return end
     local objectivesOff = settings().minimapObjectivesOff
@@ -678,9 +678,11 @@ function M.RefreshMinimap()
     if mini.key ~= key then
         local list = {}
         for _, m in ipairs((M.Markers(map, s))) do
+            -- Only objective spots: the game marks quest givers and hand-ins (! and ?) at their real spot, and GF's
+            -- mark from its database sat beside it, offset (owner 2026-12-07).
             local spot = m.kind == 'objective' or m.kind == 'area'
             local i, wx, wy
-            if not (spot and objectivesOff) then i, wx, wy = E.World(map, m.x, m.y) end
+            if spot and not objectivesOff then i, wx, wy = E.World(map, m.x, m.y) end
             if i then
                 m.wi, m.wx, m.wy, m.look = i, wx, wy, spot and MINIMAP_LOOK[m.objective or 'loot'] or m
                 list[#list + 1] = m
@@ -762,7 +764,7 @@ if worker then
 end
 
 -- ---------------------------------------------------------------- settings (GF's options page; /gfg map still works)
--- A quest map setting by key: off, gray, minimapOff or minimapObjectivesOff.
+-- A quest map setting by key: off, gray or minimapObjectivesOff.
 function M.Option(key) return settings()[key] == true end
 function M.SetOption(key, value)
     if type(E.db) ~= 'table' then return false end
@@ -774,9 +776,9 @@ function M.SetOption(key, value)
 end
 local slash = SlashCmdList and SlashCmdList.GRINDINGFOREVERLIVE
 if type(slash) == 'function' then
-    local KEYS = {[''] = 'off', on = 'off', off = 'off', gray = 'gray', grey = 'gray', minimap = 'minimapOff'}
+    local KEYS = {[''] = 'off', on = 'off', off = 'off', gray = 'gray', grey = 'gray', minimap = 'minimapObjectivesOff'}
     local SAID = {off = {'Quest map on.', 'Quest map off.'}, gray = {'Too-low quests hidden.', 'Too-low quests shown.'},
-        minimapOff = {'Minimap markers on.', 'Minimap markers off.'}}
+        minimapObjectivesOff = {'Minimap objective spots on.', 'Minimap objective spots off.'}}
     local WHERE = ' Quest map settings are on Options > AddOns > Grinding Forever.'
     SlashCmdList.GRINDINGFOREVERLIVE = function(message, ...)
         local word = type(message) == 'string' and message:lower():match('^%s*map%s*(%a*)%s*$')

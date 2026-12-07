@@ -112,7 +112,6 @@ local AUTOMATIC = {
 local MAP = {
     {'off', 'Quest markers on the world map', 'Quests you can pick up (!), hand-ins (?), objective spots and patrol routes on the world map.', true},
     {'gray', 'Show too-low (gray) quests', 'Also mark quests that are too low to be worth your time.', false},
-    {'minimapOff', 'Quest markers on the minimap', 'Nearby quest givers (!) and hand-ins (?) on the minimap.', true},
     {'minimapObjectivesOff', 'Objective spots on the minimap', 'Nearby objective spots on the minimap: claw marks for creatures to kill, a hand for things to loot or use.', true},
 }
 local CONTINENT = {['Eastern Kingdoms'] = 'ek', Kalimdor = 'kalimdor'}
