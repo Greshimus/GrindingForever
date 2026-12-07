@@ -110,7 +110,7 @@ def lua_checks(addon, entries, packs, requested_routes):
     for name in entries:
         if name.endswith('.lua'):
             compile_chunk((addon / name).read_text(encoding='utf-8-sig'), '@' + name)
-    for name in ['Data/RouteIndex.lua', *packs, 'Data/RouteSkills.lua']:
+    for name in ['Data/RouteIndex.lua', *packs]:
         lua.execute((addon / name).read_text(encoding='utf-8-sig'))
     registry = lua.globals().GrindingForeverRouteRuntime
     require(len(registry.GetRegisteredZoneIDs()) == len(packs), 'Lua registry lost a zone during load')
