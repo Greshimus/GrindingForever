@@ -1456,7 +1456,8 @@ end
 -- met, live; a repeatable quest (Faire prizes, decks) only with every item it asks for in the bags. Unticked, ended or
 -- with nothing doable left, it lets go at once and the plan goes on. Several live at once (ticket 07): the rarest first,
 -- yearly Holidays (the one ending sooner first), then Scourge Invasion, the Darkmoon Faire and the Fishing Extravaganza;
--- they run back to back, and it is ahead of Critical quests and Gathering trips (its trip goes first in the plan).
+-- they run back to back, the one under way finishing first, and it is ahead of Critical quests and Gathering trips (its
+-- trip goes first in the plan).
 -- Going back (ticket 06): starting at a Hub saves a Return point (that Hub and the Petal the ring was about to do); when
 -- the Holiday is over the plan goes straight back there, with a flight row when flying is quicker on the same continent.
 -- Nowhere else (ticket 08): a holiday quest is a step only as one of the current Leg's rows.
@@ -1633,7 +1634,13 @@ end
 function R.HolidayNow(s)
     if type(s) ~= 'table' or not s.faction then return nil end
     local here = type(s.position) == 'table' and E.World(s.position.mapID, s.position.x, s.position.y)
-    for _, name in ipairs(R.HolidayOrder(ticked)) do
+    local order = R.HolidayOrder(ticked)
+    -- The Holiday under way finishes first; one that goes live or is ticked meanwhile waits for it (owner, 2026-12-07).
+    local underway = E.db and E.db.holidayUnderway
+    for i = 2, #order do
+        if order[i] == underway then table.insert(order, 1, table.remove(order, i)) break end
+    end
+    for _, name in ipairs(order) do
         local ring = holidayLive(name) and ringFor(name, s)
         if ring then
             local pick, pickWork
