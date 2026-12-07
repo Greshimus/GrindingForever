@@ -11107,7 +11107,7 @@ function R.Open()
   end
   local function routeLayout(recommendation,width,mapCap,sideBySide)
    local unit=B.routeUnit;local pad=8*unit
-   local title=recommendation.rank..'. '..recommendation.choice.reference.zone..(recommendation.rank==1 and' - Recommended'or'')
+   local title=recommendation.title or recommendation.rank..'. '..recommendation.choice.reference.zone..(recommendation.rank==1 and' - Recommended'or'')
    setFarmFont(B.measure,14,12,unit,B.routeFontExpansion or 0)
    B.measure:SetWidth(math.max(unit,width-36*unit));B.measure:SetText(title)
    local headerHeight=math.max(29*unit,B.measure:GetStringHeight()+12*unit)
@@ -11189,7 +11189,7 @@ function R.Open()
    local summaryHeight=math.max(22*unit,B.routeSummary:GetStringHeight()+3*unit)
    farmPlace(B.routeSummary,popup,inset,header,width,summaryHeight)
    ns.UIStyle.SetFont(B.routeStatus,AS.."Naowh.ttf",13*unit,"");B.routeStatus:SetWidth(width)
-   B.routeStatus:SetText(B.routeError or(#B.recommendations==0 and "Edit your selection to compare other materials."or ns.CompiledRoutes and "Choose a route. Combat access and harvest reach are unverified."or "Choose a route, or edit your selection."))
+   B.routeStatus:SetText(B.routeError or(#B.recommendations==0 and "Edit your selection to compare other materials."or ns.CompiledRoutes and "Choose a route."or "Choose a route, or edit your selection."))
    local statusHeight=math.max(22*unit,B.routeStatus:GetStringHeight()+3*unit)
    local footerTop=popup:GetHeight()-14*unit-29*unit-statusHeight-7*unit
    farmPlace(B.routeStatus,popup,inset,footerTop,width,statusHeight)
@@ -11241,7 +11241,7 @@ function R.Open()
     end
    end
    B.routeEntries=entries;results:SetHeight(height)
-   empty:SetText("No mapped outdoor route is available for the complete selection.")
+   empty:SetText(B.routeError or(ns.CompiledRoutes and #(B.routeSelectionNames or{})==1 and "No known loop for this item." or "No known loop for this mix of items."))
    farmPlace(empty,results,8*unit,8*unit,width-16*unit,80*unit)
    syncMatches();B.DrawRoutes();B.layingOutRoutes=nil
   end

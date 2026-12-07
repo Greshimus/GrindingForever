@@ -59,7 +59,7 @@ Data\Routes\Zone2482.lua
 Data\Routes\Zone2521.lua
 Data\Routes\Zone2548.lua
 Data\Routes\Zone2652.lua
-Data\RouteSkills.lua
+Data\FarmRouteCards.lua
 Data\ClientMapArt.lua
 Data\ClientDungeonMapArt.lua
 ClientDungeonMaps.lua
@@ -92,6 +92,7 @@ ProfessionOnboardingTrainers.lua
 ProfessionOnboarding.lua
 DungeonWorldMap.lua
 CompiledNavigation.lua
+FarmRoutes.lua
 CompiledRoutes.lua
 QuestRewardData.lua
 QuestValue.lua
