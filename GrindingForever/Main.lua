@@ -5191,8 +5191,8 @@ local function activeHolidays()
    if name and calendarTable(first) and calendarTable(last) then
     -- CompareCalendarTime is positive when its second argument is later.
     local begins=calendarNumber(E.Call(clock.CompareCalendarTime,first,now))
-    local ends=calendarNumber(E.Call(clock.CompareCalendarTime,now,last))
-    if begins and begins>=0 and ends and ends>0 then
+    local left=calendarNumber(E.Call(clock.CompareCalendarTime,now,last))
+    if begins and begins>=0 and left and left>0 then
      season.open[name]=true
      local stamp=calendarStamp(last)
      if stamp and(not season.ends[name] or stamp<season.ends[name]) then season.ends[name]=stamp end
