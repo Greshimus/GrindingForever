@@ -2,13 +2,13 @@
 -- Every character sees the same cards in the same order for the same items: best items per hour first, distance only
 -- between two cards showing the same figure, at most maxCards. Each card names the route and shows its items per
 -- hour, mob levels (red when its lowest mob is above the character, still shown), up to three "also" drops and the
--- gathering profession it needs. Starting a card follows that card's own loop (Runtime.ResolveRoute).
+-- gathering profession it needs, or for a School circuit (ticket 09) the Fishing skill its schools need. Starting a card follows that card's own loop (Runtime.ResolveRoute).
 local _, ns = ...
 local R, F, K, N = ns.MaterialRoutes, ns.FarmingPlanner, ns.NavigationCompass, ns.NormalUI
 local Runtime, Lookup = GrindingForeverRouteRuntime, ns.FarmRoutes
 if not (R and F and K and N and Runtime and Runtime.ResolveRoute and Lookup) then return end
 
-local CR = { maxMaterials = 4, maxCards = 10, revision = "farm-routes-20261207.1" }
+local CR = { maxMaterials = 4, maxCards = 10, revision = "farm-routes-20261207.2" }
 ns.CompiledRoutes = CR
 local abs, max, min, sqrt, huge = math.abs, math.max, math.min, math.sqrt, math.huge
 local ipairs, type = ipairs, type
@@ -93,19 +93,37 @@ local function zoneDistance(mapID, player)
     end
 end
 
--- Whether a chosen route needs a fishing pole for an item (Main.lua's start check asks). GF's Farm routes have no
--- fish yet (School circuits and Fishing spots come later), so none does.
-function CR.RequiresFishing(_choice, _itemID) return false end
+-- Whether a chosen route is fished: a School circuit is (Main.lua's older start check asks; ticket 05 shows the skill
+-- on the card but lets anyone start any route).
+function CR.RequiresFishing(choice, _itemID)
+    local card = type(choice) == "table" and choice.card
+    return type(card) == "table" and card.kind == "school"
+end
 
--- The highest skill each picked gathering profession needs ("Needs Herbalism 1, Mining 65"), and the skills to check
--- before the route starts.
-local function skillsFor(materials)
+-- The Fishing skill a fish's schools need: the lowest in the per-school skill table (Main.lua puts it in F.meta by
+-- school type). Pool positions read from the fishing data carry no skill (skillKnown false) and don't count.
+local function schoolSkill(itemID)
+    local best
+    for _, meta in pairs(F.meta or {}) do
+        if type(meta) == "table" and meta.kind == "Fishing" and meta.item == itemID and meta.skillKnown ~= false
+            and type(meta.skill) == "number" then
+            best = best and min(best, meta.skill) or meta.skill
+        end
+    end
+    return best or 1
+end
+
+-- The highest skill each picked gathering profession needs ("Needs Herbalism 1, Mining 65"; "Needs Fishing 100" on a
+-- School circuit), and the skills to check before the route starts.
+local function skillsFor(materials, card)
     local required, kinds = {}, {}
+    local school = type(card) == "table" and card.kind == "school"
     for _, material in ipairs(materials) do
-        if material.kind ~= "Fishing" then
-            local kind = material.kind
-            if GATHERING[kind] and not required[kind] then kinds[#kinds + 1] = kind end
-            required[kind] = max(required[kind] or 0, material.skill or 1)
+        local kind = material.kind
+        if kind ~= "Fishing" or school then
+            local skill = kind == "Fishing" and schoolSkill(material.id) or material.skill or 1
+            if (GATHERING[kind] or kind == "Fishing") and not required[kind] then kinds[#kinds + 1] = kind end
+            required[kind] = max(required[kind] or 0, skill)
         end
     end
     sort(kinds)
@@ -140,7 +158,7 @@ local function cardText(card, needs, level)
 end
 
 local function choiceFor(card, materials, ids, player)
-    local required = skillsFor(materials)
+    local required = skillsFor(materials, card)
     local reference = { compiledCircuit = true, compiledID = card.route_id, compiledProfile = WALKING,
         compiledResources = ids, compiledMaterials = materials, compiledCard = card, points = {}, mode = "loop",
         zone = zoneNames[card.zone_id], coveredItemIDs = ids, preserveStops = true, traced = true, travelTested = false }
@@ -173,12 +191,12 @@ end
 -- The cards the Farming tab shows: {choice, rank, title, reason, red, card}, at most maxCards. Only these get their
 -- full words ("also" drops, each pick's share).
 local function shown(choices, materials)
-    local _, needs = skillsFor(materials)
     local level = read(UnitLevel, "player") or 1
     local rows = {}
     for i = 1, min(#choices, CR.maxCards) do
         local choice = choices[i]
         local card = Lookup.Fill(choice.card, choice.reference.compiledResources)
+        local _, needs = skillsFor(materials, card)
         local text, red = cardText(card, needs, level)
         local title = i .. ". " .. card.name
         rows[i] = { choice = choice, rank = i, card = card, red = red, reason = text,
@@ -332,7 +350,8 @@ local function decorate(route, choice)
     route.multiMaterials = #choice.materials > 1 and choice.materials or nil
     local card = choice.reference.compiledCard
     if card then Lookup.Fill(card, choice.reference.compiledResources) end
-    local body = "Gather " .. materialNames(choice.materials) .. "."
+    local verb = card and card.kind == "school" and "Fish " or "Gather "
+    local body = verb .. materialNames(choice.materials) .. (verb == "Fish " and " at each school." or ".")
     if card then body = body .. " " .. format("%g an hour.", card.items_per_hour) .. (card.also_text and (" " .. card.also_text .. ".") or "") end
     route.compiledStepIDs = {}
     for _, step in ipairs(route.steps) do

@@ -3,7 +3,8 @@
 -- line per route: as plain tables the 13,000-odd cards would take about 77 MB, so they stay text and a line is decoded
 -- only when it passes every pick. A pick needs as many of its own spawns on the loop as a one-item route (min_spawns),
 -- each pick of a mix pick_spawns; an item the route only passes costs its extra seconds a lap; a lap shorter than the
--- respawn waits for it.
+-- respawn waits for it. A School circuit (kind "school", ticket 09) counts schools, not spawns: it needs SCHOOL_SPAWNS
+-- of them (school_circuits.py's MIN_SCHOOLS).
 local _, ns = ...
 local max, min, floor, sort, concat = math.max, math.min, math.floor, table.sort, table.concat
 local find, match, gmatch, sub = string.find, string.match, string.gmatch, string.sub
@@ -13,6 +14,7 @@ local Lookup = {}
 ns.FarmRoutes = Lookup
 Lookup.NO_LOOP, Lookup.NO_ROUTE, Lookup.BAD =
     "No known loop for this mix of items.", "No known loop for this item.", "Pick 1 to 4 items."
+Lookup.SCHOOL_SPAWNS = 3
 
 local function data()
     local farm = GrindingForeverFarmCards
@@ -95,7 +97,8 @@ end
 
 -- A card to rank: what ordering needs. Lookup.Fill adds what a shown card says.
 local function rankable(route, sel)
-    local amount, cycle = lapFor(route, sel.picks, sel.need)
+    local need = route.kind == "school" and min(sel.need, Lookup.SCHOOL_SPAWNS) or sel.need
+    local amount, cycle = lapFor(route, sel.picks, need)
     if not amount then return nil end
     return { zone_id = route.zone_id, route_id = route.route_id, name = route.name, place = route.place, kind = route.kind,
         min_level = route.min_level, max_level = route.max_level, lap_seconds = route.lap_seconds,
