@@ -62,6 +62,7 @@ local function remember(id, position, harvest)
     end
     found.lastSeen = now
     if harvest then
+        found.lastHarvest = now   -- a plain click also moves lastSeen; Wayside nodes hide a node only after a harvest
         found.harvests = (found.harvests or 0) + 1
         found.sourceMatchedHarvests = (found.sourceMatchedHarvests or 0) + 1
     else

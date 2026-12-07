@@ -7008,8 +7008,8 @@ local function layoutStepDetails(step,body,content,width)
  local description=sections and step.craftingBody or step.body or ''
  local how=not sections and ns.HowLines and ns.HowLines.Display(step,ns.QuestProcedures)
  if how then description=description~='' and description..'\n\n'..how or how end
- -- Wayside nodes (farm routes ticket 12): a herb or ore near the way to this ring Stop, under the How line.
- local way=not sections and ns.WaysideNodes and ns.WaysideNodes.Display(step)
+ -- Wayside nodes: a herb or ore near the way to this ring Stop, under the How line. A crafting step clears it.
+ local way=ns.WaysideNodes and ns.WaysideNodes.Display(not sections and step or nil,body)
  if way then description=description~='' and description..'\n\n'..way or way end
  body:SetWidth(width)
  body:SetText(route and '' or description)
