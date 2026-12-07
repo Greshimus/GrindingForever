@@ -33,14 +33,16 @@ local function selectionOf(selection)
     return { farm = farm, picks = picks, picked = picked, need = #picks == 1 and farm.min_spawns or farm.pick_spawns }
 end
 
--- "route;kind;min;max;lap;respawn;cycle;yards;name;item:a lap:spawns:extra,...;unconfirmed,..." -> the route.
+-- "route;kind;min;max;lap;respawn;cycle;yards;name;item:a lap:spawns:extra,...;unconfirmed,...;place" -> the route.
+-- Routes of one zone with the same place number are in the same place (the subzone they are named after).
 local function decode(zone, line)
-    local id, kind, low, high, lap, respawn, cycle, yards, name, yields, unconfirmed =
-        match(line, "^(%d+);([%w_]+);(%d+);(%d+);(%d+);(%d+);(%d+);(%d+);([^;]+);([^;]*);([%d,]*)$")
+    local id, kind, low, high, lap, respawn, cycle, yards, name, yields, unconfirmed, place =
+        match(line, "^(%d+);([%w_]+);(%d+);(%d+);(%d+);(%d+);(%d+);(%d+);([^;]+);([^;]*);([%d,]*);(%d+)$")
     if not id then return nil end
     local route = { zone_id = zone, route_id = tonumber(id), kind = kind, min_level = tonumber(low),
         max_level = tonumber(high), lap_seconds = tonumber(lap), respawn_seconds = tonumber(respawn),
-        cycle_seconds = tonumber(cycle), yards = tonumber(yards), name = name, yields = {}, unconfirmed = {} }
+        cycle_seconds = tonumber(cycle), yards = tonumber(yards), name = name, place = tonumber(place), yields = {},
+        unconfirmed = {} }
     for item, amount, spawns, extra in gmatch(yields, "(%d+):([%d%.eE%+%-]+):(%d+):(%d+)") do
         route.yields[tonumber(item)] = { tonumber(amount), tonumber(spawns), tonumber(extra) }
     end
@@ -49,7 +51,7 @@ local function decode(zone, line)
 end
 
 local function passesAll(line, picks)
-    local yields = "," .. (match(line, ";([^;]*);[%d,]*$") or "") .. ","
+    local yields = "," .. (match(line, ";([^;]*);[%d,]*;%d+$") or "") .. ","
     for i = 1, #picks do
         if not find(yields, "," .. picks[i] .. ":", 1, true) then return false end
     end
@@ -92,7 +94,7 @@ end
 local function rankable(route, sel)
     local amount, cycle = lapFor(route, sel.picks, sel.need)
     if not amount then return nil end
-    return { zone_id = route.zone_id, route_id = route.route_id, name = route.name, kind = route.kind,
+    return { zone_id = route.zone_id, route_id = route.route_id, name = route.name, place = route.place, kind = route.kind,
         min_level = route.min_level, max_level = route.max_level, lap_seconds = route.lap_seconds,
         cycle_seconds = cycle, yards = route.yards, picks = sel.picks,
         rate = amount * 3600 / cycle, items_per_hour = round1(amount * 3600 / cycle), route = route }

@@ -157,11 +157,15 @@ local function better(a, b)
     return Lookup.ByRate(a.card, b.card)
 end
 
--- Choices for cards, best first; the first is the one the start flow takes.
+-- Choices for cards, best first, only the best loop of each place; the first is the one the start flow takes.
 local function ordered(cards, materials, ids, player)
-    local choices = {}
-    for i, card in ipairs(cards) do choices[i] = choiceFor(card, materials, ids, player) end
-    sort(choices, better)
+    local all, choices, taken = {}, {}, {}
+    for i, card in ipairs(cards) do all[i] = choiceFor(card, materials, ids, player) end
+    sort(all, better)
+    for _, choice in ipairs(all) do
+        local place = choice.card.zone_id .. ":" .. (choice.card.place or ("route " .. choice.card.route_id))
+        if not taken[place] then taken[place] = true; choices[#choices + 1] = choice end
+    end
     if choices[1] then choices[1].recommendation = "Recommended" end
     return choices
 end
