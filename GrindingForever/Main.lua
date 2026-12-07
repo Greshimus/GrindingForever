@@ -5861,6 +5861,19 @@ local function safeSuccessor(row,s,greenRange)
  end
  return false
 end
+-- GF's plan leads (QuestPlan.lua, with the Zone rings): its order is the only order.
+function Q.PlanLeads(s)
+ return ns.QuestPlan and E.db and not E.db.questPlanOff and(E.db.journey~='Completionist'or ns.RingPlan and ns.RingPlan.Completionist(s))and true or false
+end
+-- The old safer quest hub (from before Zone rings): its pickups are marked, and rankQuestWork lifts the hub's own quest
+-- (the lead) with "Head to this hub for safer questing." With GF's plan leading, the pickups stay plain steps and the
+-- plan places them (a ring's quest with its ring), so no fixed score moves them as the player walks (zone-rings 20).
+function Q.MarkSaferHub(out,hub,s)
+ if Q.PlanLeads(s)then return end
+ for _,row in ipairs(out)do
+  if row.kind=='accept' and hub.members[row.quest] then row.safeQuestHub=row.quest==hub.id and 'lead' or 'member' end
+ end
+end
 function Q.FindNearbyQuestHub(candidates,s,canSuggestPickup,greenRange,minimum)
  local position=s.position
  -- In a snapshot scope, an unreadable player projection stays unreadable for
@@ -6243,9 +6256,7 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
     for id in pairs(hub.members)do ordered[#ordered+1]=id end
     table.sort(ordered)
     for _,id in ipairs(ordered)do emit(id,true)end
-    for _,row in ipairs(out)do
-     if row.kind=='accept' and hub.members[row.quest] then row.safeQuestHub=row.quest==hub.id and 'lead' or 'member' end
-    end
+    Q.MarkSaferHub(out,hub,s)
    elseif hardQuest and not closest then
     out[#out+1]={id='gf-quest-safety',kind='information',category='Questing',priority=1090,
      title='Look for safer questing',body='The guide found high-level quests here. Look for a dungeon offer, group up, or gain a level before taking these on alone.',
@@ -6536,7 +6547,7 @@ E.Order=function(rows,s)
  -- Keep the current objective only when both choices are comparable and
  -- close together. It must yield to a higher tier or a new local hub.
  -- With GF's plan on, the plan's order is the only order (it holds by itself, QuestPlan.lua): no second hold here.
- local planLeads=ns.QuestPlan and E.db and not E.db.questPlanOff and(E.db.journey~='Completionist'or ns.RingPlan and ns.RingPlan.Completionist(s))
+ local planLeads=Q.PlanLeads(s)
  if not planLeads and heldIndex and heldIndex>1 and not first.overworldTravel and not first.localCampIntro and first.questStep and first.kind=='objective'
     and heldRow.questStep and heldRow.kind=='objective' and first._questRisk==heldRow._questRisk and first._questPriority==heldRow._questPriority
     and first._questCluster==heldRow._questCluster
