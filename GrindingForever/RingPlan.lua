@@ -1458,6 +1458,7 @@ end
 -- rarest-first order is holiday rings ticket 07).
 -- Going back (ticket 06): starting at a Hub saves a Return point (that Hub and the Petal the ring was about to do); when
 -- the Holiday is over the plan goes straight back there, with a flight row when flying is quicker on the same continent.
+-- Nowhere else (ticket 08): a holiday quest is a step only as one of the current Leg's rows.
 do
 local FAIRE = 'Darkmoon Faire'
 local FAIRE_SITE = {elwynn = 1429, mulgore = 1412}
@@ -1489,6 +1490,26 @@ local function holidayLive(name)
     local list = ns.HolidayQuestData
     for _, q in ipairs(list and list.holidays and list.holidays[name] or NONE) do if questLive(q) then return true end end
     return false
+end
+-- Every Holiday's quests (HolidayQuestData.lua), built on first use.
+local holidayQuest
+local function isHolidayQuest(q)
+    if not holidayQuest then
+        holidayQuest = {}
+        local list = ns.HolidayQuestData
+        for _, ids in pairs(list and list.holidays or NONE) do for _, id in ipairs(ids) do holidayQuest[id] = true end end
+    end
+    return holidayQuest[q] == true
+end
+-- Ticket 08: a holiday quest is a step only as one of the Holiday's own rows (row._holiday). Whatever else brought it
+-- (an NPC offering it, a zone loop, the quest log, another Leg or an unticked Holiday) leaves the step list.
+local function dropHolidayQuests(out)
+    local n = 0
+    for i = 1, #out do
+        local row = out[i]
+        out[i] = nil
+        if not (type(row) == 'table' and not row._holiday and isHolidayQuest(row.quest)) then n = n + 1; out[n] = row end
+    end
 end
 local function siteIn(text)
     if type(text) ~= 'string' then return nil end
@@ -1619,6 +1640,7 @@ function R.HolidayRows(out, s)
     R.holiday = nil
     if not h then
         if E.db then E.db.holidayUnderway = nil end
+        dropHolidayQuests(out)
         return
     end
     if was ~= h.name then
@@ -1626,7 +1648,7 @@ function R.HolidayRows(out, s)
         local pos = type(s.position) == 'table' and s.position
         local first = P.locked and P.locked.plan and P.locked.plan.blocks[1]
         local onRing = first and first.ringHub or not first and pos and R.Has(pos.mapID)
-        if onRing and not R.HubAt(pos) then return end
+        if onRing and not R.HubAt(pos) then dropHolidayQuests(out) return end
         if E.db then
             E.db.holidayUnderway = h.name
             -- Started at a Hub of the ring followed: the plan made now saves the Return point (ticket 06).
@@ -1667,6 +1689,7 @@ function R.HolidayRows(out, s)
     local kept = {}
     for _, row in ipairs(out) do if not taken[row] then kept[#kept + 1] = row end end
     for i = 1, #mine + #kept do out[i] = mine[i] or kept[i - #mine] end
+    dropHolidayQuests(out)
 end
 -- QuestPlan: the Holiday's rows are its trip, whatever their XP or level colour (row._holiday).
 function R.HolidayBlock(make)
