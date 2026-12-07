@@ -177,6 +177,15 @@ local function build()
         function() local V = nodes() return V ~= nil and call(V.Mode) == 'World Map' end,
         function(on) local V = nodes() call(V and V.SetMode, on and 'World Map' or 'Off') end)
 
+    O.Section('Gathering on the way')
+    for _, row in ipairs({{'Herbalism', 'Herbs on the way'}, {'Mining', 'Ore on the way'}}) do
+        local kind = row[1]
+        O.Checkbox('wayside' .. kind, row[2],
+            'On a zone ring, GF names a ' .. (kind == 'Herbalism' and 'herb' or 'mining node') .. ' you can gather near your way under the current step and pins it on the map. Never changes the ring.',
+            function() local W = ns.WaysideNodes return W ~= nil and W.Enabled(kind) end,
+            function(on) local W = ns.WaysideNodes call(W and W.SetEnabled, kind, on) end)
+    end
+
     O.Section('Professions')
     O.Checkbox('professionWindow', 'Skill-up chance and sorting in the profession window',
         'GF shows each recipe\'s skill-up chance in the game\'s profession window and adds "Sort by" to its Filter menu. Off while SkillUp Forever is loaded.',

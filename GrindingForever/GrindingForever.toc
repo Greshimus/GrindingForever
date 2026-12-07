@@ -99,6 +99,7 @@ QuestPlan.lua
 ZoneRings.lua
 ClassChains.lua
 RingPlan.lua
+WaysideNodes.lua
 QuestRoadmap.lua
 QuestMap.lua
 Options.lua
