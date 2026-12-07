@@ -229,11 +229,11 @@ end
 -- The trainer of the character's faction nearest `from` who teaches up to `cap`.
 function G.Trainer(kind, cap, from, s)
     local list = ns.ProfessionOnboardingTrainers and ns.ProfessionOnboardingTrainers[SKILL_LINE[kind]]
-    local best, bestT
+    local best, bestT, speed = nil, nil, P.RunSpeed(s)
     for _, t in ipairs(list or NONE) do
         if (t.faction == s.faction or t.faction == 'Both') and teaches(t) >= cap then
             local at = spot(t.mapID, t.x, t.y, t.name)
-            local secs = P.TravelSeconds(from, at, P.RunSpeed(s), s.faction)
+            local secs = P.TravelSeconds(from, at, speed, s.faction)
             if secs and (not bestT or secs < bestT) then best, bestT = at, secs end
         end
     end
@@ -266,22 +266,28 @@ local function backHub(map, start)
     end
     return best
 end
-local function clearRows()
-    local manual = E.db and E.db.manual
-    if type(manual) ~= 'table' then return end
-    for _, step in ipairs(STEPS) do manual[ID .. step] = nil end
+-- The step list's buttons on the trip's rows: Done (Main.lua's P.Done, saved as manual[id]) finishes that row; Skip
+-- (P.Skip, a short deferral) skips the whole trip. Both marks are read once and taken off again, so a later trip's
+-- rows start clean. Returns the steps marked done, and whether any was skipped.
+local function marks()
+    local db, now = E.db, E.Time and E.Time() or 0
+    local done, skip = {}, false
+    for _, step in ipairs(STEPS) do
+        local id = ID .. step
+        if type(db.manual) == 'table' and db.manual[id] then done[step], db.manual[id] = true, nil end
+        if type(db.deferred) == 'table' and db.deferred[id] then
+            if db.deferred[id] > now then skip = true end
+            db.deferred[id] = nil
+        end
+    end
+    return done, skip
 end
-local function skipped()
-    local manual = E.db and E.db.manual
-    if type(manual) ~= 'table' then return false end
-    for _, step in ipairs(STEPS) do if manual[ID .. step] then return true end end
-    return false
-end
--- Done or skipped: the plan rejoins the ring at the nearest Hub (as Fresh Steps does).
+-- Done or skipped: the plan rejoins the ring at the nearest Hub (as Fresh Steps does; the ring's quests and what is
+-- done of them are untouched, only the Petal it was on is let go).
 local function finish()
     E.db.gatheringTrip = nil
-    clearRows()
-    P.journey, P.locked, P.cache, P.bagRun = nil, nil, nil, nil
+    marks()
+    P.journey, P.locked, P.cache = nil, nil, nil
     E.db.ringPlace = nil
 end
 local function canStart(s)
@@ -294,16 +300,22 @@ function G.Update(s)
     G.trip = nil
     local db = E.db
     if not (db and type(s) == 'table' and type(s.position) == 'table') then return end
+    db.planGather = nil                                   -- the old "Gather on this trip" goal (removed with this ticket)
     local trip = db.gatheringTrip
     if type(trip) == 'table' then
         local rank = rankOf(s, trip.kind)
-        if skipped() then
+        local done, skip = marks()
+        if skip then
             db.gatheringSkip = db.gatheringSkip or {}
             db.gatheringSkip[trip.kind] = {map = trip.map, urgent = trip.urgent}
             finish()
             return
         end
-        if not rank or rank >= trip.goal and R.HubAt(s.position) then finish() return end
+        if done.train then trip.trained = true end
+        if done.go then trip.arrived = true end
+        if done.gather then trip.gathered = true end
+        local reached = rank and (rank >= trip.goal or trip.gathered)
+        if not rank or done.back or reached and R.HubAt(s.position) then finish() return end
         if not trip.arrived and (yards(s.position, trip.start) or huge) <= ARRIVE_YARDS then trip.arrived = true end
         G.trip = trip
         return
@@ -325,7 +337,7 @@ function G.Update(s)
     if not route or min(route.reach, need.goal) - need.rank < MIN_GAP then return end
     local back = backHub(here, route.start)
     if not back then return end
-    clearRows()
+    marks()
     trip = {kind = need.kind, goal = min(route.reach, need.goal), map = here, urgent = need.urgent, zone = route.zone,
         route = route.route, name = route.name, start = route.start, back = back}
     db.gatheringTrip = trip
@@ -347,7 +359,8 @@ function G.Rows(s)
         out[#out + 1] = {id = ID .. step, kind = 'information', category = 'Gathering', title = title, detail = detail,
             body = body, destination = P.Spot(dest, title), questStep = false, planGathering = true, _gathering = trip.kind}
     end
-    local gate = rank < trip.goal and nextGate(trip, rank, cap, tonumber(s.level) or 1)
+    local going = rank < trip.goal and not trip.gathered
+    local gate = going and not trip.trained and nextGate(trip, rank, cap, tonumber(s.level) or 1)
     if gate then
         local t = G.Trainer(trip.kind, gate.cap, s.position, s)
         if t then
@@ -355,11 +368,11 @@ function G.Rows(s)
             add('train', title, t.name, format('%s at %s, so %s can go past %d on the route.', title, t.name, trip.kind, cap), t)
         end
     end
-    if rank < trip.goal then
+    if going then
         if not trip.arrived then
             add('go', 'Go to ' .. trip.name, nil, format('Ride to %s for %s.', trip.name, trip.kind), trip.start)
         end
-        local what = trip.kind == 'Mining' and 'ore' or 'herb'
+        local what = KINDS[trip.kind]
         add('gather', 'Gather round ' .. trip.name, format('until %s %d', trip.kind, trip.goal),
             format('Follow the loop round %s and gather every %s you can until %s %d (now %d). The Farming tab shows the loop on the map.',
                 trip.name, what, trip.kind, trip.goal, rank), trip.start)
@@ -380,13 +393,16 @@ function G.Insert(out, plan, s, at)
     if ring then
         local mine = {}
         for _, st in ipairs(ring.route or NONE) do if st.row then mine[st.row] = true end end
-        for i, row in ipairs(out) do if mine[row] then pos = i break end end
+        for i, row in ipairs(out) do if type(row) == 'table' and mine[row] then pos = i break end end
     end
     if not pos then
         -- No ring rows: after every step of the trips that come first.
         pos = at or 1
-        for i, row in ipairs(out) do if row._holiday or row.quest and plan and plan.blocks[1] and plan.blocks[1].quests
-            and plan.blocks[1].quests[row.quest] and not plan.blocks[1].ringHub then pos = i + 1 end end
+        local first = plan and plan.blocks and plan.blocks[1]
+        local lead = first and not first.ringHub and first.quests or NONE
+        for i, row in ipairs(out) do
+            if type(row) == 'table' and (row._holiday or row.quest and lead[row.quest]) then pos = i + 1 end
+        end
     end
     for k, row in ipairs(rows) do table.insert(out, pos + k - 1, row) end
 end
