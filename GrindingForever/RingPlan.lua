@@ -425,6 +425,9 @@ end
 -- a dungeon (ticket 16): its steps are on top while there, and the order under way waits for the player to come out.
 function R.Within(journey, s)
     if journey ~= nil and R.Inside(s) then return true end
+    -- A Holiday's trip spans the world: its quests are the trip under way wherever they are (holiday rings ticket 05).
+    local first = journey and journey.lock and journey.lock.plan and journey.lock.plan.blocks[1]
+    if first and first.holiday then return true end
     return journey ~= nil and journey.ring ~= nil and type(s) == 'table' and type(s.position) == 'table' and s.position.mapID == journey.ring
 end
 -- Before a plan from scratch: where on the ring to start (R.Route reads R.from). A new session in the ring's zone
@@ -454,6 +457,7 @@ end
 -- Petal under way waits at its end (back at the Hub). Returns false when the step is not on a ring of the plan.
 function R.Place(blocks, st)
     local loc = st.loc
+    if R.PlaceHoliday and R.PlaceHoliday(blocks, st) then return true end
     if R.PlaceClass(blocks, st) then return true end
     if R.PlaceBridge(blocks, st, E.state) then return true end
     if R.Waits(loc.mapID, st.row.quest) then return false end
@@ -880,6 +884,9 @@ local CLASS_TRAVEL = {    -- spell, where it lands (about)
     {spell = 3567, name = 'Teleport: Orgrimmar', mapID = 1454, x = 48.0, y = 58.0},
     {spell = 3563, name = 'Teleport: Undercity', mapID = 1458, x = 84.0, y = 16.0},
     {spell = 3566, name = 'Teleport: Thunder Bluff', mapID = 1456, x = 22.0, y = 18.0},
+    {spell = 3561, name = 'Teleport: Stormwind', mapID = 1453, x = 39.6, y = 79.6},
+    {spell = 3562, name = 'Teleport: Ironforge', mapID = 1455, x = 25.5, y = 7.4},
+    {spell = 3565, name = 'Teleport: Darnassus', mapID = 1457, x = 40.0, y = 82.0},
 }
 local CAST_SECONDS, QUICKER_SECONDS = 10, 30
 local CAPITAL_NAME = {[1453] = 'Stormwind City', [1454] = 'Orgrimmar', [1455] = 'Ironforge', [1456] = 'Thunder Bluff',
@@ -1425,6 +1432,273 @@ function R.InsideLine(b)
     local list = d and P.awaiting and P.awaiting[d.name]
     if not (list and list.titles[1]) then return nil end
     return format('Plan: inside %s: %s.', d.name, table.concat(list.titles, '; '))
+end
+
+-- ---------------------------------------------------------------- a ticked Holiday (holiday rings ticket 05)
+-- A Holiday the player ticked in GF's options (saved as holidays[name]) that is live (Main.lua's Q.SeasonalAvailable:
+-- the calendar, or live proof for the marked quests) and has a doable Stop on its ring (HolidayRings.lua, the player's
+-- faction; the Darkmoon Faire's ring at the site the calendar names) starts at the next Hub, never mid-Petal; off a
+-- Zone ring it starts at once. It is its own trip, first in the plan: the current Leg's doable work as rows in the Leg's
+-- order (the Leg on the player's continent first, else the ring's order), with one heading and progress on the card
+-- ("Lunar Festival · Kalimdor · 23/41 Elders"). Doable: not done (the game's quest-completed flags), the quest's level
+-- met, live; a repeatable quest (Faire prizes, decks) only with every item it asks for in the bags. Unticked, ended or
+-- with nothing doable left, it lets go at once and the plan goes on. Two live at once: the options page's order (the
+-- rarest-first order is holiday rings ticket 07). Going back to the Hub and Petal left is ticket 06.
+do
+local FAIRE = 'Darkmoon Faire'
+local FAIRE_SITE = {elwynn = 1429, mulgore = 1412}
+local PROGRESS_UNIT = {['Lunar Festival'] = 'Elders'}
+local FAIRE_PROOF_SECONDS = 7 * 24 * 3600
+local NEARBY_FLAGS = {'localQuestPickup', 'localQuestTurnIn', 'starterTurnIn', 'localCampIntro'}
+local WORK_ROW = {pickup = {'accept', 'fq:%d:accept:0', 'Accept %s'}, turnin = {'turnin', 'fq:%d:turnin:0', 'Turn in %s'}}
+local OBJECTIVE_ROW = {'objective', 'fq:%d:objective:all', '%s'}
+R.holiday = nil
+local function ticked(name)
+    local d = E.db
+    return d ~= nil and type(d.holidays) == 'table' and d.holidays[name] == true
+end
+local function questLive(q)
+    local Q = ns.ForeverQuestPlanner
+    if not (Q and Q.SeasonalAvailable) then return false end
+    local ok, yes = pcall(Q.SeasonalAvailable, q)
+    return ok and yes == true
+end
+local function holidayLive(name)
+    local list = ns.HolidayQuestData
+    for _, q in ipairs(list and list.holidays and list.holidays[name] or NONE) do if questLive(q) then return true end end
+    return false
+end
+local function siteIn(text)
+    if type(text) ~= 'string' then return nil end
+    text = text:lower()
+    for word, map in pairs(FAIRE_SITE) do if text:find(word, 1, true) then return map end end
+end
+local function now() return type(time) == 'function' and time() or nil end
+-- Where the Darkmoon Faire is: the calendar entry's picture names Elwynn or Mulgore. Failing that, a Faire quest window
+-- open in Elwynn Forest or Mulgore proves the site for the Faire's week. Nil while unknown.
+function R.FaireSite(s)
+    local calendar, clock = C_Calendar, C_DateAndTime
+    local today = clock and E.Call(clock.GetCurrentCalendarTime)
+    local month = calendar and E.Call(calendar.GetMonthInfo, 0)
+    if type(today) == 'table' and type(month) == 'table' and tonumber(today.year) and tonumber(month.year) then
+        local offset, d = (today.year - month.year) * 12 + today.month - month.month, today.monthDay
+        for i = 1, tonumber(E.Call(calendar.GetNumDayEvents, offset, d)) or 0 do
+            local day = E.Call(calendar.GetDayEvent, offset, d, i)
+            if type(day) == 'table' and day.calendarType == 'HOLIDAY' then
+                local info = E.Call(calendar.GetHolidayInfo, offset, d, i)
+                local site = siteIn(type(info) == 'table' and info.texture) or siteIn(day.iconTexture)
+                if site then return site end
+            end
+        end
+    end
+    local list = ns.HolidayQuestData
+    local q = tonumber(E.Call(GetQuestID))
+    local here = type(s) == 'table' and type(s.position) == 'table' and s.position.mapID
+    local Q = ns.ForeverQuestPlanner
+    if q and Q and Q.seasonalQuests and Q.seasonalQuests[q] == FAIRE and here and (here == 1429 or here == 1412) and E.db then
+        E.db.faireSite = {map = here, at = now()}
+    end
+    local proof = E.db and E.db.faireSite
+    local t = now()
+    if type(proof) == 'table' and proof.map and (not t or not proof.at or t - proof.at < FAIRE_PROOF_SECONDS) then return proof.map end
+    return nil
+end
+local function ringFor(name, s)
+    local all = ns.HolidayRings
+    local r = all and type(all[name]) == 'table' and all[name][s.faction]
+    if r and r.sites then
+        local site = R.FaireSite(s)
+        return site and r.sites[site] or nil
+    end
+    return r or nil
+end
+local function haveItems(f)
+    local count = C_Item and C_Item.GetItemCount or GetItemCount
+    for _, o in ipairs(f.objectives or NONE) do
+        if o.kind == 'item' and (tonumber(E.Call(count, o.target)) or 0) < (tonumber(o.count) or 1) then return false end
+    end
+    return true
+end
+local function ready(s, q) local l = live(s, q) return l ~= nil and (l.ready == true or l.ready == 1) end
+-- The work at a Stop the character can do now.
+local function doable(w, s)
+    local q, kind, item = w[1], w[2], w[3]
+    local f = questFacts(q)
+    if not f or finished(s, q) and not f.repeatable then return false end
+    local inlog = inLog(s, q)
+    if kind == 'pickup' then
+        if inlog or not questLive(q) or (tonumber(f.min_level) or 0) > (tonumber(s.level) or 0) or not eligible(q, s) then return false end
+        if item then
+            local count = C_Item and C_Item.GetItemCount or GetItemCount
+            if (tonumber(E.Call(count, item)) or 0) < 1 then return false end
+        end
+        return not f.repeatable or haveItems(f)
+    elseif kind == 'turnin' then
+        return inlog and (ready(s, q) or f.repeatable == true and haveItems(f))
+    end
+    return inlog and not ready(s, q)
+end
+local function legWork(leg, s)
+    local out = {}
+    for si, st in ipairs(leg.stops) do
+        for _, w in ipairs(st.work) do if doable(w, s) then out[#out + 1] = {stop = st, si = si, w = w} end end
+    end
+    return out
+end
+-- "23/41 Elders": the Leg's quests done, of those the character can do (repeatables never count).
+local function progress(name, leg, s)
+    local seen, done, total = {}, 0, 0
+    for _, st in ipairs(leg.stops) do
+        for _, w in ipairs(st.work) do
+            local q, f = w[1], questFacts(w[1])
+            if f and not seen[q] and not f.repeatable then
+                seen[q] = true
+                if finished(s, q) then done, total = done + 1, total + 1
+                elseif (tonumber(f.min_level) or 0) <= (tonumber(s.level) or 0) then total = total + 1 end
+            end
+        end
+    end
+    if total == 0 then return nil end
+    return format('%d/%d %s', done, total, PROGRESS_UNIT[name] or 'quests')
+end
+-- The Holiday to do now, or nil: {name, leg, work = the Leg's doable work in order, heading}.
+function R.HolidayNow(s)
+    local list = ns.HolidayQuestData
+    if type(s) ~= 'table' or not s.faction then return nil end
+    local here = type(s.position) == 'table' and E.World(s.position.mapID, s.position.x, s.position.y)
+    for _, name in ipairs(list and list.order or NONE) do
+        local ring = ticked(name) and holidayLive(name) and ringFor(name, s)
+        if ring then
+            local pick, pickWork
+            for _, leg in ipairs(ring.legs or NONE) do
+                local work = legWork(leg, s)
+                if work[1] then
+                    local st = leg.stops[1]
+                    local same = here and st and E.World(st.mapID, st.x, st.y) == here
+                    if not pick or same and not pick.same then pick, pickWork = {leg = leg, same = same}, work end
+                    if same then break end
+                end
+            end
+            if pick then
+                local p = progress(name, pick.leg, s)
+                return {name = name, leg = pick.leg, work = pickWork,
+                    heading = name .. ' · ' .. tostring(pick.leg.name) .. (p and (' · ' .. p) or '')}
+            end
+        end
+    end
+    return nil
+end
+-- QuestPlan's P.Apply, before planning: the Holiday under way (or one that may start here: at a Hub, or off any Zone
+-- ring) puts its current Leg's doable work first, as rows in the Leg's order (row._holiday = its name). Rows the
+-- planner already has for that work are taken over (moved to the Leg's Stop, no longer "do it now" for being near).
+function R.HolidayRows(out, s)
+    local h = R.HolidayNow(s)
+    local was = E.db and E.db.holidayUnderway
+    R.holiday = nil
+    if not h then
+        if E.db then E.db.holidayUnderway = nil end
+        return
+    end
+    if was ~= h.name then
+        local pos = type(s.position) == 'table' and s.position
+        if pos and R.Has(pos.mapID) and not R.HubAt(pos) then return end
+        if E.db then E.db.holidayUnderway = h.name end
+    end
+    R.holiday = h
+    local byId, data = {}, ns.ForeverQuestData
+    for i = #out, 1, -1 do
+        local row = out[i]
+        if type(row) == 'table' and row.id then byId[row.id] = row end
+    end
+    local mine, taken = {}, {}
+    for n, x in ipairs(h.work) do
+        local q, kind = x.w[1], x.w[2]
+        local shape = WORK_ROW[kind] or OBJECTIVE_ROW
+        local id = format(shape[2], q)
+        local st = x.stop
+        local f = data and data.quests and data.quests[q]
+        local title = f and f.title or ('quest ' .. q)
+        local dest = {mapID = st.mapID, x = st.x, y = st.y, name = title}
+        local row = byId[id]
+        if not row then
+            row = {id = id, quest = q, kind = shape[1], title = format(shape[3], title), body = format(shape[3], title),
+                category = 'Questing', questStep = true, level = f and f.level, source = 'Bundled quest facts'}
+        end
+        if not taken[row] then
+            taken[row] = true
+            row.destination, row.zone = dest, P.ZoneName and P.ZoneName(dest) or nil
+            row._holiday, row._holidayAt, row._questRisk = h.name, n, nil
+            for _, flag in ipairs(NEARBY_FLAGS) do row[flag] = nil end
+            if (row._priority or 0) >= 1100 then row._priority = 1000 end
+            mine[#mine + 1] = row
+        end
+    end
+    -- The planner's other rows for the same work (an objective's per-slot rows) wait behind the Holiday's.
+    local kept = {}
+    for _, row in ipairs(out) do if not taken[row] then kept[#kept + 1] = row end end
+    for i = 1, #mine + #kept do out[i] = mine[i] or kept[i - #mine] end
+end
+-- QuestPlan: the Holiday's rows are its trip, whatever their XP or level colour (row._holiday).
+function R.HolidayBlock(make)
+    local h = R.holiday
+    if not h then return nil end
+    local b = make(h.work[1].stop.mapID, h.name)
+    b.holiday, b.holidayHeading, b.siblingOf = h.name, h.heading, {}
+    return b
+end
+function R.TakeHoliday(b, st)
+    b.stops[#b.stops + 1] = st
+    b.quests[st.row.quest] = true
+    b.work = b.work + (st.work or 0)
+end
+-- The Holiday's trip keeps the Leg's order: no reordering by travel.
+function R.RouteHoliday(b, start, speed, faction)
+    if not b.holiday then return false end
+    sort(b.stops, function(x, y) return (x.row._holidayAt or 0) < (y.row._holidayAt or 0) end)
+    local travel, from = 0, start
+    b.route = {}
+    for _, st in ipairs(b.stops) do
+        b.route[#b.route + 1] = st
+        if from and st.loc then travel = travel + (P.TravelSeconds(from, st.loc, speed, faction) or 0) end
+        from = st.loc or from
+    end
+    b.travel, b.last = travel, from
+    b.minutes = (travel + b.work) / 60
+    return true
+end
+-- QuestPlan's Stage 2: a Holiday that starts here ('hub') or let go ('loop') plans afresh at once.
+function R.HolidayTurn(lock)
+    local first = lock and lock.plan and lock.plan.blocks[1]
+    local was = first and first.holiday
+    if R.holiday and was ~= R.holiday.name then return 'hub' end
+    if was and not R.holiday then return 'loop' end
+    return nil
+end
+-- Refit: a step of the Holiday new to the plan (a hand-in now ready, an objective once picked up) joins its trip in the
+-- Leg's order.
+function R.PlaceHoliday(blocks, st)
+    local b = blocks[1]
+    if not (b and b.holiday and st.row._holiday == b.holiday) then return false end
+    local at = #b.route + 1
+    for i, x in ipairs(b.route) do
+        if (x.row._holidayAt or 0) > (st.row._holidayAt or 0) then at = i break end
+    end
+    table.insert(b.route, at, st)
+    b.stops[#b.stops + 1] = st
+    if b.quests then b.quests[st.row.quest] = true end
+    b.minutes = (b.minutes or 0) + (st.work or 0) / 60
+    return true
+end
+-- The card (GroupedSteps.lua): nil unless the plan just applied starts with the Holiday's trip.
+function R.HolidayCard()
+    local last = P.last
+    local b = last and last.blocks and last.blocks[1]
+    if not (b and b.holiday) then return nil end
+    -- The progress as of this plan's rows (a refit keeps the trip but not its count).
+    local h = R.holiday
+    local heading = h and h.name == b.holiday and h.heading or b.holidayHeading
+    return {key = b.holiday .. ':' .. tostring(b.holidayHeading), name = b.holiday, heading = heading, quests = b.quests}
+end
 end
 
 -- Fresh Steps on a ring: let go of the order and the place on the ring, so the plan joins at the nearest Hub at once.

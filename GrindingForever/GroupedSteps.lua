@@ -744,15 +744,21 @@ local function ringSections(current)
  }
 end
 local RING_ROLE = {hub='pickup', stop='field'}
+-- A ticked Holiday's card (holiday rings ticket 05): one section, its heading the Holiday, the Leg and the progress
+-- ("Lunar Festival · Kalimdor · 23/41 Elders"), then the Leg's rows in the planner's order.
+local function holidaySections(current)
+ return {field={kind='field',name=current.heading,actions={}}}
+end
 
 local function routeRows(rows, state, current)
  local located, ranked, consumed = {}, {}, {}
- local sections = current.ring and ringSections(current) or {
+ local sections = current.holiday and holidaySections(current) or current.ring and ringSections(current) or {
   pickup={kind='pickup',name=current.hub and 'Pick up at '..current.hub or 'Pick up the quest',actions={}},
   field={kind='field',name=current.field and 'Complete in '..current.field or 'Complete objectives',actions={}},
   ['return']={kind='return',name=current.hub and 'Return to '..current.hub or 'Turn in the quest',actions={}},
  }
  local function role(row)
+  if current.holiday then return 'field' end
   return current.ring and RING_ROLE[current.places and current.places[row.id]] or roleOf(row)
  end
  local function add(kind, action)
@@ -820,7 +826,7 @@ local function routeRows(rows, state, current)
  for _, row in ipairs(rows) do
   if member(row) and row.kind == 'turnin' then returns[row.quest] = true end
  end
- for _, row in ipairs(located) do
+ for _, row in ipairs(current.holiday and {} or located) do
   local quest = D.quests[row.quest]
   local fact = locations[row.quest]
   if quest and fact and not returns[row.quest] then
@@ -851,8 +857,8 @@ local function routeRows(rows, state, current)
   end
  end
  if current.picked and selected.id ~= current.picked then current.picked = nil end
- local order = {'pickup','field','return'}
- if not current.ring and (first.row.starterTurnIn or first.row.localQuestTurnIn) then order = {'return','pickup','field'} end
+ local order = current.holiday and {'field'} or {'pickup','field','return'}
+ if not current.ring and not current.holiday and (first.row.starterTurnIn or first.row.localQuestTurnIn) then order = {'return','pickup','field'} end
  local view = {}
  for _, kind in ipairs(order) do
   local section = sections[kind]
@@ -873,6 +879,15 @@ function Steps.RouteGroups(rows, state)
  local view = N.model and N.model.view
  if not state or not state.position or state.questLogAvailable == false or (view and view ~= 'All' and view ~= 'Questing')
   or E.db and E.db.journey == 'Completionist' and not (ns.RingPlan and ns.RingPlan.Completionist(state)) then return rows end
+ -- A ticked Holiday under way (RingPlan.lua, holiday rings ticket 05): its card, ahead of the ring's.
+ local holiday = ns.RingPlan and ns.RingPlan.HolidayCard and ns.RingPlan.HolidayCard()
+ if holiday then
+  local id = 'quest-route:holiday:'..holiday.name
+  if not (route and route.id == id) then route = {id=id, name=holiday.name, holiday=true} end
+  route.quests, route.heading = holiday.quests, holiday.heading
+  return routeRows(rows, state, route) or rows
+ end
+ if route and route.holiday then route = nil end
  -- On a Zone ring (RingPlan.lua) the card is the Petal under way, "Durotar ring", in the planner's order.
  local ring = ns.RingPlan and ns.RingPlan.Now()
  if ring then

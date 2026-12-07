@@ -685,6 +685,7 @@ end
 
 -- `toward`: where the character goes after this trip, so the trip ends on that side.
 local function routeBlock(block, start, speed, faction, keepRow, toward)
+    if block.holiday and ns.RingPlan.RouteHoliday(block, start, speed, faction) then return end
     if block.ring and ns.RingPlan.Route(block, start, speed, faction) then return end
     if S2.loop(block, start, speed, faction) then return end
     local points = {start or block.stops[1].loc}
@@ -1880,6 +1881,8 @@ function P.Build(rows, s, pace, bags)
     local speed, faction, start = runSpeed(s), s.faction, s.position
     local values, blocks, byZone, tail = {}, {}, {}, {}
     local run = bagRun(rows, start, bags)
+    -- A ticked, live Holiday's rows are its own trip, first (RingPlan.lua, holiday rings ticket 05).
+    local holiday = ns.RingPlan and ns.RingPlan.HolidayBlock(newBlock)
     for _, row in ipairs(rows) do
         local q = row.quest
         values[q] = values[q] or P.QuestValue(q, s, pace, level)
@@ -1887,7 +1890,9 @@ function P.Build(rows, s, pace, bags)
         local st = {row = row, loc = row.destination, quest = qv, bagCost = S3.cost(row, bags),
             work = row.kind == 'objective' and P.WorkSeconds(row, s) or STOP_SECONDS}
         local loc = st.loc
-        if run and run.members[row] then
+        if holiday and row._holiday == holiday.holiday then
+            ns.RingPlan.TakeHoliday(holiday, st)
+        elseif run and run.members[row] then
             if not addStop(run, st) then tail[#tail + 1] = st end
         elseif waitsForSpace(row, s, bags) then
             st.waits = true
@@ -1974,6 +1979,10 @@ function P.Build(rows, s, pace, bags)
     if run and run.stops[1] then
         routeBlock(run, start, speed, faction, P.firstRow)
         table.insert(blocks, 1, run)
+    end
+    if holiday and holiday.stops[1] then
+        routeBlock(holiday, start, speed, faction)
+        table.insert(blocks, 1, holiday)
     end
     -- Later trips follow from where the previous one ends: the best value per minute from there, finishing this
     -- continent before crossing the sea unless the other side is clearly (CROSS_SEA times) better.
@@ -2427,12 +2436,15 @@ local function stopFor(row, s, pace, level, values)
 end
 local function onTrip(st)
     local loc = st.loc
-    return type(loc) == 'table' and loc.mapID and world(loc) and not st.row._questRisk
-        and not (st.quest.value < S1.WORTHLESS and not st.row._critical) and true or false
+    return type(loc) == 'table' and loc.mapID and world(loc) and (st.row._holiday or not st.row._questRisk
+        and not (st.quest.value < S1.WORTHLESS and not st.row._critical)) and true or false
 end
 function S2.decision(rows, s, bags, elsewhere)
     local lock = P.locked
     if not lock then return 'start' end
+    -- A ticked Holiday starting here, or let go (RingPlan.lua, holiday rings ticket 05).
+    local holiday = ns.RingPlan and ns.RingPlan.HolidayTurn(lock)
+    if holiday then return holiday end
     if elsewhere then return 'elsewhere' end
     -- On a Zone ring the order is planned afresh only back at a Hub (RingPlan.lua, the Hub rules).
     local ring = ns.RingPlan and ns.RingPlan.Decide(lock, rows, s)
@@ -2586,6 +2598,8 @@ function P.Apply(out, s)
     local insideSteps = ns.RingPlan and ns.RingPlan.TakeInside(out, s)
     -- A due Class trip's next pickup is a step wherever its giver stands (ticket zone-rings 19).
     if ns.RingPlan then ns.RingPlan.ClassPickups(out, s) end
+    -- A ticked, live Holiday's current Leg goes first, from the next Hub (holiday rings ticket 05).
+    if ns.RingPlan then ns.RingPlan.HolidayRows(out, s) end
     -- A hand-in step GF has no spot for says so (or names the NPC) instead of staying blank.
     for _, row in ipairs(out) do
         if type(row) == 'table' and row.kind == 'turnin' and type(row.quest) == 'number' and type(row.destination) ~= 'table' then
