@@ -889,6 +889,7 @@ local function questStartPoint(id)
     local p = type(points) == 'table' and points[1]
     return type(p) == 'table' and p.mapID and {mapID = p.mapID, x = p.x, y = p.y, zone = zoneName(p)} or P.FallbackStart(id)
 end
+P.QuestStartPoint = questStartPoint   -- a Class trip's next pickup (RingPlan.lua, ticket zone-rings 19)
 local function spellLabel(id)
     -- The newer spell-name call first, as Main.lua does (the older one gave nothing in game: "spell 348").
     local name = call(C_Spell and C_Spell.GetSpellName, id) or call(GetSpellInfo, id)
@@ -1889,7 +1890,7 @@ function P.Build(rows, s, pace, bags)
             st.holds = true
             tail[#tail + 1] = st
         elseif type(loc) ~= 'table' or not loc.mapID or not world(loc) or row._questRisk
-            or (qv.value < S1.WORTHLESS and not row._critical and not (E.db and E.db.journey == 'Completionist')) then
+            or (qv.value < S1.WORTHLESS and not row._critical and not row._classChain and not (E.db and E.db.journey == 'Completionist')) then
             tail[#tail + 1] = st
         else
             -- A step on a Bridge ring the character can use goes on its bridge Hub's trip (RingPlan.lua, tickets
@@ -2260,6 +2261,10 @@ local function sortOut(out, s, pace)
             if critical then
                 if row._questRisk == 'gray' then row._questRisk = nil end
                 setReason(row, {criticalLine(critical)})
+            elseif ns.RingPlan and ns.RingPlan.ClassChainOf(q, s) then
+                -- A due Class trip's quest is never dropped as gray, nor held back as red or elite: warriors solo
+                -- their elites (ticket zone-rings 19).
+                row._questRisk = nil
             else
                 -- Completionist drops nothing as gray (ticket zone-rings 09).
                 local why = not (E.db and E.db.journey == 'Completionist') and P.Obsolete(q, s, row._questRisk == 'gray', pace)
@@ -2573,6 +2578,8 @@ function P.Apply(out, s)
     P.left, P.awaiting = S1.sortOut(out, s, pace)
     -- Inside a dungeon its steps are no part of the plan: they go first, once the plan is made (ticket zone-rings 16).
     local insideSteps = ns.RingPlan and ns.RingPlan.TakeInside(out, s)
+    -- A due Class trip's next pickup is a step wherever its giver stands (ticket zone-rings 19).
+    if ns.RingPlan then ns.RingPlan.ClassPickups(out, s) end
     -- A hand-in step GF has no spot for says so (or names the NPC) instead of staying blank.
     for _, row in ipairs(out) do
         if type(row) == 'table' and row.kind == 'turnin' and type(row.quest) == 'number' and type(row.destination) ~= 'table' then

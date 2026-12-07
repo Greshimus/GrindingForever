@@ -24,14 +24,22 @@ local HUB_YARDS, GEAR_LOW = 120, 0.2
 local KIND_ORDER = {turnin = 1, accept = 2, objective = 3}
 local ACTION = {accept = 'pickup', turnin = 'turnin'}
 
-local function rings() return type(ns.ZoneRings) == 'table' and ns.ZoneRings or nil end
+-- The player's own faction's rings (ticket 17): a zone may have a Horde ring (ZoneRings) and an Alliance ring
+-- (AllianceZoneRings), both keyed by uiMapID.
+local function rings()
+    local s = E.state
+    local all = type(s) == 'table' and s.faction == 'Alliance' and ns.AllianceZoneRings or ns.ZoneRings
+    return type(all) == 'table' and all or nil
+end
 function R.Has(mapID)
     local all = rings()
     local ring = all and mapID and all[mapID]
     return type(ring) == 'table' and type(ring.hubs) == 'table' and ring.hubs[1] ~= nil
 end
--- A quest on a ring's Waiting list (above its Band, no level or no place): never a Stop on that ring (ticket 09).
+-- A quest on a ring's Waiting list (above its Band, no level or no place): never a Stop on that ring (ticket 09). Nor
+-- is a Class trip's quest (ticket 19): it belongs to its class chain.
 function R.Waits(mapID, q)
+    if R.ClassQuest(q) then return true end
     local all = rings()
     local ring = all and mapID and all[mapID]
     if type(ring) ~= 'table' or type(ring.waiting) ~= 'table' or not q then return false end
@@ -446,6 +454,7 @@ end
 -- Petal under way waits at its end (back at the Hub). Returns false when the step is not on a ring of the plan.
 function R.Place(blocks, st)
     local loc = st.loc
+    if R.PlaceClass(blocks, st) then return true end
     if R.PlaceBridge(blocks, st, E.state) then return true end
     if R.Waits(loc.mapID, st.row.quest) then return false end
     local model
@@ -820,18 +829,336 @@ end
 -- ordinary trip, only pickups and hand-ins from a bridge's or another Zone ring's trip. Mid-ring (a plan from scratch
 -- away from a Hub) nothing moves: the Petal finishes first and the next Hub plans the trip (R.Decide).
 local TRIP_KEYS = {stops = true, work = true, value = true, quests = true, xp = true, gold = true, upgrades = true, estimated = true, chainEnds = true}
+-- Moves every step that `tripFor(st, block)` gives a trip onto that trip's block; the rest stay on their block (a copy
+-- when some of its steps left). Blocks `skip` names are left alone.
+local function carve(blocks, skip, tripFor, make, add)
+    local out = {}
+    for _, b in ipairs(blocks) do
+        local rest
+        if not skip(b) then
+            for _, st in ipairs(b.stops) do
+                local t = tripFor(st, b)
+                if not (t and add(t.block, st)) then
+                    if not rest then
+                        rest = make(b.mapID, b.zone)
+                        for k, v in pairs(b) do if not TRIP_KEYS[k] then rest[k] = v end end
+                    end
+                    add(rest, st)
+                end
+            end
+            if rest and #rest.stops == #b.stops then rest = b end
+        else
+            rest = b
+        end
+        if rest then out[#out + 1] = rest end
+    end
+    return out
+end
+
+-- ---------------------------------------------------------------- Class trips (ticket 19)
+-- A class chain whose reward is an ability (ClassChains.lua: forms, spells, totems, pets, stances, poisons, class
+-- mounts) is a reason to leave the ring at the next Hub, like a dungeon trip, once the character can pick up every step
+-- (the chain's level). One trip runs the whole chain from first step to reward, across zones and continents, elites
+-- included: the steps of the quest under way, or the chain's next pickup wherever its giver stands (the trainer's letter
+-- first when the chain was never started), with the errands in each town it stops in. Class travel the character knows
+-- (Teleport: Moonglade, a mage's teleports) is used when quicker. Ahead of dungeon trips, after the bag trip. A chain
+-- quest abandoned drops that trip until Fresh Steps. Completionist the same. A Class trip's quests are on no Zone ring,
+-- Waiting list or Bridge (the ring builder leaves them out). Training stays a line: when the trip stops in the class
+-- trainer's town with training due but too dear, "Plan: you need 2g 40s more to train at Grezz Ragefist; grind some
+-- gold first."
+local NONE = {}
+local CLASS_TRAVEL = {    -- spell, where it lands (about)
+    {spell = 18960, name = 'Teleport: Moonglade', mapID = 1450, x = 44.9, y = 45.1},
+    {spell = 3567, name = 'Teleport: Orgrimmar', mapID = 1454, x = 48.0, y = 58.0},
+    {spell = 3563, name = 'Teleport: Undercity', mapID = 1458, x = 84.0, y = 16.0},
+    {spell = 3566, name = 'Teleport: Thunder Bluff', mapID = 1456, x = 22.0, y = 18.0},
+}
+local CAST_SECONDS, QUICKER_SECONDS = 10, 30
+local CAPITAL_NAME = {[1453] = 'Stormwind City', [1454] = 'Orgrimmar', [1455] = 'Ironforge', [1456] = 'Thunder Bluff',
+    [1457] = 'Darnassus', [1458] = 'Undercity'}
+-- The town a stop is in, for the trip's lines: a capital when the spot lies inside the city's own map (Turak Runetotem is
+-- filed on Mulgore's map but stands in Thunder Bluff), else the zone.
+local function townName(loc)
+    if CAPITAL_NAME[loc.mapID] then return CAPITAL_NAME[loc.mapID] end
+    local i, a, b = E.World(loc.mapID, loc.x, loc.y)
+    if i then
+        for m, name in pairs(CAPITAL_NAME) do
+            local j, a1, b1 = E.World(m, 0, 0)
+            local _, a2, b2 = E.World(m, 100, 100)
+            if j == i and a1 and a2 and a >= math.min(a1, a2) and a <= math.max(a1, a2) and b >= math.min(b1, b2) and b <= math.max(b1, b2) then
+                return name
+            end
+        end
+    end
+    return P.ZoneName(loc)
+end
+local classIndex, classMemo = nil, {}
+-- Every chain's quests (any faction): quest -> true.
+function R.ClassQuest(q)
+    local all = ns.ClassChains
+    if type(all) ~= 'table' or type(q) ~= 'number' then return false end
+    if not (classIndex and classIndex.data == all) then
+        classIndex = {data = all, quests = {}}
+        for _, c in ipairs(all) do for _, id in ipairs(c.quests or NONE) do classIndex.quests[id] = true end end
+    end
+    return classIndex.quests[q] == true
+end
+-- The chains for this character's class, faction and race.
+local function chainsFor(s)
+    local all = ns.ClassChains
+    if type(all) ~= 'table' or type(s) ~= 'table' then return NONE end
+    local cls, race, faction = tostring(s.class or ''):upper(), tonumber(s.raceId), s.faction
+    local k = cls .. ':' .. tostring(race) .. ':' .. tostring(faction)
+    local m = classMemo[k]
+    if m and m.data == all then return m.list end
+    local list = {}
+    for _, c in ipairs(all) do
+        if c.class == cls and c.faction == faction then
+            local ok = race == nil
+            for _, r in ipairs(c.races or NONE) do if r == race then ok = true end end
+            if ok then list[#list + 1] = c end
+        end
+    end
+    classMemo[k] = {data = all, list = list}
+    return list
+end
+local function live(s, q) local l = s.quests and s.quests[q] return type(l) == 'table' and l or nil end
+local function inLog(s, q) local l = live(s, q) return l ~= nil and (l.inLog == true or l.inLog == 1) end
+local function finished(s, q)
+    local l = live(s, q)
+    return (s.completed and s.completed[q]) == true or l ~= nil and (l.rewarded == true or l.rewarded == 1)
+end
+local function spellKnown(id) return E.Call(IsPlayerSpell, id) == true or E.Call(IsSpellKnown, id) == true end
+-- Done: every final quest handed in, or every ability it teaches known.
+local function chainDone(c, s)
+    local all = true
+    for _, f in ipairs(c.finals or NONE) do if not finished(s, f) then all = false break end end
+    if all then return true end
+    if not (c.spells and c.spells[1]) then return false end
+    for _, id in ipairs(c.spells) do if not spellKnown(id) then return false end end
+    return true
+end
+-- Abandoned: a chain quest seen in the log is gone without being handed in. Kept until Fresh Steps.
+R.classSeen = {}
+local function dropped(c, s)
+    local list = E.db and type(E.db.classTripDropped) == 'table' and E.db.classTripDropped
+    if list and list[c.key] then return true end
+    for _, q in ipairs(c.quests) do
+        if inLog(s, q) then R.classSeen[q] = true
+        elseif R.classSeen[q] then
+            R.classSeen[q] = nil
+            -- Just handed in, the game may say so before the character's state does.
+            local now = E.QuestState and E.QuestState(q)
+            if not finished(s, q) and not (type(now) == 'table' and now.rewarded == true) and E.db then
+                E.db.classTripDropped = list or {}
+                E.db.classTripDropped[c.key] = true
+                return true
+            end
+        end
+    end
+    return false
+end
+local function eligible(q, s)
+    local planner = ns.ForeverQuestPlanner
+    if planner and planner.Eligible then
+        local ok, yes = pcall(planner.Eligible, q, s)
+        return ok and yes == true
+    end
+    local data = ns.ForeverQuestData
+    local f = data and data.quests and data.quests[q]
+    return f ~= nil and (tonumber(f.min_level) or 0) <= (tonumber(s.level) or 0)
+end
+local function startOf(q) return P.QuestStartPoint and P.QuestStartPoint(q) end
+-- The quest under way (in the log), else the next pickup: the earliest step not yet done that the character can take,
+-- the nearest giver among alternatives (a letter from several trainers).
+local function nextStep(c, s)
+    local doneStep, busy = 0, nil
+    for i, q in ipairs(c.quests) do
+        if finished(s, q) then doneStep = math.max(doneStep, c.steps[i] or 0)
+        elseif inLog(s, q) and not busy then busy = q end
+    end
+    if busy then return busy, false, doneStep > 0 end
+    local best, bestStep, bestD
+    for i, q in ipairs(c.quests) do
+        local step = c.steps[i] or i
+        if step > doneStep and (not bestStep or step <= bestStep) and not finished(s, q) and eligible(q, s) then
+            local at = startOf(q)
+            local d = at and type(s.position) == 'table' and (yards(s.position, at) or P.TravelSeconds(s.position, at, 7, s.faction))
+            if not bestStep or step < bestStep or d and (not bestD or d < bestD) then best, bestStep, bestD = q, step, d or huge end
+        end
+    end
+    return best, best ~= nil, doneStep > 0, bestD
+end
+-- The due Class trips: {chain, quest (the one under way or to pick up), pickup (true: not in the log yet)}. One per
+-- ability: of a chain's versions (a priest's letter from each city) the one begun, else the nearest.
+function R.ClassDue(s)
+    local out, level = {}, type(s) == 'table' and tonumber(s.level)
+    if not level then return out end
+    local groups, order, doneGroup = {}, {}, {}
+    local list = chainsFor(s)
+    for _, c in ipairs(list) do
+        local g = c.class .. ':' .. tostring(c.ability) .. ':' .. c.level
+        if chainDone(c, s) then doneGroup[g] = true end
+    end
+    for _, c in ipairs(list) do
+        local g = c.class .. ':' .. tostring(c.ability) .. ':' .. c.level
+        if level >= c.level and not doneGroup[g] and not dropped(c, s) then
+            local q, pickup, begun, d = nextStep(c, s)
+            if q then
+                local cand, have = {chain = c, quest = q, pickup = pickup, begun = begun or not pickup, d = d or huge}, groups[g]
+                if not have then groups[g], order[#order + 1] = cand, g
+                elseif cand.begun and not have.begun or cand.begun == have.begun and cand.d < have.d then groups[g] = cand end
+            end
+        end
+    end
+    for _, g in ipairs(order) do out[#out + 1] = groups[g] end
+    return out
+end
+-- The chain a quest belongs to when its Class trip is due (Stage 1 never drops its steps as gray or risky).
+function R.ClassChainOf(q, s)
+    if not R.ClassQuest(q) then return nil end
+    for _, d in ipairs(R.ClassDue(s)) do
+        for _, id in ipairs(d.chain.quests) do if id == q then return d.chain end end
+    end
+end
+-- QuestPlan's P.Apply, before planning: each due chain's next pickup becomes a step wherever its giver stands (GF lists
+-- far pickups only for a chain like this), and the chain's steps are marked (row._classChain).
+function R.ClassPickups(out, s)
+    local due = R.ClassDue(s)
+    if not due[1] then return end
+    local mine, have = {}, {}
+    for _, d in ipairs(due) do for _, q in ipairs(d.chain.quests) do mine[q] = d.chain.key end end
+    for _, row in ipairs(out) do
+        if type(row) == 'table' and type(row.quest) == 'number' then
+            if row.id then have[row.id] = true end
+            if mine[row.quest] then row._classChain = mine[row.quest] end
+        end
+    end
+    local data = ns.ForeverQuestData
+    for _, d in ipairs(due) do
+        local q = d.pickup and d.quest
+        local at = q and startOf(q)
+        if at and not have['fq:' .. q .. ':accept:0'] then
+            local f = data and data.quests and data.quests[q]
+            local title = 'Accept ' .. (f and f.title or ('quest ' .. q))
+            table.insert(out, 1, {id = 'fq:' .. q .. ':accept:0', quest = q, kind = 'accept', title = title, body = title,
+                category = 'Questing', destination = at, zone = at.zone, level = f and f.level, questStep = true,
+                source = 'Bundled quest facts', classPickup = true, _classChain = d.chain.key})
+            have['fq:' .. q .. ':accept:0'] = true   -- a first step two chains share (Devourer of Souls) is one step
+        end
+    end
+end
+-- Refit (R.Place): a step of a Class trip's chain new to the plan (the next pickup, a hand-in now ready) joins that trip.
+function R.PlaceClass(blocks, st)
+    local key = st.row and st.row._classChain
+    if not key then return false end
+    for _, b in ipairs(blocks) do
+        if b.classTrip == key then
+            b.route[#b.route + 1], b.stops[#b.stops + 1] = st, st
+            if b.quests then b.quests[st.row.quest] = true end
+            b.minutes = (b.minutes or 0) + (st.work or 0) / 60
+            return true
+        end
+    end
+    return false
+end
+-- "Plan: you need 2g 40s more to train at Grezz Ragefist; grind some gold first." when the trip stops in the class
+-- trainer's town, training is due and the money covers none of it (else the training line, or nothing).
+local function goldLine(s, spots)
+    local D = ns.PlanData
+    local list = D and D.classTrainers and D.classTrainers[tostring(s.class or ''):upper()]
+    local training = list and P.Training and P.Training(s)
+    if not (training and #(training.list or NONE) > 0) or not P.CanAffordTraining or P.CanAffordTraining(s, training) then return nil end
+    local money = tonumber(s.money) or tonumber(E.Call(GetMoney)) or 0
+    local need = (tonumber(training.cost) or 0) - money
+    if need <= 0 then return nil end
+    for _, t in ipairs(list) do
+        if (not t.faction or t.faction == s.faction) and inTownOf(t, spots) then
+            local V = ns.QuestValue
+            return format('Plan: you need %s more to train at %s; grind some gold first.', V and V.Money and V.Money(need) or (need .. 'c'), t.name)
+        end
+    end
+end
+-- Class travel the character knows, when it reaches the trip's first stop quicker than the usual way.
+local function travelLine(s, to)
+    if type(to) ~= 'table' or type(s.position) ~= 'table' then return nil end
+    local speed = P.RunSpeed and P.RunSpeed(s) or 7
+    local usual
+    for _, t in ipairs(CLASS_TRAVEL) do
+        if t.mapID == to.mapID and s.position.mapID ~= to.mapID and spellKnown(t.spell) then
+            usual = usual or P.TravelSeconds(s.position, to, speed, s.faction) or huge
+            local via = CAST_SECONDS + (P.TravelSeconds(spot(t.mapID, t.x, t.y), to, speed, s.faction) or 0)
+            if via < usual - QUICKER_SECONDS then
+                return format('Use %s to get to %s: it\'s quicker.', t.name, townName(to))
+            end
+        end
+    end
+end
+-- R.Critical, first: the due Class trips' steps (taken from every trip, the ring under way included) become one trip
+-- per chain, with the errands in their towns (as dungeon trips take them; the ring under way keeps its own steps).
+local function classTrips(blocks, s, make, add, current)
+    local due = R.ClassDue(s)
+    if not due[1] then return blocks end
+    local byQuest, trips, tripOf = {}, {}, {}
+    for _, d in ipairs(due) do for _, q in ipairs(d.chain.quests) do byQuest[q] = d end end
+    for _, b in ipairs(blocks) do
+        if not b.bagRun then
+            for _, st in ipairs(b.stops) do
+                local d = type(st.loc) == 'table' and byQuest[st.row.quest]
+                if d then
+                    local t = tripOf[d]
+                    if not t then
+                        t = {spots = {}, due = {}, d = d}
+                        tripOf[d], trips[#trips + 1] = t, t
+                    end
+                    t.spots[#t.spots + 1], t.due[st] = st.loc, true
+                    if st.row.quest == d.quest and (not t.lead or (KIND_ORDER[st.row.kind] or 4) < (KIND_ORDER[t.lead.row.kind] or 4)) then t.lead = st end
+                end
+            end
+        end
+    end
+    if not trips[1] then return blocks end
+    for _, t in ipairs(trips) do
+        local loc = t.lead and t.lead.loc or t.spots[1]
+        t.zone = townName(loc)
+        t.block = make(loc.mapID, format('Class trip (%s)', t.zone))
+    end
+    local function tripFor(st, from)
+        for _, t in ipairs(trips) do if t.due[st] then return t end end
+        if from == current or from.bridge or from.ring or from.critical then if from == current or st.row.kind == 'objective' then return nil end end
+        for _, t in ipairs(trips) do if inTownOf(st.loc, t.spots) then return t end end
+    end
+    local out = carve(blocks, function(b) return b.bagRun end, tripFor, make, add)
+    local level, data = tonumber(s.level) or 0, ns.ForeverQuestData
+    for _, t in ipairs(trips) do
+        local b, c = t.block, t.d.chain
+        local f = data and data.quests and data.quests[t.d.quest]
+        b.critical, b.classTrip, b.siblingOf = true, c.key, {}
+        b.criticalLine = format('Plan: you\'re level %d, so GF goes for %s now (%s), with the other errands in %s.', level, tostring(c.ability),
+            f and f.title or ('quest ' .. t.d.quest), t.zone)
+        b.trainLine = trainLine(s, t.spots, t.zone) or goldLine(s, t.spots)
+        b.legLine = travelLine(s, t.lead and t.lead.loc or t.spots[1])
+        out[#out + 1] = b
+    end
+    return out
+end
+
 function R.Critical(blocks, s, make, add, homeMap)
     R.held = nil
-    if completionist() then return blocks end
     local current
     for _, b in ipairs(blocks) do if b.ring and b.mapID == homeMap then current = b end end
     if current and R.from and R.from.map == homeMap and not R.MostlyGray(current.mapID, current.quests) then
         R.held = true
         return blocks
     end
+    -- Class trips first (ticket 19); Completionist takes them too but no dungeon trips.
+    blocks = classTrips(blocks, s, make, add, current)
+    if completionist() then return blocks end
+    current = nil
+    for _, b in ipairs(blocks) do if b.ring and b.mapID == homeMap then current = b end end
     local trips, zones = {}, {}
     for _, b in ipairs(blocks) do
-        if b ~= current and not b.bagRun then
+        if b ~= current and not b.bagRun and not b.classTrip then
             for _, st in ipairs(b.stops) do
                 local d = type(st.loc) == 'table' and R.Due(st.row.quest, s)
                 if d then
@@ -852,26 +1179,8 @@ function R.Critical(blocks, s, make, add, homeMap)
         if from.bridge or from.ring or from.critical then if st.row.kind == 'objective' then return nil end end
         for _, k in ipairs(zones) do if inTownOf(st.loc, trips[k].spots) then return trips[k] end end
     end
-    local out, marker = {}, {}
-    for _, b in ipairs(blocks) do
-        local rest
-        if b ~= current and not b.bagRun then
-            for _, st in ipairs(b.stops) do
-                local t = tripFor(st, b)
-                if not (t and add(t.block, st)) then
-                    if not rest then
-                        rest = make(b.mapID, b.zone)
-                        for k, v in pairs(b) do if not TRIP_KEYS[k] then rest[k] = v end end
-                    end
-                    add(rest, st)
-                end
-            end
-            if rest and #rest.stops == #b.stops then rest = b end
-        else
-            rest = b
-        end
-        if rest then out[#out + 1] = rest end
-    end
+    local marker = {}
+    local out = carve(blocks, function(b) return b == current or b.bagRun or b.classTrip end, tripFor, make, add)
     for _, k in ipairs(zones) do
         local t, b = trips[k], trips[k].block
         local d, data = t.dungeon, ns.ForeverQuestData
@@ -884,18 +1193,24 @@ function R.Critical(blocks, s, make, add, homeMap)
     end
     return out
 end
--- QuestPlan's P.Build, once the trips are scored and the bridge weighed: the dungeon trips go first, best first.
+-- QuestPlan's P.Build, once the trips are scored and the bridge weighed: the Class trips go first (ticket 19), then the
+-- dungeon trips, best first.
 function R.CriticalFirst(blocks)
-    local list, kept = {}, {}
-    for _, b in ipairs(blocks) do if b.critical then list[#list + 1] = b else kept[#kept + 1] = b end end
-    if not list[1] then return end
-    for i, b in ipairs(list) do blocks[i] = b end
-    for i, b in ipairs(kept) do blocks[#list + i] = b end
+    local class, list, kept = {}, {}, {}
+    for _, b in ipairs(blocks) do
+        if b.classTrip then class[#class + 1] = b elseif b.critical then list[#list + 1] = b else kept[#kept + 1] = b end
+    end
+    if not (class[1] or list[1]) then return end
+    for _, b in ipairs(list) do class[#class + 1] = b end
+    for i, b in ipairs(class) do blocks[i] = b end
+    for i, b in ipairs(kept) do blocks[#class + i] = b end
 end
 -- R.Decide, standing in a Hub of the ring under way: a Critical quest elsewhere has come due since the order was
 -- planned (a level-up out on a Petal, a plan made mid-ring), so the Hub plans afresh. `known` = the quests due when it
 -- was planned at a Hub.
 function R.DueElsewhere(lock, rows, s, known)
+    -- A Class trip that came due (a level-up out on a Petal): Completionist too (ticket 19).
+    for _, d in ipairs(R.ClassDue(s)) do if not (known and known['class:' .. d.chain.key]) then return true end end
     if completionist() then return false end
     local first, onRing = lock.plan.blocks[1], {}
     for _, b in ipairs(lock.plan.blocks) do
@@ -912,6 +1227,7 @@ function R.DueSet(rows, s)
     local due = {}
     if R.held then return due end
     for _, row in ipairs(rows) do if type(row.quest) == 'number' and R.Due(row.quest, s) then due[row.quest] = true end end
+    for _, d in ipairs(R.ClassDue(s)) do due['class:' .. d.chain.key] = true end
     return due
 end
 
@@ -1108,6 +1424,9 @@ local Q = ns.ForeverQuestPlanner
 if type(Q) == 'table' and type(Q.Fresh) == 'function' then
     local fresh = Q.Fresh
     Q.Fresh = function(...)
+        -- An abandoned chain's Class trip is offered again (ticket 19).
+        if E.db then E.db.classTripDropped = nil end
+        R.classSeen = {}
         if P.journey and P.journey.ring then
             P.journey, P.locked, P.cache, P.bagRun = nil, nil, nil, nil
             if E.db then E.db.ringPlace = nil end
