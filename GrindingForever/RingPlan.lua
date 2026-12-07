@@ -531,6 +531,14 @@ local function questSet(mapID)
     ring._quests = set
     return set
 end
+-- A quest step the ring owns (ticket zone-rings 21): its quest is picked up, handed in or worked on the ring of the zone
+-- the step is in (not its Waiting list). The ring alone orders such a step: the old "a few steps away, do it now" rules
+-- (Main.lua: localQuestPickup, localQuestTurnIn, starterTurnIn, localCampIntro) don't lift it above the ring.
+function R.Holds(row)
+    local d = type(row) == 'table' and type(row.quest) == 'number' and row.destination
+    local set = type(d) == 'table' and questSet(d.mapID)
+    return set and set[row.quest] == true or false
+end
 -- The ring's quests have mostly gone gray: of the player's quests on the ring, more than half left the steps as
 -- outleveled (P.left; the kept gray quests, Critical or worth it for their chain, are not among them). `present` =
 -- the quests still planned (a set). Completionist drops nothing as gray, so its ring never goes gray.

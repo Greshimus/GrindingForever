@@ -701,6 +701,16 @@ local function applyActive(parent, action)
  parent.dungeonPrep,parent.dungeonPrepPhase,parent.priority = row.dungeonPrep,row.dungeonPrepPhase,row.priority
 end
 
+-- A card row's count read from the quest log now (ticket zone-rings 21). The card is built when the plan is worked out,
+-- but a kill or loot for the trip's own quests only redraws the list (RefreshGate.lua), so its stored count goes stale
+-- while the details under the selected row read live: the window asks here each time it draws. Nil when unknown.
+function Steps.LiveCount(action)
+ local child = type(action) == 'table' and action.objective
+ if not (child and child.quest and E.QuestState) then return nil end
+ local display = Steps.Instruction(child, E.QuestState(child.quest), child.destination)
+ return display and display.count
+end
+
 function Steps.SelectRouteAction(parent, id)
  if not parent or not parent.routeGroup then return false end
  for _, section in ipairs(parent.routeGroup.sections) do
@@ -788,7 +798,8 @@ local function routeRows(rows, state, current)
     elseif child.quest and not phase then detail = D.quests[child.quest] and D.quests[child.quest].title
     elseif row.craftReady then detail = row.profession end
     local action = {id=phase and child.id..':'..phase.id or child.id, title=title, detail=detail,
-     count=display and display.count, row=actionRow(row, child), state='ready', destination=child.destination}
+     count=display and display.count, row=actionRow(row, child), state='ready', destination=child.destination,
+     objective=display and child or nil}
     actions[#actions+1] = action
    end
    -- The raw row's chosen waypoint already honors travel and proximity.

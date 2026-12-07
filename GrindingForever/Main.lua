@@ -7003,6 +7003,16 @@ local function layoutStepDetails(step,body,content,width)
    if activeAction then break end
   end
   step=activeAction and activeAction.row and N.WorkflowLive(activeAction.row) or {}
+  -- The card's counts are read live here, like the details under the selected row (ticket zone-rings 21): a stored
+  -- 0/6 next to a live 1/6 printed the same objective twice.
+  local grouped=ns.GroupedQuestSteps
+  if grouped and grouped.LiveCount then
+   for _,section in ipairs(route.sections) do
+    for _,action in ipairs(section.actions) do
+     if action.state=='ready' then action.count=grouped.LiveCount(action) or action.count end
+    end
+   end
+  end
  end
  local sections=step.craftingSections
  local description=sections and step.craftingBody or step.body or ''

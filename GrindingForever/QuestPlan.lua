@@ -1630,16 +1630,22 @@ local function onTheWay(row)
     local zones = questZones(row.quest)
     return (zones[j.first] or j.second ~= nil and zones[j.second]) and true or false
 end
+-- On a Zone ring a step the ring owns is never "do it now" for being close by (ticket zone-rings 21): the ring places it
+-- (a new pickup joins its Hub or Stop, RingPlan.lua R.Place), whatever score the old ranking gave it. Only the nearby
+-- flags give way; a quest-starter item, dungeon prep, full bags or a pace pickup still lead.
 local function mustDo(row)
+    local ringOwns = ns.RingPlan and ns.RingPlan.Holds(row)
     for _, flag in ipairs(MUST_DO) do
-        if row[flag] and (flag ~= 'localQuestPickup' or onTheWay(row)) then return true end
+        local nearby = flag == 'localQuestPickup' or flag == 'localQuestTurnIn' or flag == 'starterTurnIn' or flag == 'localCampIntro'
+        if row[flag] and not (ringOwns and nearby) and (flag ~= 'localQuestPickup' or onTheWay(row)) then return true end
     end
     return false
 end
 local function reorderable(row)
     if type(row) ~= 'table' or type(row.quest) ~= 'number' or not (row.questStep or row.groupObjectives) then return false end
     if row.kind ~= 'accept' and row.kind ~= 'objective' and row.kind ~= 'turnin' then return false end
-    if mustDo(row) or (row._priority or 0) >= 1100 and not row.localQuestPickup then return false end
+    if mustDo(row) then return false end
+    if (row._priority or 0) >= 1100 and not row.localQuestPickup and not (ns.RingPlan and ns.RingPlan.Holds(row)) then return false end
     if row.overworldTravel then
         local leg = E.db and E.db.questTravelLeg
         if type(leg) == 'table' and leg.explicit then return false end
@@ -2593,7 +2599,9 @@ function P.Apply(out, s)
     for _, row in ipairs(out) do
         local away = row.localQuestPickup and not mustDo(row)
         demoted = demoted or away
-        if (row._priority or 0) >= 1100 and not away then top[#top + 1] = row else rest[#rest + 1] = row end
+        -- A step the ring owns stays with the ring's steps, whatever its old score (ticket zone-rings 21).
+        local ringOwns = ns.RingPlan and ns.RingPlan.Holds(row)
+        if (row._priority or 0) >= 1100 and not away and not ringOwns then top[#top + 1] = row else rest[#rest + 1] = row end
     end
     if demoted or promoted then
         for i, row in ipairs(top) do out[i] = row end
