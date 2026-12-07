@@ -223,7 +223,7 @@ function Runtime.Resolve(mapID, resources, profile)
     return Runtime.GetRoute(resources, profile)
 end
 
--- A route by its number in the zone pack: the Farming tab's cards name the route itself (farm routes ticket 08), so a
+-- A route by its number in the zone pack: the Farming tab's cards name the route itself, so a
 -- card that is not its zone's best for the picks still opens its own loop.
 function Runtime.ResolveRoute(mapID, routeID)
     local zone, reason = Runtime.ActivateZone(mapID)

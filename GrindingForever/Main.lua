@@ -11241,7 +11241,8 @@ function R.Open()
     end
    end
    B.routeEntries=entries;results:SetHeight(height)
-   empty:SetText(B.routeError or(ns.CompiledRoutes and #(B.routeSelectionNames or{})==1 and "No known loop for this item." or "No known loop for this mix of items."))
+   local FR=ns.FarmRoutes
+   empty:SetText(B.routeError or(FR and(#(B.routeSelectionNames or{})==1 and FR.NO_ROUTE or FR.NO_LOOP)or "No mapped outdoor route is available for the complete selection."))
    farmPlace(empty,results,8*unit,8*unit,width-16*unit,80*unit)
    syncMatches();B.DrawRoutes();B.layingOutRoutes=nil
   end

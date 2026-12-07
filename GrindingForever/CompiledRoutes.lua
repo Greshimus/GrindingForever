@@ -1,4 +1,4 @@
--- The Farming tab's routes (farm routes ticket 08): the rebuilt Farm route cards (FarmRoutes.lua) as route choices.
+-- The Farming tab's routes: GF's Farm route cards (FarmRoutes.lua) as route choices.
 -- Every character sees the same cards in the same order for the same items: best items per hour first, distance only
 -- between two cards showing the same figure, at most maxCards. Each card names the route and shows its items per
 -- hour, mob levels (red when its lowest mob is above the character, still shown), up to three "also" drops and the
@@ -10,7 +10,8 @@ if not (R and F and K and N and Runtime and Runtime.ResolveRoute and Lookup) the
 
 local CR = { maxMaterials = 4, maxCards = 10, revision = "farm-routes-20261207.1" }
 ns.CompiledRoutes = CR
-local abs, max, sqrt, huge = math.abs, math.max, math.sqrt, math.huge
+local abs, max, min, sqrt, huge = math.abs, math.max, math.min, math.sqrt, math.huge
+local ipairs, type = ipairs, type
 local sort, concat, format = table.sort, table.concat, string.format
 local preview, frame
 local WALKING = "walk"
@@ -92,8 +93,9 @@ local function zoneDistance(mapID, player)
     end
 end
 
--- The new routes have no fish (School circuits and Fishing spots come later), so no route needs a fishing pole.
-function CR.RequiresFishing() return false end
+-- Whether a chosen route needs a fishing pole for an item (Main.lua's start check asks). GF's Farm routes have no
+-- fish yet (School circuits and Fishing spots come later), so none does.
+function CR.RequiresFishing(_choice, _itemID) return false end
 
 -- The highest skill each picked gathering profession needs ("Needs Herbalism 1, Mining 65"), and the skills to check
 -- before the route starts.
@@ -119,7 +121,8 @@ local function levelsText(card, level)
     return text, false
 end
 
--- What the card says under its title: items per hour (each pick's share for a mix), levels, profession, "also" drops.
+-- What the card says under its title: items per hour (each pick's share for a mix), levels, profession, "also" drops,
+-- and the shown items whose figure leans on a default drop chance no source confirms yet.
 local function cardText(card, needs, level)
     local rate = format("%g an hour", card.items_per_hour)
     if #card.items > 1 then
@@ -132,6 +135,7 @@ local function cardText(card, needs, level)
     if needs then parts[#parts + 1] = needs end
     local text = concat(parts, " · ")
     if card.also_text then text = text .. "\n" .. card.also_text end
+    if card.unconfirmed_text then text = text .. "\n" .. card.unconfirmed_text end
     return text, red
 end
 
@@ -153,48 +157,86 @@ local function better(a, b)
     return Lookup.ByRate(a.card, b.card)
 end
 
--- The cards the Farming tab shows: {choice, rank, title, reason, red, card}, at most maxCards.
-local function rankChoices(choices, materials)
+-- Choices for cards, best first; the first is the one the start flow takes.
+local function ordered(cards, materials, ids, player)
+    local choices = {}
+    for i, card in ipairs(cards) do choices[i] = choiceFor(card, materials, ids, player) end
     sort(choices, better)
-    local _, needs = skillsFor(materials or (choices[1] and choices[1].materials) or {})
+    if choices[1] then choices[1].recommendation = "Recommended" end
+    return choices
+end
+
+-- The cards the Farming tab shows: {choice, rank, title, reason, red, card}, at most maxCards. Only these get their
+-- full words ("also" drops, each pick's share).
+local function shown(choices, materials)
+    local _, needs = skillsFor(materials)
     local level = read(UnitLevel, "player") or 1
     local rows = {}
-    for i = 1, math.min(#choices, CR.maxCards) do
+    for i = 1, min(#choices, CR.maxCards) do
         local choice = choices[i]
-        local text, red = cardText(choice.card, needs, level)
-        local title = i .. ". " .. choice.card.name
-        rows[i] = { choice = choice, rank = i, card = choice.card, red = red, reason = text,
+        local card = Lookup.Fill(choice.card, choice.reference.compiledResources)
+        local text, red = cardText(card, needs, level)
+        local title = i .. ". " .. card.name
+        rows[i] = { choice = choice, rank = i, card = card, red = red, reason = text,
             title = red and (RED .. title .. "|r") or title }
     end
-    if choices[1] then choices[1].recommendation = "Recommended" end
     return rows
 end
 
-local function choicesFrom(cards, materials, ids, player)
-    local choices = {}
-    for i, card in ipairs(cards) do choices[i] = choiceFor(card, materials, ids, player) end
-    return choices
+-- Every zone's cards for a selection, unranked: what CR.Choices and CR.Shortlist share.
+local function allCards(materials, player)
+    local ids, why = resources(materials)
+    if not ids then return nil, why end
+    local cards = {}
+    for _, zone in ipairs(Lookup.Zones(ids)) do
+        for _, card in ipairs(Lookup.ZoneCards(ids, zone)) do cards[#cards + 1] = card end
+    end
+    local message = #cards == 0 and (#ids == 1 and Lookup.NO_ROUTE or Lookup.NO_LOOP) or nil
+    return ordered(cards, materials, ids, hasCoordinates(player) and player or nil), message
 end
 
 -- Every route choice for the selection, best first (the start flow takes the first).
 function CR.Choices(materials, player)
-    local ids, why = resources(materials)
-    if not ids then return {}, why end
-    if not hasCoordinates(player) then player = nil end
-    local cards, message = Lookup.Cards(ids)
-    local choices = choicesFrom(cards, materials, ids, player)
-    rankChoices(choices, materials)
-    return choices, message
+    local choices, why = allCards(materials, player)
+    return choices or {}, why
 end
 
 -- The cards the Farming tab shows for a selection, or an empty list and the "no known loop" message.
 function CR.Shortlist(materials, player)
-    local ids, why = resources(materials)
-    if not ids then return {}, why end
-    if not hasCoordinates(player) then player = nil end
-    local cards, message = Lookup.Cards(ids)
-    if #cards == 0 then return {}, message end
-    return rankChoices(choicesFrom(cards, materials, ids, player), materials)
+    local choices, why = allCards(materials, player)
+    if not choices or #choices == 0 then return {}, why end
+    return shown(choices, materials)
+end
+
+-- The loop point nearest the player, in world yards when both maps share a continent, else on the same map.
+local function nearestEntry(points, mapID)
+    local player, nearest, best = position(), 1, nil
+    if not player then return nearest end
+    local client = ns.Retail and ns.Retail.Client
+    local world, px, py = read(client and client.WorldPosition, player.mapID, player.x * 100, player.y * 100)
+    local map, ox, oy = read(client and client.WorldPosition, mapID, 0, 0)
+    local east, ex, ey = read(client and client.WorldPosition, mapID, 100, 0)
+    local south, sx, sy = read(client and client.WorldPosition, mapID, 0, 100)
+    local metric = map and map == world and east == map and south == map
+        and finite(px) and finite(py) and finite(ox) and finite(oy) and finite(ex) and finite(ey) and finite(sx) and finite(sy)
+    for i, point in ipairs(points) do
+        local distance
+        if metric then
+            local x = ox + point[1] * (ex-ox)/100 + point[2] * (sx-ox)/100
+            local y = oy + point[1] * (ey-oy)/100 + point[2] * (sy-oy)/100
+            distance = (x-px)^2 + (y-py)^2
+        elseif player.mapID == mapID then distance = (point[1]-player.x*100)^2 + (point[2]-player.y*100)^2 end
+        if distance and (not best or distance < best) then nearest, best = i, distance end
+    end
+    return nearest
+end
+
+local function geometryMatches(copy, original)
+    if #copy ~= #original - 1 then return false end
+    for i, point in ipairs(copy) do
+        if point[1] ~= original[i][1] or point[2] ~= original[i][2] then return false end
+    end
+    return true
 end
 
 function CR.PrepareChoice(choice)
@@ -204,20 +246,12 @@ function CR.PrepareChoice(choice)
     if #points < 4 or #points > 513 or points[1][1] ~= points[#points][1] or points[1][2] ~= points[#points][2] then
         return false, "The route changed. Find routes again."
     end
-    if #ref.points > 0 and #ref.points ~= #points - 1 then return false, "The route changed. Find routes again." end
+    if #ref.points > 0 and not geometryMatches(ref.points, points) then return false, "The route changed. Find routes again." end
     if #ref.points == 0 then
         for i = 1, #points - 1 do ref.points[i] = { points[i][1], points[i][2] } end
     end
     ref.compiledMetadata = metadata
-    choice.start = 1
-    local player = position()
-    if player and player.mapID == choice.mapID then
-        local best
-        for i, point in ipairs(ref.points) do
-            local d = (point[1] - player.x * 100)^2 + (point[2] - player.y * 100)^2
-            if not best or d < best then choice.start, best = i, d end
-        end
-    end
+    choice.start = nearestEntry(ref.points, choice.mapID)
     return true
 end
 
@@ -280,9 +314,9 @@ function CR.FindRoutes(browser, present)
             return
         end
         job.worker:SetScript("OnUpdate", nil); job.worker:Hide()
-        local choices = choicesFrom(job.cards, materials, ids, player)
+        local choices = ordered(job.cards, materials, ids, player)
         if #choices == 0 then browser.routeError = #ids == 1 and Lookup.NO_ROUTE or Lookup.NO_LOOP end
-        present(choices, rankChoices(choices, materials))
+        present(choices, shown(choices, materials))
     end)
     job.worker:Show()
     return true
@@ -293,6 +327,7 @@ local function decorate(route, choice)
     route.reference, route.compiledCircuit = choice.reference, true
     route.multiMaterials = #choice.materials > 1 and choice.materials or nil
     local card = choice.reference.compiledCard
+    if card then Lookup.Fill(card, choice.reference.compiledResources) end
     local body = "Gather " .. materialNames(choice.materials) .. "."
     if card then body = body .. " " .. format("%g an hour.", card.items_per_hour) .. (card.also_text and (" " .. card.also_text .. ".") or "") end
     route.compiledStepIDs = {}
