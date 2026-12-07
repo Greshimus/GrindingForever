@@ -11,6 +11,8 @@ ns.RefreshGate = G
 G.light = {
     QUEST_LOG_UPDATE = true, UNIT_QUEST_LOG_CHANGED = true, BAG_UPDATE_DELAYED = true,
     PLAYER_MONEY = true, ZONE_CHANGED = true, UNIT_SPELLCAST_SUCCEEDED = true,
+    -- Mostly weapon skill-ups in combat; profession, riding and class-skill ranks are in the signature (skillMark).
+    SKILL_LINES_CHANGED = true,
 }
 -- QuestPlan's LOW_BAG_SLOTS: at or under this many free spaces the plan weighs a bag trip.
 G.LOW_BAG_SLOTS = 4
@@ -62,8 +64,33 @@ local function bagMark()
     if not valid then return 'bags?' end
     return free == 0 and 'full' or free <= G.LOW_BAG_SLOTS and 'low' or 'ok'
 end
+-- Skill ranks the plan reads: every skill line except those under the Weapon Skills header (weapons and Defense), which
+-- nothing in the plan looks at. Read through whichever skill API the client has, like Main.lua's E.Snapshot.
+local function skillMark()
+    local marks, weapons = {}, false
+    local api = C_SkillInfo
+    local function line(name, header, rank)
+        if type(name) ~= 'string' then return end
+        if header then weapons = name:find('Weapon') ~= nil return end
+        if not weapons then marks[#marks + 1] = name .. ':' .. tostring(number(rank) or 0) end
+    end
+    if api and type(api.GetNumSkillLines) == 'function' and type(api.GetSkillLineInfo) == 'function' then
+        for i = 1, min(number(call(api.GetNumSkillLines)) or 0, 500) do
+            local v = call(api.GetSkillLineInfo, i)
+            if type(v) == 'table' then line(v.name, v.isHeader, v.rank) end
+        end
+    else
+        for i = 1, min(number(call(GetNumSkillLines)) or 0, 500) do
+            local name, header, _, rank = call(GetSkillLineInfo, i)
+            line(name, header, rank)
+        end
+    end
+    sort(marks)
+    return concat(marks, ';')
+end
 
--- What a light event can change in the plan, as one string: quests in the log, their finished objectives, bag state.
+-- What a light event can change in the plan, as one string: quests in the log, their finished objectives, bag state,
+-- skill ranks other than weapons.
 -- trip is the quest set of the trip under way ({[questID] = true}); without one, every count matters. During a bag trip
 -- (bagRun) a trip quest's objective going from nothing to something also counts (see questMark); kills, more of an item
 -- already carried, and free spaces within low or full do not change which hand-ins free space.
@@ -77,6 +104,7 @@ function G.Signature(trip, bagRun)
     end
     sort(parts)
     parts[#parts + 1] = bagMark()
+    parts[#parts + 1] = skillMark()
     return concat(parts, ',')
 end
 

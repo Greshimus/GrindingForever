@@ -225,7 +225,9 @@ function B.Opportunity(state, position)
     end
 
     if position == nil then position = state.position end
-    local money = state.money
+    -- Live money: coin no longer replans, so the plan's snapshot may be behind.
+    local live = E.Call(GetMoney)
+    local money = number(live) and live or state.money
     if not number(money) then return end
     if position then
         for key, site in pairs(deferredTrainers) do
@@ -814,8 +816,10 @@ watch:SetScript('OnEvent',function(_,event)
     elseif event=='BAG_UPDATE_DELAYED' and not readBooks() then return end
     P.dirty=true
 end)
-for _,event in ipairs({'TRAINER_SHOW','TRAINER_UPDATE','TRAINER_CLOSED','PLAYER_MONEY','UPDATE_FACTION',
-    'BAG_UPDATE_DELAYED','PLAYER_ENTERING_WORLD','SKILL_LINES_CHANGED'}) do watch:RegisterEvent(event) end
+-- Not coin or skills: the trainer card reads live money every second (B.Opportunity), and the runtime gate plans when a
+-- profession is learned or ranks up (RefreshGate skillMark); perf capture, Feralheart 2026-12-06: 10 of 39 full plans.
+for _,event in ipairs({'TRAINER_SHOW','TRAINER_UPDATE','TRAINER_CLOSED','UPDATE_FACTION',
+    'BAG_UPDATE_DELAYED','PLAYER_ENTERING_WORLD'}) do watch:RegisterEvent(event) end
 
 local checkedAt=0
 local tick=N.Tick

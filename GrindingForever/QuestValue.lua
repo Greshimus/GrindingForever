@@ -996,9 +996,16 @@ if events then
     end
     pcall(events.RegisterEvent, events, 'QUEST_LOG_UPDATE')
     for event in pairs(V.REWARD_EVENTS) do pcall(events.RegisterEvent, events, event) end
-    -- Items arriving in a burst refresh the values once, half a second after the first.
-    local refreshQueued = false
+    -- Items arriving in a burst refresh the values once, after none has arrived for 1.5 s (at most 5 s after the first):
+    -- each refresh is a full plan (perf capture, Feralheart 2026-12-06: item details trickling in planned every 0.5 s).
+    local SETTLE, LONGEST = 1.5, 5
+    local refreshQueued, firstArrival, lastArrival = false, 0, 0
     local function refresh()
+        local now = num(call(GetTime))
+        if now and now - lastArrival < SETTLE and now - firstArrival < LONGEST and C_Timer and C_Timer.After then
+            C_Timer.After(0.5, refresh)
+            return
+        end
         refreshQueued = false
         reset(false)
         dirty()
@@ -1010,8 +1017,10 @@ if events then
         elseif event == 'GET_ITEM_INFO_RECEIVED' or event == 'ITEM_DATA_LOAD_RESULT' then
             if type(id) == 'number' and pending[id] then
                 pending[id] = nil
+                lastArrival = num(call(GetTime)) or 0
                 if not refreshQueued then
                     refreshQueued = true
+                    firstArrival = lastArrival
                     if C_Timer and C_Timer.After then C_Timer.After(0.5, refresh) else refresh() end
                 end
             end
@@ -1021,6 +1030,9 @@ if events then
             -- First visit with this spec active: what is worn now is its gear.
             local saved = E.db and type(E.db.specGear) == 'table' and E.db.specGear[Spec.active()]
             if not saved then pcall(Spec.snapshot) end
+        elseif event == 'SKILL_LINES_CHANGED' then
+            -- Mostly weapon skill-ups; a profession learned or ranked up plans through the runtime gate (RefreshGate).
+            reset(false)
         else
             if event == 'PLAYER_EQUIPMENT_CHANGED' then pcall(Spec.snapshot) end
             reset(event == 'CHARACTER_POINTS_CHANGED' or event == 'PLAYER_TALENT_UPDATE' or event == 'PLAYER_LEVEL_UP'
