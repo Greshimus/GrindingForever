@@ -1167,6 +1167,11 @@ end
 
 function R.Critical(blocks, s, make, add, homeMap)
     R.held = nil
+    -- Back from a Holiday (holiday rings ticket 06): the Return Hub first; a trip due meanwhile leaves from there.
+    if R.from and R.from.returning then
+        R.held = true
+        return blocks
+    end
     local current
     for _, b in ipairs(blocks) do if b.ring and b.mapID == homeMap then current = b end end
     if current and R.from and R.from.map == homeMap and not R.MostlyGray(current.mapID, current.quests) then
@@ -1606,6 +1611,7 @@ end
 -- ring) puts its current Leg's doable work first, as rows in the Leg's order (row._holiday = its name). Rows the
 -- planner already has for that work are taken over (moved to the Leg's Stop, no longer "do it now" for being near).
 function R.HolidayRows(out, s)
+    R.holidayStart = nil
     -- A row kept from an earlier pass is the planner's again until the Holiday takes it below.
     for _, row in ipairs(out) do if type(row) == 'table' then row._holiday, row._holidayAt = nil, nil end end
     local h = R.HolidayNow(s)
@@ -1704,19 +1710,15 @@ function R.HolidayTurn(lock, rows)
     if was and not R.holiday then return 'loop' end
     return nil
 end
--- QuestPlan's P.Build, once the trips are cut into Petals: a plan that starts a Holiday at a Hub keeps the Return point,
--- the ring's first Petal from that Hub (the one it was about to do). Two Holidays back to back keep the first.
-function R.SaveReturn(blocks)
+-- QuestPlan's P.Build, as each trip is first routed from where the player stands: a plan that starts a Holiday at a
+-- Hub keeps the Return point, the first Petal of that ring's walk from here (the one the player was about to do). Two
+-- Holidays back to back keep the first.
+function R.SaveReturn(b)
     local start = R.holidayStart
+    local part = b.ringParts and b.ringParts[1]
+    if not (start and part and b.mapID == start.map and E.db) or E.db.holidayReturn then return end
     R.holidayStart = nil
-    if not (start and blocks[1] and blocks[1].holiday and E.db) or E.db.holidayReturn then return end
-    local pick
-    for _, b in ipairs(blocks) do
-        if b.ringHub and b.mapID == start.map and (not pick or b.ringHub == start.hub and pick.ringHub ~= start.hub) then pick = b end
-    end
-    if pick then
-        E.db.holidayReturn = {map = pick.mapID, hub = pick.ringHubIndex, petal = pick.ringPetal, dir = pick.ringWalk and pick.ringWalk.dir}
-    end
+    E.db.holidayReturn = {map = b.mapID, hub = part.hub, petal = part.petal, dir = b.ringWalk and b.ringWalk.dir}
 end
 -- P.Build, after the order is set: the ring of the Return point goes first, ahead of everything else.
 function R.ReturnFirst(blocks)
@@ -1724,53 +1726,46 @@ function R.ReturnFirst(blocks)
     if not back then return end
     for i, b in ipairs(blocks) do
         if b.ring and b.mapID == back.map then
-            if i > 1 then table.insert(blocks, 1, table.remove(blocks, i)) end
+            local at = blocks[1] and blocks[1].bagRun and blocks[1] ~= b and 2 or 1
+            if i > at then table.insert(blocks, at, table.remove(blocks, i)) end
             return
         end
     end
 end
 -- On the way back, far away on the same continent: "Fly to Orgrimmar" from the known flight path nearest the player,
--- when flying is quicker. Until the player is back at that Hub, or the plan no longer starts with that ring.
-local function nearestKnown(w, known)
-    local best, bestD
-    for _, p in ipairs(known) do
-        if p.w and p.w[1] == w[1] then
-            local d = math.sqrt((p.w[2] - w[2]) ^ 2 + (p.w[3] - w[3]) ^ 2)
-            if not bestD or d < bestD then best, bestD = p, d end
-        end
-    end
-    return best
+-- when flying is quicker. Until the player reaches that ring's zone, or the plan no longer starts with that ring.
+local function flightName(p)
+    return p.npc and P.ZoneName(p) or p.name or 'the flight master'
+end
+-- The two flight paths to use between `pos` and `to`, when flying is quicker than riding; nil otherwise.
+local function quickerFlight(pos, to, s)
+    local a, b = {E.World(pos.mapID, pos.x, pos.y)}, {E.World(to.mapID, to.x, to.y)}
+    if not (a[1] and a[1] == b[1]) then return nil end
+    local speed = P.RunSpeed(s)
+    local by = P.TravelSeconds(pos, to, speed, s.faction)
+    local ride = P.TravelSeconds(pos, to, speed, s.faction, NO_FLIGHTS)
+    if not (by and ride and by < ride - QUICKER_SECONDS) then return nil end
+    local known = P.KnownFlights(s)
+    local from, land = P.NearestSpot(a, known), P.NearestSpot(b, known)
+    if from and land and from ~= land then return from, land end
 end
 function R.ReturnFlight(plan, s)
     local back = E.db and E.db.holidayBack
     if type(back) ~= 'table' then return nil end
     local b = plan and plan.blocks and plan.blocks[1]
     local all = rings()
-    local ring = all and all[back.map]
-    local h = ring and ring.hubs[back.hub]
+    local h = all and all[back.map] and all[back.map].hubs[back.hub]
     local pos = type(s) == 'table' and s.position
-    if not (h and b and b.ringHub and b.mapID == back.map and type(pos) == 'table') or R.HubAt(pos) == h.name then
+    if not (h and b and b.ringHub and b.mapID == back.map and type(pos) == 'table') or pos.mapID == back.map then
         E.db.holidayBack = nil
         return nil
     end
-    local to = spot(back.map, h.x, h.y, h.name)
-    local i, x, y = E.World(pos.mapID, pos.x, pos.y)
-    local j, u, v = E.World(to.mapID, to.x, to.y)
-    if not (i and j and i == j) then return nil end
-    local speed = P.RunSpeed and P.RunSpeed(s) or 7
-    local by = P.TravelSeconds(pos, to, speed, s.faction)
-    local walkOnly = P.TravelSeconds(pos, to, speed, s.faction, NO_FLIGHTS)
-    if not (by and walkOnly and by < walkOnly - QUICKER_SECONDS) then return nil end
-    local known = P.KnownFlights(s)
-    local from, land = nearestKnown({i, x, y}, known), nearestKnown({j, u, v}, known)
-    if not (from and land) or from == land then return nil end
-    local fromName, landName = from.zone or from.name or 'the flight master', land.zone or land.name or 'the flight master'
-    if land.mapID and P.ZoneName then landName = land.npc and P.ZoneName(land) or land.name or landName end
-    if from.mapID and P.ZoneName then fromName = from.npc and P.ZoneName(from) or from.name or fromName end
-    return {id = 'gf-plan:holiday-back-flight', kind = 'information', category = 'Questing', title = 'Fly to ' .. landName,
+    local from, land = quickerFlight(pos, spot(back.map, h.x, h.y, h.name), s)
+    if not from then return nil end
+    return {id = 'gf-plan:holiday-back-flight', kind = 'information', category = 'Questing', title = 'Fly to ' .. flightName(land),
         body = format('Fly from %s to %s, then go to %s: it\'s quicker than riding. GF takes you back to the ring where you left it.',
-            fromName, landName, h.name),
-        destination = P.Spot and P.Spot(from, 'Flight master') or {mapID = from.mapID, x = from.x, y = from.y}, planFlight = true, questStep = false}
+            flightName(from), flightName(land), h.name),
+        destination = P.Spot(from, 'Flight master'), planFlight = true, questStep = false}
 end
 -- Refit: a step of the Holiday new to the plan (a hand-in now ready, an objective once picked up) joins its trip in the
 -- Leg's order.

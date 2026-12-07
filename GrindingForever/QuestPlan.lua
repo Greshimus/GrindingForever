@@ -1945,6 +1945,8 @@ function P.Build(rows, s, pace, bags)
     if ns.RingPlan then blocks = ns.RingPlan.Critical(blocks, s, newBlock, addStop, homeMap) end
     for _, b in ipairs(blocks) do
         routeBlock(b, start, speed, faction, P.firstRow)
+        -- A Holiday starting at a Hub: the ring's walk from here is the Return point (holiday rings ticket 06).
+        if b.ring and ns.RingPlan then ns.RingPlan.SaveReturn(b) end
         b.score = b.value / max(1, b.minutes)
         -- A ring whose quests have mostly gone gray loses its pull (ticket zone-rings 07): the best place wins.
         b.leaving = b.ring and ns.RingPlan.MostlyGray(b.mapID, b.quests) or nil
@@ -1984,8 +1986,6 @@ function P.Build(rows, s, pace, bags)
         routeBlock(holiday, start, speed, faction)
         table.insert(blocks, 1, holiday)
     end
-    -- A Holiday just over: its Return point's ring goes first (holiday rings ticket 06).
-    if ns.RingPlan then ns.RingPlan.ReturnFirst(blocks) end
     -- Later trips follow from where the previous one ends: the best value per minute from there, finishing this
     -- continent before crossing the sea unless the other side is clearly (CROSS_SEA times) better.
     if #blocks > 1 then
@@ -2022,14 +2022,13 @@ function P.Build(rows, s, pace, bags)
         end
     end
     -- On a bridge the trips go Hub to Hub (RingPlan.lua, ticket zone-rings 15).
+    -- A Holiday just over: its Return point's ring goes first, after a bag trip (holiday rings ticket 06).
+    if ns.RingPlan then ns.RingPlan.ReturnFirst(blocks) end
     if ns.RingPlan and ns.RingPlan.WalkBridge(blocks, start, speed, faction) then
         routeBlock(blocks[1], start, speed, faction, P.firstRow)
         if #blocks > 1 then laterTravel(blocks, start, speed, faction) end
     end
-    if ns.RingPlan then
-        blocks = ns.RingPlan.Explode(blocks)
-        ns.RingPlan.SaveReturn(blocks)
-    end
+    if ns.RingPlan then blocks = ns.RingPlan.Explode(blocks) end
     sort(tail, function(a, b) return (a.row._priority or 0) > (b.row._priority or 0) end)
     local order = {}
     for _, b in ipairs(blocks) do for _, st in ipairs(b.route) do order[#order + 1] = st end end
