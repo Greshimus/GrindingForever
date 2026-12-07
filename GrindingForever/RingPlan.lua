@@ -457,7 +457,7 @@ end
 -- Petal under way waits at its end (back at the Hub). Returns false when the step is not on a ring of the plan.
 function R.Place(blocks, st)
     local loc = st.loc
-    if R.PlaceHoliday and R.PlaceHoliday(blocks, st) then return true end
+    if R.PlaceHoliday(blocks, st) then return true end
     if R.PlaceClass(blocks, st) then return true end
     if R.PlaceBridge(blocks, st, E.state) then return true end
     if R.Waits(loc.mapID, st.row.quest) then return false end
@@ -1447,11 +1447,19 @@ end
 do
 local FAIRE = 'Darkmoon Faire'
 local FAIRE_SITE = {elwynn = 1429, mulgore = 1412}
+local IS_FAIRE_SITE = {}
+for _, map in pairs(FAIRE_SITE) do IS_FAIRE_SITE[map] = true end
 local PROGRESS_UNIT = {['Lunar Festival'] = 'Elders'}
 local FAIRE_PROOF_SECONDS = 7 * 24 * 3600
+-- The calendar's Darkmoon Faire entries (Main.lua's holidayIDs).
+local FAIRE_EVENTS = {[1] = true, [263] = true, [264] = true, [374] = true, [375] = true}
 local NEARBY_FLAGS = {'localQuestPickup', 'localQuestTurnIn', 'starterTurnIn', 'localCampIntro'}
 local WORK_ROW = {pickup = {'accept', 'fq:%d:accept:0', 'Accept %s'}, turnin = {'turnin', 'fq:%d:turnin:0', 'Turn in %s'}}
 local OBJECTIVE_ROW = {'objective', 'fq:%d:objective:all', '%s'}
+local function itemCount(id)
+    local count = C_Item and C_Item.GetItemCount or GetItemCount
+    return tonumber(E.Call(count, id)) or 0
+end
 R.holiday = nil
 local function ticked(name)
     local d = E.db
@@ -1486,16 +1494,17 @@ function R.FaireSite(s)
             local day = E.Call(calendar.GetDayEvent, offset, d, i)
             if type(day) == 'table' and day.calendarType == 'HOLIDAY' then
                 local info = E.Call(calendar.GetHolidayInfo, offset, d, i)
-                local site = siteIn(type(info) == 'table' and info.texture) or siteIn(day.iconTexture)
+                local name = type(info) == 'table' and type(info.name) == 'string' and info.name or ''
+                local site = (FAIRE_EVENTS[tonumber(day.eventID) or 0] or name:find('Darkmoon', 1, true))
+                    and (siteIn(type(info) == 'table' and info.texture) or siteIn(day.iconTexture))
                 if site then return site end
             end
         end
     end
-    local list = ns.HolidayQuestData
     local q = tonumber(E.Call(GetQuestID))
     local here = type(s) == 'table' and type(s.position) == 'table' and s.position.mapID
     local Q = ns.ForeverQuestPlanner
-    if q and Q and Q.seasonalQuests and Q.seasonalQuests[q] == FAIRE and here and (here == 1429 or here == 1412) and E.db then
+    if q and Q and Q.seasonalQuests and Q.seasonalQuests[q] == FAIRE and here and IS_FAIRE_SITE[here] and E.db then
         E.db.faireSite = {map = here, at = now()}
     end
     local proof = E.db and E.db.faireSite
@@ -1513,9 +1522,8 @@ local function ringFor(name, s)
     return r or nil
 end
 local function haveItems(f)
-    local count = C_Item and C_Item.GetItemCount or GetItemCount
     for _, o in ipairs(f.objectives or NONE) do
-        if o.kind == 'item' and (tonumber(E.Call(count, o.target)) or 0) < (tonumber(o.count) or 1) then return false end
+        if o.kind == 'item' and itemCount(o.target) < (tonumber(o.count) or 1) then return false end
     end
     return true
 end
@@ -1528,10 +1536,7 @@ local function doable(w, s)
     local inlog = inLog(s, q)
     if kind == 'pickup' then
         if inlog or not questLive(q) or (tonumber(f.min_level) or 0) > (tonumber(s.level) or 0) or not eligible(q, s) then return false end
-        if item then
-            local count = C_Item and C_Item.GetItemCount or GetItemCount
-            if (tonumber(E.Call(count, item)) or 0) < 1 then return false end
-        end
+        if item and itemCount(item) < 1 then return false end
         return not f.repeatable or haveItems(f)
     elseif kind == 'turnin' then
         return inlog and (ready(s, q) or f.repeatable == true and haveItems(f))
@@ -1592,6 +1597,8 @@ end
 -- ring) puts its current Leg's doable work first, as rows in the Leg's order (row._holiday = its name). Rows the
 -- planner already has for that work are taken over (moved to the Leg's Stop, no longer "do it now" for being near).
 function R.HolidayRows(out, s)
+    -- A row kept from an earlier pass is the planner's again until the Holiday takes it below.
+    for _, row in ipairs(out) do if type(row) == 'table' then row._holiday, row._holidayAt = nil, nil end end
     local h = R.HolidayNow(s)
     local was = E.db and E.db.holidayUnderway
     R.holiday = nil
@@ -1600,8 +1607,11 @@ function R.HolidayRows(out, s)
         return
     end
     if was ~= h.name then
+        -- Following a ring (or about to resume one in its zone), it waits for a Hub; off a ring it starts at once.
         local pos = type(s.position) == 'table' and s.position
-        if pos and R.Has(pos.mapID) and not R.HubAt(pos) then return end
+        local first = P.locked and P.locked.plan and P.locked.plan.blocks[1]
+        local onRing = first and first.ringHub or not first and pos and R.Has(pos.mapID)
+        if onRing and not R.HubAt(pos) then return end
         if E.db then E.db.holidayUnderway = h.name end
     end
     R.holiday = h
@@ -1666,11 +1676,15 @@ function R.RouteHoliday(b, start, speed, faction)
     b.minutes = (travel + b.work) / 60
     return true
 end
--- QuestPlan's Stage 2: a Holiday that starts here ('hub') or let go ('loop') plans afresh at once.
-function R.HolidayTurn(lock)
+-- QuestPlan's Stage 2: a Holiday that starts here ('hub') or let go ('loop') plans afresh at once. `rows` = the steps
+-- being planned: a start needs one of the Holiday's among them (else a plan from scratch would not start it either).
+function R.HolidayTurn(lock, rows)
     local first = lock and lock.plan and lock.plan.blocks[1]
     local was = first and first.holiday
-    if R.holiday and was ~= R.holiday.name then return 'hub' end
+    if R.holiday and was ~= R.holiday.name then
+        for _, row in ipairs(rows or NONE) do if row._holiday == R.holiday.name then return 'hub' end end
+        return nil
+    end
     if was and not R.holiday then return 'loop' end
     return nil
 end
@@ -1697,7 +1711,7 @@ function R.HolidayCard()
     -- The progress as of this plan's rows (a refit keeps the trip but not its count).
     local h = R.holiday
     local heading = h and h.name == b.holiday and h.heading or b.holidayHeading
-    return {key = b.holiday .. ':' .. tostring(b.holidayHeading), name = b.holiday, heading = heading, quests = b.quests}
+    return {name = b.holiday, heading = heading, quests = b.quests}
 end
 end
 

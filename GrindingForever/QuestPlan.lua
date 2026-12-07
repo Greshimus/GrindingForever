@@ -2443,7 +2443,7 @@ function S2.decision(rows, s, bags, elsewhere)
     local lock = P.locked
     if not lock then return 'start' end
     -- A ticked Holiday starting here, or let go (RingPlan.lua, holiday rings ticket 05).
-    local holiday = ns.RingPlan and ns.RingPlan.HolidayTurn(lock)
+    local holiday = ns.RingPlan and ns.RingPlan.HolidayTurn(lock, rows)
     if holiday then return holiday end
     if elsewhere then return 'elsewhere' end
     -- On a Zone ring the order is planned afresh only back at a Hub (RingPlan.lua, the Hub rules).
