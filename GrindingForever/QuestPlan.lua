@@ -1984,6 +1984,8 @@ function P.Build(rows, s, pace, bags)
         routeBlock(holiday, start, speed, faction)
         table.insert(blocks, 1, holiday)
     end
+    -- A Holiday just over: its Return point's ring goes first (holiday rings ticket 06).
+    if ns.RingPlan then ns.RingPlan.ReturnFirst(blocks) end
     -- Later trips follow from where the previous one ends: the best value per minute from there, finishing this
     -- continent before crossing the sea unless the other side is clearly (CROSS_SEA times) better.
     if #blocks > 1 then
@@ -2024,7 +2026,10 @@ function P.Build(rows, s, pace, bags)
         routeBlock(blocks[1], start, speed, faction, P.firstRow)
         if #blocks > 1 then laterTravel(blocks, start, speed, faction) end
     end
-    if ns.RingPlan then blocks = ns.RingPlan.Explode(blocks) end
+    if ns.RingPlan then
+        blocks = ns.RingPlan.Explode(blocks)
+        ns.RingPlan.SaveReturn(blocks)
+    end
     sort(tail, function(a, b) return (a.row._priority or 0) > (b.row._priority or 0) end)
     local order = {}
     for _, b in ipairs(blocks) do for _, st in ipairs(b.route) do order[#order + 1] = st end end
@@ -2706,6 +2711,12 @@ function P.Apply(out, s)
     local rider = riderRow(s, pace)
     if rider then
         table.insert(out, at, rider)
+        at = at + 1
+    end
+    -- Back to a Holiday's Return point from far away: the flight first, when it's quicker (holiday rings ticket 06).
+    local back = ns.RingPlan and ns.RingPlan.ReturnFlight(plan, s)
+    if back and not dismissed(back.id) then
+        table.insert(out, at, back)
         at = at + 1
     end
     if trainingNote and trainingNote.trainer and trainingNote.seconds and trainingNote.seconds <= TRAINER_NEAR_SECONDS
