@@ -17,6 +17,14 @@ python tools/verify_addon.py --lua --route 1422:14047 --route 1446:4338 --route 
 
 After changing a package member, update its `Bytes` and `SHA256` in `GrindingForever/PACKAGE-MANIFEST.json`. Register additions and removals in both the manifest and the TOC when they are runtime Lua. The Git attributes preserve generated route bytes. Check the manifest after committing and again from a fresh checkout.
 
+## APIs the Forever client blocks
+
+The Forever client shows a "GrindingForever has been blocked" popup when an addon uses any of these, and the addon can't tell which call did it. No `.lua` file in the package may name them; read the same facts from unit events instead. When the client blocks another API, add its name to this list, which the offline tests read.
+
+- `COMBAT_LOG_EVENT`
+- `COMBAT_LOG_EVENT_UNFILTERED`
+- `CombatLogGetCurrentEventInfo`
+
 ## Where to work
 
 | Area | Primary files and entry points |
