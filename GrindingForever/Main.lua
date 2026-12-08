@@ -3995,7 +3995,8 @@ function N.GuidePlanMoved()
  local E=ns.Forever;local p=E.CurrentPosition()
  if E.Call(IsIndoors)~=planIndoors then return 'far' end
  local gate=ns.RefreshGate
- if gate and gate.Moved then return gate.Moved(planPosition,p,E.Distance)end
+ -- No position outside an instance is a moment between zones, not a move (RefreshGate.lua, waitForPosition).
+ if gate and gate.Moved then return gate.Moved(planPosition,p,E.Distance,p==nil and E.Call(IsInInstance)~=true)end
  local changed=(p~=nil)~=(planPosition~=nil)or p and(p.mapID~=planPosition.mapID or p.x~=planPosition.x or p.y~=planPosition.y)
  return changed and 'far' or 'same'
 end
@@ -4874,7 +4875,9 @@ local function gateDecision()
  if not gate then return'plan'end
  local trip=planner and planner.journey and planner.journey.quests
  local bagRun=planner and planner.bagRun~=nil
- return gate.Decide(gate.Signature(trip,bagRun),call(InCombatLockdown)==true,bagRun)
+ -- Between zones (no position, not in an instance) the plan waits for the position (RefreshGate.lua, waitForPosition).
+ local lost=E.CurrentPosition()==nil and call(IsInInstance)~=true
+ return gate.Decide(gate.Signature(trip,bagRun),call(InCombatLockdown)==true,bagRun,lost)
 end
 local function refresh()
  if not started then return end
