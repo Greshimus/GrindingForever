@@ -882,11 +882,15 @@ local function gatheringCard(rows, state)
  local trips = ns.GatheringTrips
  local trip = trips and trips.Card and trips.Card(state)
  if not trip then return rows end
- local out, actions, at = {}, {}, nil
+ local out, actions, at, taken = {}, {}, nil, {}
  for _, row in ipairs(rows) do
   if type(row) == 'table' and row._gathering then
    at = at or #out + 1
-   actions[#actions+1] = {id=row.id, title=row.title, detail=row.detail, row=row, state='ready', destination=row.destination}
+   -- One action per step: a row that reached the list twice shows once (owner, 2026-12-07).
+   if not taken[row.id] then
+    taken[row.id] = true
+    actions[#actions+1] = {id=row.id, title=row.title, detail=row.detail, row=row, state='ready', destination=row.destination}
+   end
   else
    out[#out+1] = row
   end

@@ -184,6 +184,10 @@ local function build()
             function() local W = ns.WaysideNodes return W ~= nil and W.Enabled(kind) end,
             function(on) local W = ns.WaysideNodes call(W and W.SetEnabled, kind, on) end)
     end
+    O.Checkbox('nodeGlow', 'Glow on nodes you can gather',
+        'A glowing spell effect on the herb, ore or fishing pool your character can gather right now, at the game\'s interact marker.',
+        function() local K = ns.NavigationCompass return K == nil or K.GlowEnabled == nil or K.GlowEnabled() end,
+        function(on) local K = ns.NavigationCompass call(K and K.SetGlow, on) end)
 
     O.Section('Professions')
     O.Checkbox('professionWindow', 'Skill-up chance and sorting in the profession window',

@@ -639,6 +639,15 @@ end
 -- QuestPlan's P.Apply, once the plan is in `out`: the trip's rows go just before the ring's own (after a bag trip, a
 -- dungeon trip, a Class trip or a Holiday that comes first), or after the must-do steps when the ring has none listed.
 function G.Insert(out, plan, s, at)
+    -- The trip's rows from an earlier pass leave first: the list can come back through here, and the owner saw every
+    -- row twice (2026-12-07).
+    for i = #out, 1, -1 do
+        local row = out[i]
+        if type(row) == 'table' and type(row.id) == 'string' and row.id:sub(1, #ID) == ID then
+            table.remove(out, i)
+            if at and i < at then at = at - 1 end
+        end
+    end
     if not G.trip then return end
     local rows = G.Rows(s)
     if not rows[1] then return end

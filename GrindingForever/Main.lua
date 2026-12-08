@@ -10080,6 +10080,39 @@ local function paintLiveNodes(found,p)
  end
  for i=count+1,#mapSymbols do mapSymbols[i]:Hide() end
 end
+-- The node glow (owner 2026-12-07): a spell-like glow on the game's interact marker, only over a herb, ore or pool
+-- this character can gather now, with a switch on GF's options page. Two of the game's own spell textures, drawn
+-- additively: a gold star that swells and fades, and a starburst turning slowly behind it.
+local function addGlow(parent,size)
+ local glow=CreateFrame('Frame',nil,parent)
+ glow:SetSize(size,size)
+ local burst=glow:CreateTexture(nil,'ARTWORK')
+ burst:SetTexture('Interface\\Cooldown\\starburst');burst:SetBlendMode('ADD')
+ burst:SetVertexColor(1,.78,.3,.55);burst:SetSize(size*1.6,size*1.6);burst:SetPoint('CENTER')
+ local star=glow:CreateTexture(nil,'OVERLAY')
+ star:SetTexture('Interface\\Cooldown\\star4');star:SetBlendMode('ADD')
+ star:SetVertexColor(1,.9,.55,1);star:SetSize(size,size);star:SetPoint('CENTER')
+ if glow.CreateAnimationGroup then
+  local turn=burst:CreateAnimationGroup();turn:SetLooping('REPEAT')
+  local spin=turn:CreateAnimation('Rotation');spin:SetDegrees(-360);spin:SetDuration(6)
+  turn:Play()
+  local pulse=star:CreateAnimationGroup();pulse:SetLooping('BOUNCE')
+  local grow=pulse:CreateAnimation('Scale')
+  if grow.SetScaleFrom then grow:SetScaleFrom(.75,.75);grow:SetScaleTo(1.2,1.2)else grow:SetScale(1.6,1.6)end
+  grow:SetDuration(.8);grow:SetSmoothing('IN_OUT')
+  local fade=pulse:CreateAnimation('Alpha');fade:SetFromAlpha(.45);fade:SetToAlpha(1);fade:SetDuration(.8)
+  pulse:Play()
+ end
+ return glow
+end
+function K.GlowEnabled()return not(ns.db and ns.db.nodeGlowOff)end
+-- Only what this character can gather now: knows the node's profession, at or above its skill.
+local function canGather(meta)
+ local s=ns.Forever.state or read(ns.Forever.Snapshot)
+ local skill=type(s)=='table' and type(s.skills)=='table' and s.skills[meta.kind]
+ local rank=type(skill)=='table' and skill.rank
+ return type(rank)=='number' and (meta.skill or 1)<=rank
+end
 local worldGlint
 function K.ClearLiveArt()
  paintLiveNodes({})
@@ -10087,14 +10120,20 @@ function K.ClearLiveArt()
 end
 local function refreshWorldGlint()
  if worldGlint then worldGlint:Hide()end
- if not K.Enabled() or read(InCombatLockdown) then return end
+ if not K.Enabled() or not K.GlowEnabled() or read(InCombatLockdown) then return end
  local name=read(UnitName,'softinteract')
- if not ns.Forever.Public(name) or type(name)~='string' or not resourcesByName()[name:lower()]then return end
+ if not ns.Forever.Public(name) or type(name)~='string' then return end
+ local meta=resourcesByName()[name:lower()]
+ if not meta or not canGather(meta) then return end
  local plate=read(C_NamePlate and C_NamePlate.GetNamePlateForUnit,'softinteract')
  if not ns.Forever.Public(plate) or not plate then return end
- if not worldGlint then worldGlint=addGlint(UIParent,19) end
+ if not worldGlint then worldGlint=addGlow(UIParent,34) end
  worldGlint:ClearAllPoints()
  if pcall(worldGlint.SetPoint,worldGlint,'CENTER',plate,'CENTER')then worldGlint:Show()end
+end
+function K.SetGlow(on)
+ if ns.db then ns.db.nodeGlowOff=not on or nil end
+ refreshWorldGlint()
 end
 local sparkleEvents=CreateFrame('Frame')
 sparkleEvents:SetScript('OnEvent',function(_,event,unit)
