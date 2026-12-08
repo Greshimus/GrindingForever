@@ -60,6 +60,7 @@ Data\Routes\Zone2521.lua
 Data\Routes\Zone2548.lua
 Data\Routes\Zone2652.lua
 Data\FarmRouteCards.lua
+Data\FishingSpots.lua
 Data\ClientMapArt.lua
 Data\ClientDungeonMapArt.lua
 ClientDungeonMaps.lua
@@ -93,6 +94,7 @@ ProfessionOnboarding.lua
 DungeonWorldMap.lua
 CompiledNavigation.lua
 FarmRoutes.lua
+FishingSpots.lua
 CompiledRoutes.lua
 QuestRewardData.lua
 QuestValue.lua

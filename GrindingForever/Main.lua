@@ -10957,6 +10957,17 @@ function R.Open()
   local empty=text(results,13);empty:SetWordWrap(true)
   B.selectedCard,B.activeCard,B.activeHeader=selection,active,activeHeader
   B.selectedCounter,B.status=selectedCounter,message
+  -- "Fish here" card (farm routes ticket 11): the nearest open water for a picked fish, else for Fishing skill-ups.
+  local fishCard=farmCream(f,"fishHereCard");fishCard:Hide()
+  local fishTitle=text(fishCard,13);fishTitle:SetJustifyH("LEFT");fishTitle:SetWordWrap(true)
+  local fishBody=text(fishCard,12);fishBody:SetJustifyH("LEFT");fishBody:SetWordWrap(true)
+  B.fishCard,B.fishTitle,B.fishBody=fishCard,fishTitle,fishBody
+  B.fishPin=N.WoodButton(fishCard,"Pin on map",110,function()if B.fishShown and ns.FishingSpots then ns.FishingSpots.Pin(B.fishShown)end end)
+  B.fishPin.gfFarmRole="pinFishHere"
+  function B.FishHere()
+   local FS=ns.FishingSpots;if not FS then return nil end
+   return FS.ForSelection(B.selected,FS.FishingSkill(),read(ns.Retail.Client.PlayerPosition))
+  end
   B.limitLabel=text(selection,10,"Max 4 materials per route");ns.UIStyle.Text(B.limitLabel,"mutedInk",.43,.34,.22);B.limitLabel:Hide()
   B.routeSummary=text(popup,13);B.routeSummary:SetWordWrap(true);B.routeSummary:SetJustifyH("LEFT")
   B.routeStatus=text(popup,13);B.routeStatus:SetWordWrap(true);B.routeStatus:SetJustifyH("LEFT")
@@ -11269,8 +11280,13 @@ function R.Open()
    end
    B.routeEntries=entries;results:SetHeight(height)
    local FR=ns.FarmRoutes
-   empty:SetText(B.routeError or(FR and(#(B.routeSelectionNames or{})==1 and FR.NO_ROUTE or FR.NO_LOOP)or "No mapped outdoor route is available for the complete selection."))
-   farmPlace(empty,results,8*unit,8*unit,width-16*unit,80*unit)
+   local emptyText=B.routeError or(FR and(#(B.routeSelectionNames or{})==1 and FR.NO_ROUTE or FR.NO_LOOP)or "No mapped outdoor route is available for the complete selection.")
+   -- A picked fish with no route: its "Fish here" card in the same place (farm routes ticket 11).
+   local fish=#B.recommendations==0 and B.FishHere and B.FishHere()
+   if fish and fish.item then emptyText=emptyText.."\n\n"..fish.title.."\n"..table.concat(fish.lines,"\n")end
+   B.routeFishShown=fish and fish.item and fish or nil
+   empty:SetText(emptyText)
+   farmPlace(empty,results,8*unit,8*unit,width-16*unit,(B.routeFishShown and 220 or 80)*unit)
    syncMatches();B.DrawRoutes();B.layingOutRoutes=nil
   end
   local function cancelRoutePreparation()
@@ -11507,6 +11523,21 @@ function R.Open()
    end
    for i=#B.selected+1,#B.tray do B.tray[i]:Hide()end
    local contentTop=header
+   local fish=B.FishHere();B.fishShown=fish
+   if fish then
+    local pad,pinWidth=8*unit,110*unit
+    setFarmFont(fishTitle,13,12,unit,B.fontExpansion);setFarmFont(fishBody,12,11,unit,B.fontExpansion)
+    fishTitle:SetWidth(footerWidth-3*pad-pinWidth);fishTitle:SetText(fish.title)
+    fishBody:SetWidth(footerWidth-2*pad);fishBody:SetText(table.concat(fish.lines,"\n"))
+    local titleHeight=math.max(25*unit,fishTitle:GetStringHeight()+3*unit);local bodyHeight=fishBody:GetStringHeight()+3*unit
+    local cardHeight=pad+titleHeight+4*unit+bodyHeight+pad
+    farmPlace(fishCard,f,inset,header,footerWidth,cardHeight)
+    farmPlace(fishTitle,fishCard,pad,pad,footerWidth-3*pad-pinWidth,titleHeight)
+    farmPlace(B.fishPin,fishCard,footerWidth-pad-pinWidth,pad,pinWidth,25*unit)
+    farmPlace(fishBody,fishCard,pad,pad+titleHeight+4*unit,footerWidth-2*pad,bodyHeight)
+    setFarmFont(B.fishPin.label,13,12,unit,B.fontExpansion)
+    fishCard:Show();contentTop=header+cardHeight+8*unit
+   else fishCard:Hide()end
    farmPlace(resources,f,inset,contentTop,width,math.max(64*unit,selectionTop-contentTop-8*unit));resources:Show()
    reagents:SetWidth(width)
    local current=model();local states=B.groupOpen[current.key]or{};B.groupOpen[current.key]=states
