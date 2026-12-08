@@ -1495,24 +1495,22 @@ local function holidayLive(name)
     for _, q in ipairs(list and list.holidays and list.holidays[name] or NONE) do if questLive(q) then return true end end
     return false
 end
--- Every Holiday's quests (HolidayQuestData.lua), built on first use.
-local holidayQuest
-local function isHolidayQuest(q)
-    if not holidayQuest then
-        holidayQuest = {}
-        local list = ns.HolidayQuestData
-        for _, ids in pairs(list and list.holidays or NONE) do for _, id in ipairs(ids) do holidayQuest[id] = true end end
-    end
-    return holidayQuest[q] == true
-end
--- Ticket 08: a holiday quest is a step only as one of the Holiday's own rows (row._holiday). Whatever else brought it
--- (an NPC offering it, a zone loop, the quest log, another Leg or an unticked Holiday) leaves the step list.
-local function dropHolidayQuests(out)
+-- Ticket 08: a holiday quest (Main.lua's Q.seasonalQuests) is a step only as one of the Holiday's own rows
+-- (row._holiday). Whatever else brought it (an NPC offering it, a zone loop, the quest log, a dungeon's steps, another
+-- Leg or an unticked Holiday) leaves the step list. `all`: the quest plan is off, so no Holiday runs and none stays.
+function R.DropHolidayQuests(out, all)
+    local Q = ns.ForeverQuestPlanner
+    local holiday = Q and Q.seasonalQuests
+    if not holiday then return end
     local n = 0
     for i = 1, #out do
         local row = out[i]
         out[i] = nil
-        if not (type(row) == 'table' and not row._holiday and isHolidayQuest(row.quest)) then n = n + 1; out[n] = row end
+        local stray = type(row) == 'table' and holiday[row.quest] and (all or not row._holiday)
+        if not stray then
+            n = n + 1
+            out[n] = row
+        end
     end
 end
 local function siteIn(text)
@@ -1665,7 +1663,7 @@ end
 -- QuestPlan's P.Apply, before planning: the Holiday under way (or one that may start here: at a Hub, or off any Zone
 -- ring) puts its current Leg's doable work first, as rows in the Leg's order (row._holiday = its name). Rows the
 -- planner already has for that work are taken over (moved to the Leg's Stop, no longer "do it now" for being near).
-function R.HolidayRows(out, s)
+local function takeHolidayRows(out, s)
     R.holidayStart = nil
     -- A row kept from an earlier pass is the planner's again until the Holiday takes it below.
     for _, row in ipairs(out) do if type(row) == 'table' then row._holiday, row._holidayAt = nil, nil end end
@@ -1674,7 +1672,6 @@ function R.HolidayRows(out, s)
     R.holiday = nil
     if not h then
         if E.db then E.db.holidayUnderway = nil end
-        dropHolidayQuests(out)
         return
     end
     if was ~= h.name then
@@ -1682,7 +1679,7 @@ function R.HolidayRows(out, s)
         local pos = type(s.position) == 'table' and s.position
         local first = P.locked and P.locked.plan and P.locked.plan.blocks[1]
         local onRing = first and first.ringHub or not first and pos and R.Has(pos.mapID)
-        if onRing and not R.HubAt(pos) then dropHolidayQuests(out) return end
+        if onRing and not R.HubAt(pos) then return end
         if E.db then
             E.db.holidayUnderway = h.name
             -- Started at a Hub of the ring followed: the plan made now saves the Return point (ticket 06).
@@ -1723,7 +1720,10 @@ function R.HolidayRows(out, s)
     local kept = {}
     for _, row in ipairs(out) do if not taken[row] then kept[#kept + 1] = row end end
     for i = 1, #mine + #kept do out[i] = mine[i] or kept[i - #mine] end
-    dropHolidayQuests(out)
+end
+function R.HolidayRows(out, s)
+    takeHolidayRows(out, s)
+    R.DropHolidayQuests(out)
 end
 -- QuestPlan: the Holiday's rows are its trip, whatever their XP or level colour (row._holiday).
 function R.HolidayBlock(make)

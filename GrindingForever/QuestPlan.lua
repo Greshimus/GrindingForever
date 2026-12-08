@@ -2783,17 +2783,23 @@ function P.Apply(out, s)
 end
 
 local baseOrder = E.Order
+-- Holiday quests stay only on a ticked Holiday's ring, whatever path the list took (holiday rings ticket 08): the plan
+-- off, a dungeon's steps put back after the Holiday's rows, or the usual order after an error.
+local function holidayRingOnly(list, all)
+    if ns.RingPlan and ns.RingPlan.DropHolidayQuests then ns.RingPlan.DropHolidayQuests(list, all) end
+    return list
+end
 E.Order = function(rows, s, ...)
     local out = baseOrder(rows, s, ...)
-    if not enabled(s or E.state) then P.trips = nil return out end
+    if not enabled(s or E.state) then P.trips = nil return holidayRingOnly(out, true) end
     -- P.Apply changes the list in place; on an error GF falls back to the usual order, untouched.
     local usual = {}
     for i, row in ipairs(out) do usual[i] = row end
     local ok, result = pcall(P.Apply, out, s or E.state)
-    if ok and type(result) == 'table' then return result end
+    if ok and type(result) == 'table' then return holidayRingOnly(result) end
     P.lastError = not ok and tostring(result) or nil
     P.trips = nil
-    return usual
+    return holidayRingOnly(usual)
 end
 
 -- ---------------------------------------------------------------- professions on pace
