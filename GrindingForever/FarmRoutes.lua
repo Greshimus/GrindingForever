@@ -35,16 +35,32 @@ local function selectionOf(selection)
     return { farm = farm, picks = picks, picked = picked, need = #picks == 1 and farm.min_spawns or farm.pick_spawns }
 end
 
--- "route;kind;min;max;lap;respawn;cycle;yards;name;item:a lap:spawns:extra,...;unconfirmed,...;place" -> the route.
--- Routes of one zone with the same place number are in the same place (the subzone they are named after).
+-- A zone's trip names (farm-routes 19: a Gathering trip names its route by place and mobs, not by items), split once.
+local tripNames = {}
+local function tripName(zone, n)
+    local list = tripNames[zone]
+    if not list then
+        list = {}
+        local farm = data()
+        for name in gmatch(farm and type(farm.trips) == "table" and farm.trips[zone] or "", "[^\n]+") do
+            list[#list + 1] = name
+        end
+        tripNames[zone] = list
+    end
+    return list[n]
+end
+
+-- "route;kind;min;max;lap;respawn;cycle;yards;name;item:a lap:spawns:extra,...;unconfirmed,...;place;trip" -> the
+-- route. Routes of one zone with the same place number are in the same place (the subzone they are named after).
+-- trip: the route's line in the zone's trip names; trip_name falls back to the route's own name.
 local function decode(zone, line)
-    local id, kind, low, high, lap, respawn, cycle, yards, name, yields, unconfirmed, place =
-        match(line, "^(%d+);([%w_]+);(%d+);(%d+);(%d+);(%d+);(%d+);(%d+);([^;]+);([^;]*);([%d,]*);(%d+)$")
+    local id, kind, low, high, lap, respawn, cycle, yards, name, yields, unconfirmed, place, trip =
+        match(line, "^(%d+);([%w_]+);(%d+);(%d+);(%d+);(%d+);(%d+);(%d+);([^;]+);([^;]*);([%d,]*);(%d+);(%d+)$")
     if not id then return nil end
     local route = { zone_id = zone, route_id = tonumber(id), kind = kind, min_level = tonumber(low),
         max_level = tonumber(high), lap_seconds = tonumber(lap), respawn_seconds = tonumber(respawn),
         cycle_seconds = tonumber(cycle), yards = tonumber(yards), name = name, place = tonumber(place), yields = {},
-        unconfirmed = {} }
+        unconfirmed = {}, trip_name = tripName(zone, tonumber(trip)) or name }
     for item, amount, spawns, extra in gmatch(yields, "(%d+):([%d%.eE%+%-]+):(%d+):(%d+)") do
         route.yields[tonumber(item)] = { tonumber(amount), tonumber(spawns), tonumber(extra) }
     end
@@ -56,7 +72,7 @@ end
 Lookup.Decode = decode
 
 local function passesAll(line, picks)
-    local yields = "," .. (match(line, ";([^;]*);[%d,]*;%d+$") or "") .. ","
+    local yields = "," .. (match(line, ";([^;]*);[%d,]*;%d+;%d+$") or "") .. ","
     for i = 1, #picks do
         if not find(yields, "," .. picks[i] .. ":", 1, true) then return false end
     end

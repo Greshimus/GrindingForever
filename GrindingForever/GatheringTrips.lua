@@ -1,7 +1,7 @@
 -- Gathering trips (farm routes ticket 13; owner's readback 2026-12-07): at a Hub of a Zone ring, when Herbalism or Mining
 -- is too low for the nodes of the ring's zone or of the next zone on the road to 60, GF leaves the ring for one of its own
 -- Farm routes. The step list shows it as a section of its own, "Gathering trip · <route>", with the goal and progress
--- ("Herbalism 72/100") and ordinary rows: a trainer when the goal is past the skill's cap, go to the route, gather round
+-- ("Herbalism 72/100") and ordinary rows: a trainer when the goal is past the skill's cap, go to the route, gather around
 -- it, back to the ring's Hub nearest the route. Afterwards the plan rejoins the ring at the nearest Hub.
 -- - Too low: the skill can't gather 3 of every 4 of that zone's herb (ore) nodes (GF's own node positions). The goal is
 --   the skill that can, capped by the rank the character's level allows; worth a trip only MIN_GAP points or more.
@@ -363,7 +363,7 @@ function G.BestRoute(kind, rank, goal, from, s, wanted)
                 if want then
                     fits = line:find('^%d+;' .. want .. ';') ~= nil
                 else
-                    local yields = ',' .. (line:match(';([^;]*);[%d,]*;%d+$') or '') .. ','
+                    local yields = ',' .. (line:match(';([^;]*);[%d,]*;%d+;%d+$') or '') .. ','
                     for i = 1, #marks do if yields:find(marks[i], 1, true) then fits = true break end end
                 end
                 local route = fits and lookup.Decode(zone, line)
@@ -374,7 +374,9 @@ function G.BestRoute(kind, rank, goal, from, s, wanted)
                     if seconds and reach >= (rank or 0) and (kind and reach > rank or not kind and tracked and tracked > 0) then
                         ride = ride or (P.TravelSeconds(from, centre, speed, faction) or huge)
                         local gather = max(seconds, got or 0)
-                        found[#found + 1] = {zone = zone, route = route.route_id, name = route.name, kind = route.kind,
+                        -- Named by place and mobs (farm-routes 19), not after the items the route was built for.
+                        found[#found + 1] = {zone = zone, route = route.route_id, name = route.trip_name or route.name,
+                            kind = route.kind,
                             reach = reach, tracked = tracked or 0, covered = covered or 0, items = items or {},
                             gather = gather, seconds = gather + 2 * ride, decoded = route}
                     end
@@ -499,6 +501,19 @@ local function newTracked(skip, recipes)
     return false
 end
 
+-- A trip saved before farm-routes 19 carries the route's own name ("Tarren Mill Lion Meat · …"): its card's trip name.
+local function tripNameOf(trip)
+    local cards, lookup = cardsData(), ns.FarmRoutes
+    local text = cards and lookup and lookup.Decode and cards.cards[trip.zone]
+    if not (text and type(trip.route) == 'number') then return nil end
+    for line in text:gmatch('[^\n]+') do
+        if line:find('^' .. trip.route .. ';') then
+            local route = lookup.Decode(trip.zone, line)
+            return route and route.trip_name
+        end
+    end
+end
+
 -- QuestPlan's P.Apply, before planning: carries the trip on, ends it, or starts one at a Hub. G.trip = the trip now.
 function G.Update(s)
     G.trip = nil
@@ -516,6 +531,7 @@ function G.Update(s)
             finish()
             return
         end
+        if not trip.named then trip.name, trip.named = tripNameOf(trip) or trip.name, true end
         if done.train then trip.trained = true end
         if done.go then trip.arrived = true end
         if done.gather then trip.gathered = true end
@@ -567,7 +583,8 @@ function G.Update(s)
         supplies[#supplies + 1] = {item = w.item, tracked = w.tracked, path = w.path}
     end
     trip = {kind = need and need.kind, goal = need and min(route.reach, need.goal), map = here, urgent = need and need.urgent,
-        zone = route.zone, route = route.route, routeKind = route.kind, name = route.name, start = route.start, back = back,
+        zone = route.zone, route = route.route, routeKind = route.kind, name = route.name, named = true,
+        start = route.start, back = back,
         supplies = supplies[1] and supplies or nil, recipes = supplies[1] and recipes or nil}
     db.gatheringTrip = trip
     G.trip = trip
@@ -628,8 +645,8 @@ function G.Rows(s)
             add('go', 'Go to ' .. trip.name, nil, format('Ride to %s for %s.', trip.name, goal), trip.start)
         end
         local verb = VERB[trip.routeKind or KINDS[trip.kind or ''] or ''] or (trip.kind and 'Gather' or 'Farm')
-        add('gather', verb .. ' round ' .. trip.name, 'until ' .. goal,
-            format('Follow the loop round %s until %s (now %s). The Farming tab shows the loop on the map.',
+        add('gather', verb .. ' around ' .. trip.name, 'until ' .. goal,
+            format('Follow the loop around %s until %s (now %s). The Farming tab shows the loop on the map.',
                 trip.name, goal, progressOf(trip, s)), trip.start)
     end
     add('back', 'Back to ' .. trip.back.name, nil, format('Back to %s; the ring carries on from there.', trip.back.name), trip.back)
