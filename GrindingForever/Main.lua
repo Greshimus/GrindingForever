@@ -6530,6 +6530,15 @@ local function continueOverworldTravel(rows,s)
  local preference=Q.PreferredContinent()
  local maxDetour=preference and preference==region and 3000 or 650
  local leg=Q.TravelLeg()
+ -- With GF's plan leading its order is the only order: a leg GF set by itself never lifts a step over the plan's first
+ -- (owner, 2026-12-07: a leg left on Arathi put The Hammer May Fall above Defending the Dead in Thunder Bluff and over
+ -- the Stonetalon border). A step the player chose to travel to (an explicit leg) still leads.
+ if Q.PlanLeads(s) and not (leg and leg.explicit) then
+  if leg then Q.ClearTravelLeg() end
+  local target=travelDestination(rows[1])
+  if target and current and target~=current then rows[1].overworldTravel=true end
+  return
+ end
  if leg then
   local at
   for i,row in ipairs(rows)do
