@@ -271,7 +271,7 @@ ns.DungeonReference = {
             {["id"]=2841,["name"]="Rig Wars",["faction"]="Horde",["min_level"]=25,["startPoint"]={1454,76.0,25.0,"Nogg"},["endPoint"]={1454,76.0,25.0,"Nogg"}},
             {["id"]=2904,["name"]="A Fine Mess",["faction"]="Both",["min_level"]=24,["startsInDungeon"]=true},
             {["id"]=2951,["name"]="The Sparklematic 5200!",["faction"]="Both",["min_level"]=25,["startsInDungeon"]=true},
-            {["id"]=2945,["name"]="Grime-Encrusted Ring",["faction"]="Both",["min_level"]=28,["startsInDungeon"]=true,["startItem"]={9326,"Grime-Encrusted Ring"}},
+            {["id"]=2945,["name"]="Grime-Encrusted Ring",["faction"]="Both",["min_level"]=28,["startsInDungeon"]=true,["startItem"]={9326,"Grime-Encrusted Ring",nil,"Drops from Dark Iron Agents inside Gnomeregan (about a 46% chance)."}},
             {["id"]=2948,["name"]="Gnome Improvement",["faction"]="Alliance",["min_level"]=28,["startPoint"]={1455,35.7,4.0,"Talvash del Kissel"},["endPoint"]={1455,35.7,4.0,"Talvash del Kissel"},["startsInDungeon"]=true,["chain"]={{2945,"Grime-Encrusted Ring",nil},{2947,"Return of the Ring",nil}}},
             {["id"]=2950,["name"]="Nogg's Ring Redo",["faction"]="Horde",["min_level"]=28,["startPoint"]={1454,76.0,25.0,"Nogg"},["endPoint"]={1454,76.0,25.0,"Nogg"},["startsInDungeon"]=true,["chain"]={{2945,"Grime-Encrusted Ring",nil},{2949,"Return of the Ring",nil}}},
         },
