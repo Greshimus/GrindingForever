@@ -13,7 +13,8 @@ local E = ns.Forever
 local A = {}
 ns.AuctionPrices = A
 
-local MAX_PRICES, WAIT_SECONDS, TICK = 4000, 5, 0.25
+-- An item nobody is selling may get no answer at all, so the wait for one is short.
+local MAX_PRICES, WAIT_SECONDS, TICK = 4000, 1.5, 0.25
 local account
 
 local function call(fn, ...)
@@ -204,6 +205,14 @@ local function advance()
     scans[key] = {items = scan.items, index = scan.index}
     if scan.index > #scan.items then finish(true) else updateButton() end
 end
+-- Items that can never be on the auction house (bind on pickup, quest items): no search needed.
+-- Unknown until the game has the item's details; then it is searched like any other.
+function A.Unsellable(itemID)
+    if type(GetItemInfo) ~= 'function' then return false end
+    local info = {pcall(GetItemInfo, itemID)}
+    local bind = info[1] and info[15]
+    return bind == 1 or bind == 4
+end
 local function ready()
     local house = C_AuctionHouse
     return house and (not house.IsThrottledMessageSystemReady or call(house.IsThrottledMessageSystemReady) == true)
@@ -217,6 +226,7 @@ function A.Tick(now)
     end
     if not ready() then return end
     local itemID = scan.items[scan.index]
+    if itemID and A.Unsellable(itemID) then advance() return end
     local house = C_AuctionHouse
     local key = itemID and call(house.MakeItemKey, itemID)
     if not key then advance() return end
