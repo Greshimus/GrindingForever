@@ -5105,6 +5105,14 @@ local bandarion=D.quests[96899]
 if bandarion and D.quests[96897] and not next(bandarion.prerequisites or {})then
  bandarion.prerequisites={{pre=96897,mode='all'}}
 end
+-- Chief Engineer Scooty (2842, Sovik in Orgrimmar) needs no quest first: the source data says Rig Wars (2841, Nogg),
+-- which put Rig Wars at the head of the Gnomer-gooooone! chain and held Scooty back (owner, 2026-12-07; Wowhead's
+-- series is Scooty, then Gnomer-gooooone!).
+local scooty=D.quests[2842]
+if scooty and type(scooty.prerequisites)=='table' then
+ for i=#scooty.prerequisites,1,-1 do if scooty.prerequisites[i].pre==2841 then table.remove(scooty.prerequisites,i)end end
+ if not next(scooty.prerequisites) then scooty.prerequisites=nil end
+end
 Q.breadcrumbs={}
 for id,q in pairs(D.quests)do for _,pre in ipairs(q.prerequisites or{})do if pre.breadcrumb and pre.pre>0 then Q.breadcrumbs[pre.pre]=Q.breadcrumbs[pre.pre]or{};table.insert(Q.breadcrumbs[pre.pre],id)end end end
 local raceBits={Human=1,Orc=2,Dwarf=4,NightElf=8,Scourge=16,Undead=16,Tauren=32,Gnome=64,Troll=128}
