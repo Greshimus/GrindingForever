@@ -3,12 +3,13 @@
 -- Fishing skill to catch anything there (catch_from), the skill from which nothing gets away (no_getaways_from), its
 -- fish and shore spots. A water's skill rule is Classic's: a catch needs catch_from with pole, lure and other boosts,
 -- and every bite counts toward a skill-up, even one that gets away, in any water.
--- With a fish picked: the nearest water where it bites at the player's skill, else (red) the nearest where it bites.
+-- With a fish picked: the nearest water where it bites at the player's skill, else (red) the nearest where it bites,
+-- else the easiest water on the other continent. Distances are straight lines in world yards.
 -- With none: the nearest water where the player catches and fish still get away, and "outgrown" when the nearest
 -- water of all no longer lets any get away.
 local _, ns = ...
-local floor, format, concat, sort = math.floor, string.format, table.concat, table.sort
-local pairs, ipairs, type = pairs, ipairs, type
+local floor, format, concat, sort, tinsert = math.floor, string.format, table.concat, table.sort, table.insert
+local pairs, ipairs, type, tostring = pairs, ipairs, type, tostring
 
 local FS = {}
 ns.FishingSpots = FS
@@ -104,6 +105,44 @@ local function cardFor(water, lines, red)
         catch_from = water.place.catch_from, no_getaways_from = water.place.no_getaways_from }
 end
 
+local function needsLine(place, skill)
+    return RED .. "Needs Fishing " .. place.catch_from .. " (you have " .. (skill or 0) .. ")|r"
+end
+
+-- What a fish card says about the fish in a water: where it bites, its share, the skill it needs, its season.
+local function fishLines(item, skill, place)
+    local chance, seasonal = fishIn(place, item)
+    local name = nameOf(item)
+    local lines = { bitesText(name, place) .. "; nothing gets away from Fishing " .. place.no_getaways_from .. ".",
+        name .. " " .. percent(chance) .. " of catches." }
+    if not (skill and place.catch_from <= skill) then lines[#lines + 1] = needsLine(place, skill) end
+    if seasonal then lines[#lines + 1] = name .. " is seasonal, months unknown." end
+    return lines
+end
+
+-- A fish no water on the player's continent gives: the easiest water on the other, without distance.
+local function elsewhereCard(item, skill)
+    local best
+    for zoneID, zone in pairs(data().zones) do
+        for _, place in ipairs(zone.places or {}) do
+            if fishIn(place, item) and (not best or place.catch_from < best.place.catch_from
+                or place.catch_from == best.place.catch_from and zoneID < best.zone_id) then
+                best = { zone_id = zoneID, zone = zone.name, place = place }
+            end
+        end
+    end
+    if not best then return nil end
+    local name = best.place.name == best.zone and best.zone or (best.place.name .. ", " .. best.zone)
+    local red = not (skill and best.place.catch_from <= skill)
+    local lines = fishLines(item, skill, best.place)
+    tinsert(lines, 1, "On the other continent.")
+    if best.place.partial then lines[#lines + 1] = "Catch list incomplete here (Classic figures)." end
+    local title = "Fish here · " .. name
+    return { title = red and (RED .. title .. "|r") or title, lines = lines, red = red, zone_id = best.zone_id,
+        zone = best.zone, place = best.place.name, catch_from = best.place.catch_from,
+        no_getaways_from = best.place.no_getaways_from, item = item, elsewhere = true }
+end
+
 local function fishCard(item, skill, waters)
     local bites, any
     for _, water in ipairs(waters) do
@@ -113,16 +152,8 @@ local function fishCard(item, skill, waters)
         end
     end
     local water = bites or any
-    if not water then return nil end
-    local chance, seasonal = fishIn(water.place, item)
-    local name = nameOf(item)
-    local lines = { bitesText(name, water.place) .. "; nothing gets away from Fishing " .. water.place.no_getaways_from .. ".",
-        name .. " " .. percent(chance) .. " of catches." }
-    if not bites then
-        lines[#lines + 1] = RED .. "Needs Fishing " .. water.place.catch_from .. " (you have " .. (skill or 0) .. ")|r"
-    end
-    if seasonal then lines[#lines + 1] = name .. " is seasonal, months unknown." end
-    local card = cardFor(water, lines, not bites)
+    if not water then return elsewhereCard(item, skill) end
+    local card = cardFor(water, fishLines(item, skill, water.place), not bites)
     card.item = item
     return card
 end
@@ -144,7 +175,7 @@ local function skillUpCard(skill, waters)
     if target then
         lines[#lines + 1] = "You catch here; fish still get away until Fishing " .. water.place.no_getaways_from .. "."
     elseif skill < water.place.catch_from then
-        lines[#lines + 1] = RED .. "Needs Fishing " .. water.place.catch_from .. " (you have " .. skill .. ")|r"
+        lines[#lines + 1] = needsLine(water.place, skill)
     else
         lines[#lines + 1] = "You've outgrown every water GF knows on this continent; every bite still counts toward a skill-up."
     end
@@ -154,23 +185,31 @@ end
 
 -- The card for a picked fish (item) or, with item nil, for skill-ups; skill is Fishing with boosts. Nil when no water
 -- serves it, when the player has no place on the world map, or (skill-ups) without Fishing.
+-- The Farming tab lays out often: the last few answers are kept for the same place (to 1/200 of the map), skill,
+-- item and world function.
+local cache, cached = {}, 0
 function FS.Card(item, skill, position, world)
     if not data() then return nil end
     if item == nil and type(skill) ~= "number" then return nil end
     world = world or (ns.Retail and ns.Retail.Client and ns.Retail.Client.WorldPosition)
     local here = worldOf(position, world)
     if not here then return nil end
+    local key = concat({ position.mapID, floor(position.x * 200), floor(position.y * 200), tostring(skill),
+        tostring(item), tostring(world) }, ":")
+    if cache[key] ~= nil then return cache[key] or nil end
     local waters = watersNear(here, world)
-    if item ~= nil then return fishCard(item, skill, waters) end
-    return skillUpCard(skill, waters)
+    local card
+    if item ~= nil then card = fishCard(item, skill, waters) else card = skillUpCard(skill, waters) end
+    if cached >= 32 then cache, cached = {}, 0 end
+    cache[key], cached = card or false, cached + 1
+    return card
 end
 
--- The card for a Farming tab selection (materials with .id): the first picked fish any water gives, else skill-ups.
-function FS.ForSelection(selected, skill, position, world)
+-- The routes page's card for a selection (materials with .id): the first picked fish any water gives, or nil.
+function FS.ForPicks(selected, skill, position, world)
     for _, material in ipairs(type(selected) == "table" and selected or {}) do
         if type(material) == "table" and FS.Gives(material.id) then return FS.Card(material.id, skill, position, world) end
     end
-    return FS.Card(nil, skill, position, world)
 end
 
 -- The player's Fishing with boosts (pole, lure, gear: the game's skill modifier), or nil without Fishing.
@@ -207,5 +246,3 @@ function FS.Gives(item)
     end
     return false
 end
-
-GrindingForeverFishingSpotLookup = FS

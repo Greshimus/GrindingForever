@@ -10957,17 +10957,21 @@ function R.Open()
   local empty=text(results,13);empty:SetWordWrap(true)
   B.selectedCard,B.activeCard,B.activeHeader=selection,active,activeHeader
   B.selectedCounter,B.status=selectedCounter,message
-  -- "Fish here" card (farm routes ticket 11): the nearest open water for a picked fish, else for Fishing skill-ups.
+  -- "Fish here" cards (farm routes ticket 11): the picker page shows the nearest open water for Fishing skill-ups
+  -- (characters who know Fishing); the routes page shows a picked fish's card where "No known loop" shows.
   local fishCard=farmCream(f,"fishHereCard");fishCard:Hide()
   local fishTitle=text(fishCard,13);fishTitle:SetJustifyH("LEFT");fishTitle:SetWordWrap(true)
   local fishBody=text(fishCard,12);fishBody:SetJustifyH("LEFT");fishBody:SetWordWrap(true)
   B.fishCard,B.fishTitle,B.fishBody=fishCard,fishTitle,fishBody
   B.fishPin=N.WoodButton(fishCard,"Pin on map",110,function()if B.fishShown and ns.FishingSpots then ns.FishingSpots.Pin(B.fishShown)end end)
   B.fishPin.gfFarmRole="pinFishHere"
-  function B.FishHere()
+  function B.FishHere(picks)
    local FS=ns.FishingSpots;if not FS then return nil end
-   return FS.ForSelection(B.selected,FS.FishingSkill(),read(ns.Retail.Client.PlayerPosition))
+   local skill,p=FS.FishingSkill(),read(ns.Retail.Client.PlayerPosition)
+   if picks then return FS.ForPicks(B.selected,skill,p)end
+   return FS.Card(nil,skill,p)
   end
+  function B.FishText(card)return card.title.."\n"..table.concat(card.lines,"\n")end
   B.limitLabel=text(selection,10,"Max 4 materials per route");ns.UIStyle.Text(B.limitLabel,"mutedInk",.43,.34,.22);B.limitLabel:Hide()
   B.routeSummary=text(popup,13);B.routeSummary:SetWordWrap(true);B.routeSummary:SetJustifyH("LEFT")
   B.routeStatus=text(popup,13);B.routeStatus:SetWordWrap(true);B.routeStatus:SetJustifyH("LEFT")
@@ -11282,11 +11286,13 @@ function R.Open()
    local FR=ns.FarmRoutes
    local emptyText=B.routeError or(FR and(#(B.routeSelectionNames or{})==1 and FR.NO_ROUTE or FR.NO_LOOP)or "No mapped outdoor route is available for the complete selection.")
    -- A picked fish with no route: its "Fish here" card in the same place (farm routes ticket 11).
-   local fish=#B.recommendations==0 and B.FishHere and B.FishHere()
-   if fish and fish.item then emptyText=emptyText.."\n\n"..fish.title.."\n"..table.concat(fish.lines,"\n")end
-   B.routeFishShown=fish and fish.item and fish or nil
-   empty:SetText(emptyText)
-   farmPlace(empty,results,8*unit,8*unit,width-16*unit,(B.routeFishShown and 220 or 80)*unit)
+   local fish=#B.recommendations==0 and B.FishHere and B.FishHere(true)
+   if fish then emptyText=emptyText.."\n\n"..B.FishText(fish)end
+   B.routeFishShown=fish or nil
+   empty:SetWidth(width-16*unit);empty:SetText(emptyText)
+   local emptyHeight=math.max(80*unit,(empty:GetStringHeight()or 0)+8*unit)
+   farmPlace(empty,results,8*unit,8*unit,width-16*unit,emptyHeight)
+   if #B.recommendations==0 then results:SetHeight(math.max(height,emptyHeight+16*unit))end
    syncMatches();B.DrawRoutes();B.layingOutRoutes=nil
   end
   local function cancelRoutePreparation()
