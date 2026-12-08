@@ -40,7 +40,8 @@ local CONTINENTS = {[946] = true, [947] = true, [1414] = true, [1415] = true}
 local CONTINENT_YARDS = 20000           -- corner to corner: zone and city maps are far smaller, continents far larger
 local MAX_MARKERS, MAX_SEGMENTS, MAX_MINIMAP, MAX_LISTED = 160, 320, 30, 8
 local CLUSTER, AREA_MIN = 4, 3          -- objective spots: grid cell (map %) and spots that make an area
-local MERGE, SAME_SPOT = 4, 0.8         -- (map %) one quest's nearby spots become one; quests this close share a marker
+local MERGE, SAME_SPOT = 4, 2.5         -- (map %) one quest's nearby spots become one; quests this close share a marker
+                                        -- (about a marker's width: Hammerfall's givers stacked unseen at 0.8, owner 2026-12-07)
 local UNSURE_ABOVE = 6                  -- levels above the character: hidden when GF doesn't know the quest's minimum level
 local REFRESH, MINIMAP_REFRESH = 0.5, 0.25
 -- Yards across the minimap (edge to edge) at each zoom level, outdoors and indoors.
@@ -397,9 +398,20 @@ function M.Markers(map, s)
             end
         end
         local first = quests[1]
-        out[#out + 1] = {kind = spot.kind, id = first.id, x = spot.x, y = spot.y, giver = spot.giver, quests = quests,
+        -- One marker can hold several givers standing close together: it is then "3 quests here", and each quest's
+        -- line names its giver (the hover adds "from <giver>").
+        local givers, mixed = {}, false
+        for _, entry in ipairs(quests) do
+            if entry.giver then givers[entry.giver] = true end
+        end
+        local count = 0
+        for _ in pairs(givers) do count = count + 1 end
+        mixed = count > 1
+        local heading = mixed and format('%d quests here', #quests) or nil
+        out[#out + 1] = {kind = spot.kind, id = first.id, x = spot.x, y = spot.y, giver = not mixed and spot.giver or nil,
+            heading = heading, quests = quests,
             level = first.level, repeatable = repeatable or nil, gray = gray or nil, new = new or nil,
-            title = #quests == 1 and questTitle(first.id) or format('%s (%d quests)', spot.giver or 'Quest giver', #quests)}
+            title = #quests == 1 and questTitle(first.id) or heading or format('%s (%d quests)', spot.giver or 'Quest giver', #quests)}
     end
     -- Turn-ins and quest givers first when the map is crowded.
     local rank = {turnin = 1, available = 2, area = 3, objective = 4}
@@ -436,7 +448,7 @@ local function tooltip(self)
     if not (m and GameTooltip) then return end
     GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
     if m.quests then
-        GameTooltip:AddLine(m.giver or questTitle(m.id), 1, 0.82, 0.3)
+        GameTooltip:AddLine(m.heading or m.giver or questTitle(m.id), 1, 0.82, 0.3)
         local V = ns.QuestValue
         for i, entry in ipairs(m.quests) do
             if i > MAX_LISTED then
