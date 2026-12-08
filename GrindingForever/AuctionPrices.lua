@@ -257,8 +257,9 @@ local function showButton()
     if not button then
         button = CreateFrame('Button', nil, house, 'UIPanelButtonTemplate')
         button:SetSize(230, 22)
-        -- Provisional spot: top right, under the title bar (to be checked against the owner's screenshot).
-        button:SetPoint('TOPRIGHT', house, 'TOPRIGHT', -30, -28)
+        -- Just below the window's bottom-right edge, in line with the Buy/Sell/Auctions tabs:
+        -- clear of Filter and Search, and of every tab's own controls.
+        button:SetPoint('TOPRIGHT', house, 'BOTTOMRIGHT', -6, -2)
         button:SetScript('OnClick', function() if scan then A.StopScan() else A.StartScan() end end)
         button:SetScript('OnUpdate', function(_, elapsed)
             A.elapsed = (A.elapsed or 0) + elapsed
