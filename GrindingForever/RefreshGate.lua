@@ -115,15 +115,8 @@ function G.Note(event)
 end
 -- 'plan' works the plan out again; 'redraw' only redraws the step list; 'defer' redraws now and plans when combat
 -- ends. A bag trip under way is covered by its own signature (G.Signature(trip, true)); bagRun is kept for callers.
--- waitForPosition: the game gives no position for a moment outside any instance (crossing a zone border, often in
--- flight). A plan made then has no "nearest" and falls back to the ring's listed order, so the top step jumps and
--- jumps back (owner, 2026-12-07). Until the position is back, only redraw; the change still waits to plan.
-function G.Decide(signature, inCombat, bagRun, waitForPosition)
+function G.Decide(signature, inCombat, bagRun)
     local changed = pending or signature ~= last
-    if waitForPosition and last ~= nil then
-        if changed then pending = true end
-        return 'redraw'
-    end
     pending, last = false, signature
     if not changed then return 'redraw' end
     return inCombat and 'defer' or 'plan'
@@ -141,7 +134,8 @@ end
 G.REPLAN_YARDS = 300
 -- 'same' (not moved), 'near' (redraw only) or 'far' (plan). distance(a, b) gives yards, or nil when they can't be
 -- compared (another continent, no position).
--- waitForPosition (see G.Decide): a position lost outside an instance is not a move; the next readable one is compared.
+-- waitForPosition: the game gives no position for a moment, or in some caves, outside an instance (the plan then uses
+-- the last one it had, Main.lua E.PlanPosition). Losing it is not a move; the next readable one is compared.
 function G.Moved(from, to, distance, waitForPosition)
     if from and not to and waitForPosition then return 'same' end
     if not from or not to then return (from == nil and to == nil) and 'same' or 'far' end

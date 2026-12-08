@@ -201,6 +201,18 @@ function E.Distance(a,b)
  if i and i==j and x and y and u and v then return math.sqrt((u-x)^2+(v-y)^2)end
 end
 function E.CurrentPosition()local p=E.Position();if p.status=='available'then return{mapID=p.mapID,x=p.x*100,y=p.y*100,evidence='observed-player-approach'}end end
+-- Where the plan is made from. Outside an instance the game sometimes gives no position (crossing a zone border in
+-- flight; some caves, such as Gloomrise in north Mulgore): the plan then uses the last position it had, marked
+-- stale, instead of none. With none it had no "nearest" and fell back to the ring's listed order, so the top step
+-- jumped (owner, 2026-12-07). Inside an instance there is no position and none is made up.
+local lastPlanPosition
+function E.PlanPosition()
+ local p=E.CurrentPosition()
+ if p then lastPlanPosition=p;return p end
+ if not lastPlanPosition or call(IsInInstance)==true then return nil end
+ local copy={stale=true};for k,v in pairs(lastPlanPosition)do copy[k]=v end
+ return copy
+end
 function E.QuestState(id)
  if not num(id,1,1e8)then return{status='invalid'}end
  local q=C_QuestLog or{};local inLog=call(q.IsOnQuest,id);local rewarded=call(q.IsQuestFlaggedCompleted or IsQuestFlaggedCompleted,id)
@@ -284,7 +296,7 @@ end
 function E.Record() end
 function E.Snapshot()
  local _,race,raceId=call(UnitRace,'player');local _,class=call(UnitClass,'player')
- local s={faction=call(UnitFactionGroup,'player'),race=race,raceId=raceId,class=class,level=call(UnitLevel,'player'),position=E.CurrentPosition(),skills={},professionRanks={},known={},quests={},completed={},auras={},talents={},reputations={},speed=call(GetUnitSpeed,'player'),money=call(GetMoney)}
+ local s={faction=call(UnitFactionGroup,'player'),race=race,raceId=raceId,class=class,level=call(UnitLevel,'player'),position=E.PlanPosition(),skills={},professionRanks={},known={},quests={},completed={},auras={},talents={},reputations={},speed=call(GetUnitSpeed,'player'),money=call(GetMoney)}
  -- Read learned skills through the client's available API generation.
  local function learned(name,rank,cap,id)
   if public(name)and type(name)=='string'and num(rank,1,10000)then s.skills[name]={rank=rank,cap=num(cap,1,10000)or rank,id=id}end
@@ -4875,9 +4887,7 @@ local function gateDecision()
  if not gate then return'plan'end
  local trip=planner and planner.journey and planner.journey.quests
  local bagRun=planner and planner.bagRun~=nil
- -- Between zones (no position, not in an instance) the plan waits for the position (RefreshGate.lua, waitForPosition).
- local lost=E.CurrentPosition()==nil and call(IsInInstance)~=true
- return gate.Decide(gate.Signature(trip,bagRun),call(InCombatLockdown)==true,bagRun,lost)
+ return gate.Decide(gate.Signature(trip,bagRun),call(InCombatLockdown)==true,bagRun)
 end
 local function refresh()
  if not started then return end
