@@ -23,7 +23,7 @@ local RUN_KILLS, GROUP_SHARE = 120, 0.56 -- dungeon trash per run; elite XP (x2)
 local ROAD_CROSS_SEA = 3 -- a zone across the sea must be this much better per minute
 local DUNGEON_PREFERENCE = 1.0         -- a dungeon trip wins when worth at least this share of the best zone per minute
 local MAX_CHAPTERS, MAX_DROP_KILLS = 80, 53
--- Working the whole road out takes 150-500 ms (perf capture, Gresh-Feralheart, 2026-12-08): too long for one frame.
+-- Working the whole road out takes 150-500 ms (owner's perf capture, 2026-12-08): too long for one frame.
 -- In the game it is worked out a few milliseconds per frame (P.RoadFor); pause() is where the work may stop for the
 -- frame. Never inside a pcall or a sort: Lua 5.1 can't pause there.
 local ROAD_SLICE_MS = 4
