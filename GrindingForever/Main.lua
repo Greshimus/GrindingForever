@@ -5498,6 +5498,21 @@ function Q.PendingDungeonPrerequisites(s)
 end
 local continentMaps={[1414]=true,[1415]=true,[1945]=true,[947]=true}
 local starterItems, itemQuestStarts = {}, {}
+-- Library books (owner, 2026-12-08: Geomancy: The Stone-Cold Truth): a librarian's quest that asks for a book is
+-- offered by the librarian once the book is in the bags; right-clicking the book starts nothing. The source data
+-- files the book as a quest starter; the Forever client data lists only the librarians. GF still waits for the
+-- book, then routes the pickup and hand-in to the librarian of the player's faction.
+local librarians={[211022]=true,[211033]=true} -- Owen Thadd (Undercity), Garion Wendell (Stormwind City)
+Q.handInItems={}
+for quest,q in pairs(D.quests)do
+ local wanted,byLibrarian={},false
+ for _,o in ipairs(q.objectives or {})do if o.kind=='item' then wanted[o.target]=true end end
+ for _,start in ipairs(q.starts or {})do if start.kind=='npc' and librarians[start.id] then byLibrarian=true end end
+ for _,start in ipairs(q.starts or {})do
+  if byLibrarian and start.kind=='item' and wanted[start.id] then Q.handInItems[quest]=start.id end
+ end
+end
+function Q.HandInItem(id)return Q.handInItems[id]end
 for quest,q in pairs(D.quests)do
  local direct,contacts,hasItem={},{},false
  for _,start in ipairs(q.starts or {})do
@@ -6219,12 +6234,21 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
    end
   elseif not hasActiveAtGiver(q) then
    local itemID=itemOffers[id]
-   if itemID then
+   if itemID and Q.handInItems[id]==itemID then
+    -- A library book: an ordinary pickup and hand-in at the librarian, shown while the book is carried.
+    local loc=questContact(id,'accept',s,true)
+    if loc then
+     add(id,'accept',nil,loc,'Accept '..q.title)
+     local row=out[#out]
+     row.itemID,row.handInItem=itemID,itemID
+     row.body='Take '..E.ItemName(itemID)..' to '..(loc.name or 'the librarian')..(loc.zone and(' in '..loc.zone)or'')..'.'
+    end
+   elseif itemID then
     add(id,'accept',nil,nil,'Accept '..q.title)
     local row=out[#out]
     row.itemID,row.questStarterItem=itemID,itemID
     row.body='Right-click '..E.ItemName(itemID)..' in your bags to start the quest.'
-   elseif prepCandidates[id] or canSuggestPickup(id,q) then
+   elseif not Q.handInItems[id] and(prepCandidates[id] or canSuggestPickup(id,q))then
     local loc=questContact(id,'accept',s,true,completionist)
     local distance=not completionist and loc and E.Distance(s.position,loc)
     local explicit=trustedTravel and loc and loc.mapID==legMap
@@ -6344,6 +6368,7 @@ E.Eligible=function(row,s,levelsDescribeNPC)
   if not live.inLog and not Q.Eligible(row.quest,s)then return false end
   if row.kind=='accept'and(live.inLog or not Q.AutomaticPickupAllowed(row.destination,s))then return false end
   if row.questStarterItem and carriedStarterOffers()[row.quest]~=row.questStarterItem then return false end
+  if row.kind=='accept' and row.handInItem and carriedStarterOffers()[row.quest]~=row.handInItem then return false end
   if(row.kind=='objective'or row.kind=='turnin')and not(s.quests and s.quests[row.quest]and s.quests[row.quest].inLog==true)then return false end
   if row.kind=='turnin'and not Q.Ready(live,row.quest,s)then return false end
   -- Ordinary catalog pickups have only a quest ID and a faction-safe contact.
@@ -14027,8 +14052,10 @@ local function dungeonQuests(instance,s)
 end
 local function itemStarter(id)
  local items={}
+ local planner=ns.ForeverQuestPlanner
+ local handIn=planner and planner.HandInItem and planner.HandInItem(id) -- a library book starts nothing
  for _,source in ipairs(D.quests[id] and D.quests[id].starts or {})do
-  if source.kind=='item'then items[#items+1]=source.id end
+  if source.kind=='item' and source.id~=handIn then items[#items+1]=source.id end
  end
  return items
 end
