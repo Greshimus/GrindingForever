@@ -3,7 +3,8 @@
 -- character can pick quests up now, by GF's own quest rules (too-low quests hidden unless switched on), "?" where
 -- quests are ready to hand in; blue for repeatable quests, a teal tint for quests new in Forever (not in original
 -- Classic). Objective spots for quests in the log, merged into soft areas where they cluster; patrol routes of the
--- creatures those objectives need; nearby markers on the minimap. Hovering lists the giver's quests; clicking pins the
+-- named mobs those objectives need (and mobs whose drop starts a quest you can take); nearby markers and a dotted
+-- trail of those paths on the minimap. Hovering lists the giver's quests; clicking pins the
 -- marker on GF's compass, so the arrow points there.
 -- Settings: Options > AddOns > Grinding Forever (Options.lua).
 local _, ns = ...
@@ -46,6 +47,14 @@ local UNSURE_ABOVE = 6                  -- levels above the character: hidden wh
 local REFRESH, MINIMAP_REFRESH = 0.5, 0.25
 -- Yards across the minimap (edge to edge) at each zoom level, outdoors and indoors.
 local MINIMAP_ACROSS = {outdoor = {466.67, 400, 333.33, 266.67, 200, 133.33}, indoor = {300, 240, 180, 120, 80, 50}}
+-- Patrol paths of named quest mobs (owner 2026-12-08, picture gf-patrol-lines-preview A): Questie's look, a dark edge
+-- with a coloured core, bronze, silver and gold in turn by mob; a dotted trail on the minimap in the same colours.
+local PATROL_COLOURS = {{0.84, 0.59, 0.27}, {0.81, 0.83, 0.87}, {0.96, 0.8, 0.25}}
+local PATROL_EDGE = {0.09, 0.06, 0.03, 0.92}
+local PATROL_WIDTH = 3                  -- UI units across, a quarter of it dark edge on each side
+local LOOP_CLOSE = 3                    -- map %: a path whose ends are this close walks round in a loop
+local TRAIL_STEP, TRAIL_DOT, MAX_TRAIL = 18, 5, 150   -- minimap: yards between dots, dot size, dots shown
+local DISC = 'Interface\\CHARACTERFRAME\\TempPortraitAlphaMask'
 local EMPTY = {}
 
 local function num(v) if public(v) and type(v) == 'number' then return v end end
@@ -278,6 +287,11 @@ local function objectivesOn(id, live, map)
                 for _, src in ipairs(data.itemSources and data.itemSources[o.target] or EMPTY) do
                     if (src.kind == 'npc' or src.kind == 'object') and #targets < 8 then targets[#targets + 1] = {src.kind, src.id} end
                 end
+                -- No drop source known: GF's hand-checked list names the mob that carries it (roaming rares such as
+                -- Stormheart, patrol-lines ticket 02).
+                if #targets == 0 then
+                    for _, npc in ipairs(D.itemOwners and D.itemOwners[o.target] or EMPTY) do targets[#targets + 1] = {'npc', npc} end
+                end
             end
             for _, t in ipairs(targets) do
                 if t[1] == 'npc' and t[2] then npcs[t[2]] = true end
@@ -321,6 +335,41 @@ local function byTurnInThenLevel(a, b)
     if a.kind ~= b.kind then return a.kind == 'turnin' end
     if a.level ~= b.level then return a.level < b.level end
     return a.id < b.id
+end
+-- Patrol paths: on unless switched off on GF's options page.
+local function patrolsOn() return not settings().patrolsOff end
+-- Could the character pick this quest up now, by the same rules as the "!" markers?
+local function canPickUp(id, s, showGray)
+    local q = data.quests[id]
+    local live = s.quests and s.quests[id]
+    if not q or (type(live) == 'table' and (live.inLog == true or live.inLog == 1)) or (s.completed and s.completed[id]) then return false end
+    local Q = planner()
+    local ok, eligible = true, true
+    if Q and Q.Eligible then ok, eligible = pcall(Q.Eligible, id, s) end
+    local level = num(q.level) or num(q.min_level) or 1
+    return ok and eligible and not notYetOffered(q, level, s) and (showGray or not isGray(level, s)) and true or false
+end
+-- One mob's paths on this map, once per map whichever quests need it.
+local function addPatrols(routes, seen, npc, id, map)
+    if seen[npc] then return end
+    seen[npc] = true
+    for _, path in ipairs(D.patrols and D.patrols[npc] or EMPTY) do
+        local pts = path[2]
+        if path[1] == map and type(pts) == 'table' and #pts >= 4 then
+            local n = #pts
+            local loop = (pts[1] - pts[n - 1]) ^ 2 + (pts[2] - pts[n]) ^ 2 <= LOOP_CLOSE * LOOP_CLOSE
+            routes[#routes + 1] = {id = id, npc = npc, points = pts, loop = loop}
+        end
+    end
+end
+-- Bronze, silver, gold in turn by mob, in a steady order so colours don't swap as the map refreshes.
+local function colourPatrols(routes)
+    sort(routes, function(a, b) if a.npc ~= b.npc then return a.npc < b.npc end return a.points[1] < b.points[1] end)
+    local index, last = 0, nil
+    for _, route in ipairs(routes) do
+        if route.npc ~= last then index, last = index + 1, route.npc end
+        route.colour = PATROL_COLOURS[(index - 1) % #PATROL_COLOURS + 1]
+    end
 end
 -- Everything GF shows on one map for this character: markers and patrol routes. Quests at one spot share a marker
 -- ("?" when any of them is ready to hand in), listing them all.
@@ -375,14 +424,7 @@ function M.Markers(map, s)
                         out[#out + 1] = {kind = c.area and 'area' or 'objective', objective = what, id = id, x = c.x, y = c.y, r = c.r, n = c.n, lines = lines}
                     end
                 end
-                for npc in pairs(npcs) do
-                    if not seenNpc[npc] then
-                        seenNpc[npc] = true
-                        for _, path in ipairs(D.patrols and D.patrols[npc] or EMPTY) do
-                            if path[1] == map and type(path[2]) == 'table' then routes[#routes + 1] = {id = id, npc = npc, points = path[2]} end
-                        end
-                    end
-                end
+                for npc in pairs(npcs) do addPatrols(routes, seenNpc, npc, id, map) end
             end
         end
     end
@@ -413,6 +455,14 @@ function M.Markers(map, s)
             level = first.level, repeatable = repeatable or nil, gray = gray or nil, new = new or nil,
             title = #quests == 1 and questTitle(first.id) or heading or format('%s (%d quests)', spot.giver or 'Quest giver', #quests)}
     end
+    -- Quests started by an item a patrolling mob drops: its path while the quest could be picked up (Galak Messenger).
+    for id, starters in pairs(D.patrolStarts or EMPTY) do
+        if canPickUp(id, s, showGray) then
+            for _, npc in ipairs(starters) do addPatrols(routes, seenNpc, npc, id, map) end
+        end
+    end
+    colourPatrols(routes)
+    if not patrolsOn() then routes = {} end
     -- Turn-ins and quest givers first when the map is crowded.
     local rank = {turnin = 1, available = 2, area = 3, objective = 4}
     sort(out, function(a, b) if rank[a.kind] ~= rank[b.kind] then return rank[a.kind] < rank[b.kind] end return a.id < b.id end)
@@ -618,32 +668,44 @@ local function drawWorld(frame, map, s)
     end
     for i = pinCount + 1, #world.pins do world.pins[i]:Hide() end
     for i = areaCount + 1, #world.areas do world.areas[i]:Hide() end
-    -- Patrol routes: thin bronze lines.
+    -- Patrol paths: each segment a dark edge line with a thinner coloured core on top (Questie's look), as wide on
+    -- screen whatever the map's size or zoom; loops closed, one-way walks left open.
     world.layer = world.layer or CreateFrame('Frame', nil, canvas)
     local layer = world.layer
     layer:SetParent(canvas)
     layer:SetAllPoints(canvas)
     layer:SetFrameLevel(level + 8)
     layer:Show()
+    local used = 0
+    local function segment(layerName, thickness, r, g, b, a, x1, y1, x2, y2)
+        used = used + 1
+        local line = world.lines[used]
+        if not line then
+            line = layer:CreateLine(nil, 'ARTWORK')
+            world.lines[used] = line
+        end
+        line:SetDrawLayer('ARTWORK', layerName)
+        line:SetThickness(thickness)
+        line:SetColorTexture(r, g, b, a)
+        line:SetStartPoint('TOPLEFT', layer, x1 * width / 100, -y1 * height / 100)
+        line:SetEndPoint('TOPLEFT', layer, x2 * width / 100, -y2 * height / 100)
+        line:Show()
+    end
     local segments = 0
     for _, route in ipairs(routes) do
-        local pts = route.points
-        for i = 3, #pts - 1, 2 do
+        local pts, colour = route.points, route.colour or PATROL_COLOURS[1]
+        local n = #pts
+        local last = route.loop and n + 2 or n
+        for i = 3, last - 1, 2 do
             if segments >= MAX_SEGMENTS then break end
             segments = segments + 1
-            local line = world.lines[segments]
-            if not line then
-                line = layer:CreateLine(nil, 'ARTWORK')
-                line:SetThickness(2)
-                world.lines[segments] = line
-            end
-            line:SetColorTexture(0.85, 0.6, 0.25, 0.75)
-            line:SetStartPoint('TOPLEFT', layer, pts[i - 2] * width / 100, -pts[i - 1] * height / 100)
-            line:SetEndPoint('TOPLEFT', layer, pts[i] * width / 100, -pts[i + 1] * height / 100)
-            line:Show()
+            local j = i > n and 1 or i
+            local x1, y1, x2, y2 = pts[i - 2], pts[i - 1], pts[j], pts[j + 1]
+            segment(0, PATROL_WIDTH * scale, PATROL_EDGE[1], PATROL_EDGE[2], PATROL_EDGE[3], PATROL_EDGE[4], x1, y1, x2, y2)
+            segment(1, PATROL_WIDTH * scale / 2, colour[1], colour[2], colour[3], 1, x1, y1, x2, y2)
         end
     end
-    for i = segments + 1, #world.lines do world.lines[i]:Hide() end
+    for i = used + 1, #world.lines do world.lines[i]:Hide() end
 end
 function M.UpdateWorld()
     local frame = WorldMapFrame
@@ -663,10 +725,54 @@ end
 -- The minimap: nearby objective spots around the player (no pickups or hand-ins: the game draws those). Which markers to show, and where each
 -- stands in the world, is worked out a few times a second (and again when the quest state changes); where they sit on
 -- the minimap follows the player every frame, so they glide with the ground instead of stepping along.
-local mini = {pins = {}, key = nil, markers = nil, map = nil, here = nil, rotate = false, axes = nil, last = {}}
+local mini = {pins = {}, dots = {}, trail = EMPTY, key = nil, markers = nil, map = nil, here = nil, rotate = false, axes = nil, last = {}}
 local function hideMini()
     hideAll(mini.pins)
+    hideAll(mini.dots)
     mini.map = nil
+end
+-- The minimap's dotted trail: points every TRAIL_STEP yards along each patrol path, in world positions, with the
+-- path's colour (owner 2026-12-08: dots, easier than a line on the round minimap).
+local function trailOf(map, routes)
+    local out = {}
+    for _, route in ipairs(routes or EMPTY) do
+        local pts, n = route.points, #route.points
+        local last = route.loop and n + 2 or n
+        local carry = 0
+        local pi, px, py = E.World(map, pts[1], pts[2])
+        for i = 3, last - 1, 2 do
+            local j = i > n and 1 or i
+            local qi, qx, qy = E.World(map, pts[j], pts[j + 1])
+            if pi and qi == pi then
+                local length = sqrt((qx - px) ^ 2 + (qy - py) ^ 2)
+                local t = carry
+                while t < length do
+                    local f = t / length
+                    out[#out + 1] = {wi = pi, wx = px + (qx - px) * f, wy = py + (qy - py) * f, colour = route.colour or PATROL_COLOURS[1]}
+                    t = t + TRAIL_STEP
+                end
+                carry = t - length
+            end
+            pi, px, py = qi, qx, qy
+        end
+    end
+    return out
+end
+local function trailDot(index)
+    local dot = mini.dots[index]
+    if dot then return dot end
+    dot = CreateFrame('Frame', nil, Minimap)
+    dot:SetSize(TRAIL_DOT, TRAIL_DOT)
+    dot.edge = dot:CreateTexture(nil, 'ARTWORK')
+    dot.edge:SetAllPoints()
+    dot.edge:SetTexture(DISC)
+    dot.edge:SetVertexColor(PATROL_EDGE[1], PATROL_EDGE[2], PATROL_EDGE[3], PATROL_EDGE[4])
+    dot.core = dot:CreateTexture(nil, 'OVERLAY')
+    dot.core:SetPoint('CENTER', dot, 'CENTER', 0, 0)
+    dot.core:SetSize(TRAIL_DOT - 2, TRAIL_DOT - 2)
+    dot.core:SetTexture(DISC)
+    mini.dots[index] = dot
+    return dot
 end
 -- How the game's own world position of the player (UnitPosition: no tables made, fine every frame) lines up with GF's
 -- world positions: same order, swapped, or not usable (then GF's position is used, a little dearer).
@@ -686,10 +792,12 @@ function M.RefreshMinimap()
         and num(here.mapID)
     if not map or isContinent(map) then hideMini() return end
     local objectivesOff = settings().minimapObjectivesOff
-    local key = map .. ':' .. stateKey(s) .. ':' .. tostring(objectivesOff)
+    local key = map .. ':' .. stateKey(s) .. ':' .. tostring(objectivesOff) .. ':' .. tostring(patrolsOn())
     if mini.key ~= key then
         local list = {}
-        for _, m in ipairs((M.Markers(map, s))) do
+        local markers, routes = M.Markers(map, s)
+        mini.trail = not objectivesOff and trailOf(map, routes) or EMPTY
+        for _, m in ipairs(markers) do
             -- Only objective spots: the game marks quest givers and hand-ins (! and ?) at their real spot, and GF's
             -- mark from its database sat beside it, offset (owner 2026-12-07).
             local spot = m.kind == 'objective' or m.kind == 'area'
@@ -758,6 +866,29 @@ function M.PlaceMinimap(force)
         end
     end
     for i = count + 1, #mini.pins do mini.pins[i]:Hide() end
+    -- The dotted trail, under the markers; dots past the round edge hide.
+    local dots, inside = 0, (radius - TRAIL_DOT / scale) ^ 2
+    for _, d in ipairs(mini.trail or EMPTY) do
+        if dots >= MAX_TRAIL then break end
+        if d.wi == pi then
+            local north, east = d.wx - px, -(d.wy - py)
+            if north * north + east * east <= inside then
+                local x, y = east, north
+                if mini.rotate then x, y = east * c + north * sn, -east * sn + north * c end
+                dots = dots + 1
+                local dot = trailDot(dots)
+                if dot.colour ~= d.colour then
+                    dot.colour = d.colour
+                    dot.core:SetVertexColor(d.colour[1], d.colour[2], d.colour[3], 1)
+                end
+                dot:SetFrameLevel(Minimap:GetFrameLevel() + 4)
+                dot:ClearAllPoints()
+                dot:SetPoint('CENTER', Minimap, 'CENTER', x * scale, y * scale)
+                dot:Show()
+            end
+        end
+    end
+    for i = dots + 1, #mini.dots do mini.dots[i]:Hide() end
 end
 function M.UpdateMinimap()
     M.RefreshMinimap()
@@ -776,7 +907,7 @@ if worker then
 end
 
 -- ---------------------------------------------------------------- settings (GF's options page; /gfg map still works)
--- A quest map setting by key: off, gray or minimapObjectivesOff.
+-- A quest map setting by key: off, gray, minimapObjectivesOff or patrolsOff.
 function M.Option(key) return settings()[key] == true end
 function M.SetOption(key, value)
     if type(E.db) ~= 'table' then return false end
@@ -788,9 +919,11 @@ function M.SetOption(key, value)
 end
 local slash = SlashCmdList and SlashCmdList.GRINDINGFOREVERLIVE
 if type(slash) == 'function' then
-    local KEYS = {[''] = 'off', on = 'off', off = 'off', gray = 'gray', grey = 'gray', minimap = 'minimapObjectivesOff'}
+    local KEYS = {[''] = 'off', on = 'off', off = 'off', gray = 'gray', grey = 'gray', minimap = 'minimapObjectivesOff',
+        patrols = 'patrolsOff'}
     local SAID = {off = {'Quest map on.', 'Quest map off.'}, gray = {'Too-low quests hidden.', 'Too-low quests shown.'},
-        minimapObjectivesOff = {'Minimap objective spots on.', 'Minimap objective spots off.'}}
+        minimapObjectivesOff = {'Minimap objective spots on.', 'Minimap objective spots off.'},
+        patrolsOff = {'Patrol paths on.', 'Patrol paths off.'}}
     local WHERE = ' Quest map settings are on Options > AddOns > Grinding Forever.'
     SlashCmdList.GRINDINGFOREVERLIVE = function(message, ...)
         local word = type(message) == 'string' and message:lower():match('^%s*map%s*(%a*)%s*$')

@@ -113,6 +113,7 @@ local MAP = {
     {'off', 'Quest markers on the world map', 'Quests you can pick up (!), hand-ins (?), objective spots and patrol routes on the world map.', true},
     {'gray', 'Show too-low (gray) quests', 'Also mark quests that are too low to be worth your time.', false},
     {'minimapObjectivesOff', 'Objective spots on the minimap', 'Nearby objective spots on the minimap: claw marks for creatures to kill, a hand for things to loot or use.', true},
+    {'patrolsOff', 'Patrol paths', 'The paths of named mobs your quests need, as lines on the world map and a dotted trail on the minimap.', true},
 }
 local CONTINENT = {['Eastern Kingdoms'] = 'ek', Kalimdor = 'kalimdor'}
 local function farmingRoute()
