@@ -23,6 +23,17 @@ local RUN_KILLS, GROUP_SHARE = 120, 0.56 -- dungeon trash per run; elite XP (x2)
 local ROAD_CROSS_SEA = 3 -- a zone across the sea must be this much better per minute
 local DUNGEON_PREFERENCE = 1.0         -- a dungeon trip wins when worth at least this share of the best zone per minute
 local MAX_CHAPTERS, MAX_DROP_KILLS = 80, 53
+-- Working the whole road out takes 150-500 ms (perf capture, Gresh-Feralheart, 2026-12-08): too long for one frame.
+-- In the game it is worked out a few milliseconds per frame (P.RoadFor); pause() is where the work may stop for the
+-- frame. Never inside a pcall or a sort: Lua 5.1 can't pause there.
+local ROAD_SLICE_MS = 4
+local slice = {n = 0}                  -- the slice under way: {start = ms}, no start outside one
+local function pause()
+    local start = slice.start
+    if not start then return end
+    slice.n = slice.n + 1
+    if slice.n % 16 == 0 and debugprofilestop() - start >= ROAD_SLICE_MS then coroutine.yield() end
+end
 local ROAD_REFRESH_SECONDS = 120
 local RIDING_SPEED = 11.2              -- yards per second on a first mount, from level 40
 local GEAR_HORIZON = 4                 -- levels ahead in which quest-reward gear counts (against what is worn now)
@@ -152,6 +163,7 @@ local function universe(s, dungeonQuests)
     if not (data and data.quests) then return list, byId end
     local lowest = (num(s.level) or 1) - EASIER
     for id, q in pairs(data.quests) do
+        pause()
         local kind = q.type or 0
         local level = num(q.level) or num(q.min_level)
         local live = s.quests and s.quests[id]
@@ -297,6 +309,7 @@ local function zoneOptions(st, s, list)
     local zones, order = {}, {}
     while list[st.low] and list[st.low].level < st.level - EASIER do st.low = st.low + 1 end
     for i = st.low, #list do
+        pause()
         local rec = list[i]
         if rec.level > st.level + HARDER then break end
         if not rec.dungeon and available(rec, st, s) then
@@ -313,6 +326,7 @@ local function zoneOptions(st, s, list)
     end
     local out = {}
     for _, z in ipairs(order) do
+        pause()
         local travel = 0
         if st.pos then travel = P.TravelSeconds(st.pos, z.point, st.speed, s.faction, st.flights) end
         if travel and z.mapID ~= st.zone then travel = travel + ZONE_CHANGE_SECONDS end
@@ -553,6 +567,7 @@ function P.Roadmap(s, plan)
     road.trainingNow = nowCost or 0
     local spent40, spent60 = false, false
     while st.level < MAX_LEVEL and #road.chapters < MAX_CHAPTERS do
+        pause()
         local zones = zoneOptions(st, s, list)
         -- Stay where you are while it still has quests worth half the best elsewhere (chains continue there); otherwise
         -- go where a visit is worth making.
@@ -818,9 +833,64 @@ local function roadKey(s)
     for _, q in pairs(s.quests or {}) do if type(q) == 'table' and q.inLog then log = log + 1 end end
     return format('%s:%s:%s:%d:%d:%d:%d', tostring(s.level), tostring(s.class), tostring(s.faction), done, log, floor((num(s.money) or 0) / 100000), P.flightStamp or 0)
 end
-function P.RoadFor(s, plan)
+-- What else the road is worked out from: flight paths, prices and pickup spots GF learned. Learning one throws the
+-- road away (QuestPlan.lua, AuctionPrices.lua), so a road begun before it is out of date.
+local function learnedStamp()
+    local starts = 0
+    for _ in pairs(E.db and type(E.db.learnedStarts) == 'table' and E.db.learnedStarts or {}) do starts = starts + 1 end
+    return format('%d:%d:%d', P.flightStamp or 0, P.priceStamp or 0, starts)
+end
+-- The road being worked out in slices: {co, key, time, base, stamp, shown}.
+local job
+local function canSlice()
+    return type(debugprofilestop) == 'function' and type(C_Timer) == 'table' and type(C_Timer.After) == 'function'
+end
+-- Runs the road under way for one slice (sliced) or to its end.
+local function resume(sliced)
+    slice.start = sliced and debugprofilestop() or nil
+    local ok, road = coroutine.resume(job.co)
+    slice.start = nil
+    return ok, road
+end
+-- The road under way is finished: keep it unless what it was worked out from changed meanwhile.
+local function settle(ok, road)
+    local done = job
+    job = nil
+    if P.road ~= done.base or learnedStamp() ~= done.stamp then return nil end
+    if not ok then P.lastError = 'road: ' .. tostring(road) return nil end
+    P.road, P.roadKey, P.roadTime = road, done.key, done.time
+    return road
+end
+local function nextSlice(this)
+    return function()
+        if job ~= this then return end
+        local ok, road = resume(true)
+        if coroutine.status(this.co) ~= 'dead' then C_Timer.After(0, nextSlice(this)) return end
+        settle(ok, road)
+        -- The step list showed the road (no trip under way): plan again with the new one.
+        if this.shown and ns.ProfessionGuide then ns.ProfessionGuide.dirty = true end
+    end
+end
+-- later: the caller can carry on without the new road (true), or shows it ('shown'). Then, in the game, the road is
+-- worked out a slice per frame and the caller gets the road already worked out for this level meanwhile (or none);
+-- 'shown' plans again once the new road is ready. Without later the road is worked out now, as before.
+function P.RoadFor(s, plan, later)
     local key, now = roadKey(s), E.Time and E.Time() or 0
     if P.road and (P.roadKey == key or P.road.level == s.level and now - (P.roadTime or 0) < ROAD_REFRESH_SECONDS) then return P.road end
+    if job and (job.key ~= key or job.base ~= P.road or job.stamp ~= learnedStamp()) then job = nil end
+    if later and canSlice() then
+        if not job then
+            job = {co = coroutine.create(function() return P.Roadmap(s, plan) end), key = key, time = now, base = P.road,
+                stamp = learnedStamp()}
+            C_Timer.After(0, nextSlice(job))
+        end
+        job.shown = job.shown or later == 'shown'
+        return P.road and P.road.level == s.level and P.road or nil
+    end
+    if job then
+        local road = settle(resume(false))
+        if road then return road end
+    end
     local ok, road = pcall(P.Roadmap, s, plan)
     if not ok then P.lastError = 'road: ' .. tostring(road) return nil end
     P.road, P.roadKey, P.roadTime = road, key, now
@@ -862,7 +932,8 @@ local function questStepsHere(out, s)
 end
 -- After the current trips (or when there are none), the next stretch of the road.
 function P.LookAhead(plan, s, out, at)
-    local road = P.RoadFor(s, plan)
+    -- During a trip the road isn't shown, so the step list never waits for it (it is still worked out, for its page).
+    local road = P.RoadFor(s, plan, plan.blocks and plan.blocks[1] and true or 'shown')
     local nextUp = firstAhead(road)
     plan.road, plan.nextUp = road, nextUp
     if not nextUp then return end
