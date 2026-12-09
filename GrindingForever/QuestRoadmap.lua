@@ -725,7 +725,7 @@ local PROFESSION_CHECKS = {40, 50, 60}
 local function professionLines(s, level)
     local names, lines = {}, {}
     for name, skill in pairs(s.skills or {}) do
-        if D.professionPace and D.professionPace[name] and type(skill) == 'table' and num(skill.rank) then names[#names + 1] = name end
+        if P.ProfessionPace(name, level) and type(skill) == 'table' and num(skill.rank) then names[#names + 1] = name end
     end
     sort(names)
     for _, name in ipairs(names) do

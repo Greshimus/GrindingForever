@@ -1,0 +1,582 @@
+-- Worth buying list, Auction list and the products to keep (crafting plan ticket 08, owner 2026-12-08).
+-- * Worth buying (shown only while the Auction House is open): reagents for recipes the character knows whose craft
+--   turns at least 10% profit (product value = auction price less the 5% cut, or the vendor price if higher; prices
+--   seen in the last 14 days; an unknown price never counts) or that make something really useful (a gear upgrade, a
+--   bag while a bag slot is free, leveling consumables up to about 2 levels' worth). Never for skill-ups alone.
+-- * Products: crafted items in the bags are kept (upgrades, bags for a free slot, about 2 levels' worth of
+--   consumables, best first) or go on the Hub's sell errand, or on the Auction list when the auction price beats the
+--   vendor. Reagents any of the character's path steps still need are never sold, even while capped.
+-- Pure planning first (no game calls); the Auction House panel at the end reads the game through Main.lua's state.
+local _, ns = ...
+local M = {}
+ns.CraftingMarket = M
+
+local floor, ceil, max, min, format, concat, sort = math.floor, math.ceil, math.max, math.min, string.format, table.concat, table.sort
+local NONE = {}
+M.FRESH_DAYS, M.CUT, M.PROFIT = 14, 0.95, 1.10
+-- About 2 levels' worth of each leveling consumable (owner, 2026-12-08). Ammo only for hunters.
+M.KEEP = {food = 20, bandage = 20, healpotion = 6, potion = 4, stone = 4, ammo = 1000}
+local KIND_WORD = {food = 'food', bandage = 'bandages', healpotion = 'potions', potion = 'potions', stone = 'stones', ammo = 'ammo'}
+-- Healing and mana potions (Alchemy and Forever's First Aid potions).
+local HEAL_MANA = {[118] = true, [858] = true, [929] = true, [1710] = true, [3928] = true, [13446] = true,
+    [2455] = true, [3385] = true, [3827] = true, [6149] = true, [13443] = true, [13444] = true}
+-- Ordinary crafted bags and their slots (classic facts). Soul, herb, enchanting, ammo and reagent bags are not here:
+-- they can't take most items.
+M.BAGS = {[4238] = 6, [5762] = 6, [5081] = 6, [4240] = 8, [4241] = 8, [4245] = 10, [5763] = 10, [5764] = 12,
+    [5765] = 12, [10050] = 12, [10051] = 12, [14046] = 14, [14155] = 16, [14156] = 18}
+local NOT_KEPT = {[6452] = true} -- Anti-Venom: a cure, not a leveling consumable
+
+local function num(v) if type(v) == 'number' and v == v and v > -math.huge and v < math.huge then return v end end
+
+-- ---------------------------------------------------------------- prices
+-- "9c", "1s 20c", "2g 5s".
+function M.Coin(copper)
+    copper = floor((num(copper) or 0) + 0.5)
+    local g, s, c = floor(copper / 10000), floor(copper / 100) % 100, copper % 100
+    local parts = {}
+    if g > 0 then parts[#parts + 1] = g .. 'g' end
+    if s > 0 then parts[#parts + 1] = s .. 's' end
+    if c > 0 or #parts == 0 then parts[#parts + 1] = c .. 'c' end
+    return concat(parts, ' ')
+end
+-- The auction price seen in the last 14 days, or nil. state.auction: {[item] = {p, t}} with state.now, or a
+-- function(item) returning the price and its age in days (an unknown age counts as fresh: another addon's price).
+function M.AuctionPrice(state, item)
+    local a = state and state.auction
+    if type(a) == 'function' then
+        local p, age = a(item)
+        p = num(p)
+        if p and p > 0 and not (num(age) and age > M.FRESH_DAYS) then return p end
+        return nil
+    end
+    local seen = type(a) == 'table' and a[item]
+    local p = type(seen) == 'table' and num(seen.p)
+    if not p or p <= 0 then return nil end
+    local now, t = num(state.now), num(seen.t)
+    if now and (not t or now - t > M.FRESH_DAYS * 86400) then return nil end
+    return p
+end
+local function vendorSell(state, item)
+    local v = state.vendorSell and num(state.vendorSell(item))
+    return v and v > 0 and v or nil
+end
+-- What a crafted item fetches: the auction price less the cut, or the vendor price if that is higher. Unknown: nil.
+function M.Value(state, item)
+    local ah, vendor = M.AuctionPrice(state, item), vendorSell(state, item)
+    local cut = ah and ah * M.CUT
+    if cut and (not vendor or cut >= vendor) then return cut, 'auction' end
+    if vendor then return vendor, 'vendor' end
+end
+-- A reagent's unit cost: the vendor price when a vendor sells it, else the fresh auction price. Unknown: nil.
+local function unitCost(state, item)
+    local v = state.vendorBuy and num(state.vendorBuy(item))
+    if v and v > 0 then return v, true end
+    return M.AuctionPrice(state, item), false
+end
+
+-- ---------------------------------------------------------------- facts about items
+local function leveling() return ns.ProfessionLevelingData or NONE end
+local function session() return ns.CraftingSession or NONE end
+local function reagentsOf(id, state)
+    local CS = session()
+    return CS.Reagents and CS.Reagents(id, state) or nil
+end
+-- Every item a path step from the character's skill onward still needs, for every crafting profession it has.
+function M.PathNeeds(state)
+    local out = {}
+    for profession, skill in pairs(state and state.skills or NONE) do
+        local rank = type(skill) == 'table' and num(skill.rank)
+        if rank then
+            for _, band in ipairs(leveling().Crafts and leveling().Crafts[profession] or NONE) do
+                if rank < band[1] then
+                    for i = 2, #band do
+                        for item in pairs(reagentsOf(band[i], state) or NONE) do out[item] = true end
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+-- What the character can make: known recipes (state.recipes) plus its professions' path products.
+local function producers(state)
+    local out = {}
+    for _, r in ipairs(state.recipes or NONE) do
+        if r.product then out[r.product] = out[r.product] or r.profession or true end
+    end
+    local CS = session()
+    for profession in pairs(state.skills or NONE) do
+        for _, band in ipairs(leveling().Crafts and leveling().Crafts[profession] or NONE) do
+            for i = 2, #band do
+                local item = CS.Product and CS.Product(band[i])
+                if item and not out[item] then out[item] = profession end
+            end
+        end
+    end
+    local pace = ns.ProfessionPathFacts and ns.ProfessionPathFacts.Pace or NONE
+    for profession, p in pairs(pace) do
+        if state.skills and state.skills[profession] then
+            for _, row in ipairs(p.products or NONE) do if not out[row[2]] then out[row[2]] = profession end end
+        end
+    end
+    return out
+end
+M.Producers = producers
+-- An item's kind: food, bandage, healpotion, potion, stone, ammo, bag, gear, or nil. state.info(item) gives
+-- {class = item class ID, minLevel}; `profession` is who makes it.
+function M.Kind(state, item, profession)
+    if NOT_KEPT[item] then return nil end
+    if HEAL_MANA[item] then return 'healpotion' end
+    if M.BAGS[item] then return 'bag' end
+    local info = state.info and state.info(item) or NONE
+    local class = num(info.class)
+    if class == 6 then return 'ammo' end
+    if class == 2 or class == 4 then return 'gear' end
+    if class == 0 then
+        if profession == 'Cooking' then return 'food' end
+        if profession == 'First Aid' then return 'bandage' end
+        if profession == 'Alchemy' then return 'potion' end
+        if profession == 'Blacksmithing' or profession == 'Enchanting' or profession == 'Leatherworking' then return 'stone' end
+    end
+    return nil
+end
+local function minLevel(state, item)
+    local info = state.info and state.info(item) or NONE
+    return num(info.minLevel) or 0
+end
+local function target(state, kind)
+    if kind == 'ammo' and state.class ~= 'HUNTER' then return 0 end
+    return M.KEEP[kind] or 0
+end
+-- Upgrade check: state.upgrade(item) returns false/nil, true, or the gain as a fraction (0.18 = +18%).
+local function upgrade(state, item)
+    local u = state.upgrade and state.upgrade(item)
+    if u == true or (num(u) and u > 0) then return true, num(u) end
+    return false
+end
+-- Equipped ordinary bag slots: state.bagSlots = {size, ...} for the four bag slots (0 = empty; a special bag counts
+-- as huge so it is never replaced). How many slots a bag of `size` would improve, after the bags already counted.
+local function slotsBeaten(state, size, taken)
+    local n = 0
+    for i, s in ipairs(state.bagSlots or NONE) do
+        if not taken[i] and (num(s) or 0) < size then n = n + 1 end
+    end
+    return n
+end
+local function takeSlot(state, size, taken)
+    local best, bestSize
+    for i, s in ipairs(state.bagSlots or NONE) do
+        s = num(s) or 0
+        if not taken[i] and s < size and (not bestSize or s < bestSize) then best, bestSize = i, s end
+    end
+    if best then taken[best] = true; return true end
+    return false
+end
+
+-- ---------------------------------------------------------------- products
+-- The crafted items in the bags, sorted into keep, sell (vendor), auction and held (path reagents, never sold).
+-- state: level, class, skills, recipes, bags {[item] = count}, info, upgrade, bagSlots, auction/now, vendorSell.
+function M.Products(state)
+    local out = {keep = {}, sell = {}, auction = {}, held = {}}
+    if type(state) ~= 'table' then return out end
+    local makers, needs, level = producers(state), M.PathNeeds(state), num(state.level) or 1
+    local items = {}
+    for item, count in pairs(state.bags or NONE) do
+        if makers[item] and (num(count) or 0) > 0 then items[#items + 1] = item end
+    end
+    sort(items)
+    local left, kinds, bags = {}, {}, {}
+    for _, item in ipairs(items) do
+        local count = state.bags[item]
+        if needs[item] then
+            out.held[#out.held + 1] = {item = item, count = count}
+        else
+            left[item] = count
+            local profession = makers[item] ~= true and makers[item] or nil
+            local kind = M.Kind(state, item, profession)
+            if kind == 'gear' then
+                if upgrade(state, item) then
+                    out.keep[#out.keep + 1] = {item = item, count = 1, why = 'upgrade'}
+                    left[item] = count - 1
+                end
+            elseif kind == 'bag' then
+                bags[#bags + 1] = item
+            elseif kind then
+                kinds[kind] = kinds[kind] or {}
+                local list = kinds[kind]
+                list[#list + 1] = item
+            end
+        end
+    end
+    -- Bags: the biggest first, one per bag slot it improves.
+    sort(bags, function(a, b) return M.BAGS[a] > M.BAGS[b] or M.BAGS[a] == M.BAGS[b] and a < b end)
+    local taken = {}
+    for _, item in ipairs(bags) do
+        local kept = 0
+        while left[item] > 0 and takeSlot(state, M.BAGS[item], taken) do left[item], kept = left[item] - 1, kept + 1 end
+        if kept > 0 then out.keep[#out.keep + 1] = {item = item, count = kept, why = 'bag'} end
+    end
+    -- Consumables: the best usable first, up to about 2 levels' worth; ones usable within 2 levels are kept too.
+    local kindNames = {}
+    for kind in pairs(kinds) do kindNames[#kindNames + 1] = kind end
+    sort(kindNames)
+    for _, kind in ipairs(kindNames) do
+        local list = kinds[kind]
+        sort(list, function(a, b)
+            local la, lb = minLevel(state, a), minLevel(state, b)
+            if la ~= lb then return la > lb end
+            return a > b
+        end)
+        local room = target(state, kind)
+        for _, item in ipairs(list) do
+            local lv = minLevel(state, item)
+            local kept
+            if lv > level then kept = lv <= level + 2 and left[item] or 0
+            else kept = min(left[item], room); room = room - kept end
+            if kept > 0 then
+                out.keep[#out.keep + 1] = {item = item, count = kept, why = kind}
+                left[item] = left[item] - kept
+            end
+        end
+    end
+    -- The rest: the auction house when its price (less the cut) beats the vendor, else the vendor.
+    for _, item in ipairs(items) do
+        local n = left[item]
+        if n and n > 0 then
+            local ah, vendor = M.AuctionPrice(state, item), vendorSell(state, item)
+            if ah and ah * M.CUT > (vendor or 0) then
+                out.auction[#out.auction + 1] = {item = item, count = n, price = ah, vendor = vendor}
+            elseif vendor then
+                out.sell[#out.sell + 1] = {item = item, count = n, price = vendor}
+            end
+        end
+    end
+    return out
+end
+
+-- ---------------------------------------------------------------- the Worth buying list
+-- Entries, profit first (biggest profit first), then useful ones (upgrades, bags, consumables): one per reagent the
+-- auction house sells, with how many to buy. Recipes come from state.recipes {id, product, output, reagents,
+-- profession}; vendor reagents are counted in the cost but not listed.
+function M.WorthBuying(state)
+    local profit, useful = {}, {}
+    if type(state) ~= 'table' then return {} end
+    local bags, level = state.bags or NONE, num(state.level) or 1
+    local function cost(r)
+        local total, ah = 0, {}
+        for item, n in pairs(r.reagents or NONE) do
+            local unit, vendor = unitCost(state, item)
+            if not vendor then ah[#ah + 1] = item end
+            if not unit then total = nil elseif total then total = total + unit * n end
+        end
+        sort(ah)
+        return total, ah
+    end
+    local recipes = {}
+    for _, r in ipairs(state.recipes or NONE) do
+        if r.product and type(r.reagents) == 'table' and next(r.reagents) then recipes[#recipes + 1] = r end
+    end
+    sort(recipes, function(a, b) return (a.id or 0) < (b.id or 0) end)
+    -- Profit.
+    for _, r in ipairs(recipes) do
+        local total, ah = cost(r)
+        local value = M.Value(state, r.product)
+        local output = num(r.output) or 1
+        if total and total > 0 and value and #ah > 0 and value * output >= total * M.PROFIT then
+            local pct = floor((value * output / total - 1) * 100 + 1e-6)
+            for _, item in ipairs(ah) do
+                profit[#profit + 1] = {reason = 'profit', item = item, price = M.AuctionPrice(state, item), recipe = r.id,
+                    product = r.product, perCraft = r.reagents[item], value = value * output, cost = total, percent = pct}
+            end
+        end
+    end
+    sort(profit, function(a, b)
+        if a.percent ~= b.percent then return a.percent > b.percent end
+        if a.recipe ~= b.recipe then return a.recipe < b.recipe end
+        return a.item < b.item
+    end)
+    -- Useful: how many crafts each recipe is worth, then the reagents beyond what the bags hold.
+    local function addUseful(r, crafts, why, extra)
+        if crafts <= 0 then return end
+        local _, ah = cost(r)
+        for _, item in ipairs(ah) do
+            local need = crafts * (r.reagents[item] or 0) - (num(bags[item]) or 0)
+            if need > 0 then
+                local e = {reason = why, item = item, count = need, price = M.AuctionPrice(state, item), recipe = r.id,
+                    product = r.product, crafts = crafts}
+                for k, v in pairs(extra or NONE) do e[k] = v end
+                useful[#useful + 1] = e
+            end
+        end
+    end
+    local makers = producers(state)
+    local taken = {}
+    for item in pairs(bags) do
+        if M.BAGS[item] then for _ = 1, num(bags[item]) or 0 do takeSlot(state, M.BAGS[item], taken) end end
+    end
+    local best = {}
+    for _, r in ipairs(recipes) do
+        local profession = r.profession or (makers[r.product] ~= true and makers[r.product]) or nil
+        local kind = M.Kind(state, r.product, profession)
+        if kind == 'gear' then
+            local yes, gain = upgrade(state, r.product)
+            if yes and (num(bags[r.product]) or 0) == 0 and minLevel(state, r.product) <= level then
+                addUseful(r, 1, 'upgrade', {gain = gain})
+            end
+        elseif kind == 'bag' then
+            local free = slotsBeaten(state, M.BAGS[r.product], taken)
+            if free > 0 then addUseful(r, free, 'bag', {free = free}) end
+        elseif kind and target(state, kind) > 0 and minLevel(state, r.product) <= level then
+            local b = best[kind]
+            local lv = minLevel(state, r.product)
+            if not b or lv > b.level or lv == b.level and (cost(r) or math.huge) < (cost(b.r) or math.huge) then
+                best[kind] = {r = r, level = lv}
+            end
+        end
+    end
+    local kindNames = {}
+    for kind in pairs(best) do kindNames[#kindNames + 1] = kind end
+    sort(kindNames)
+    for _, kind in ipairs(kindNames) do
+        local have = 0
+        for item, n in pairs(bags) do
+            local profession = makers[item] ~= true and makers[item] or nil
+            if M.Kind(state, item, profession) == kind and minLevel(state, item) <= level then have = have + (num(n) or 0) end
+        end
+        local want = target(state, kind) - have
+        local r = best[kind].r
+        if want > 0 then
+            addUseful(r, ceil(want / (num(r.output) or 1)), 'consumable', {kind = kind, keep = target(state, kind), have = have})
+        end
+    end
+    local out = {}
+    for _, e in ipairs(profit) do out[#out + 1] = e end
+    for _, e in ipairs(useful) do out[#out + 1] = e end
+    return out
+end
+
+-- ---------------------------------------------------------------- text
+local UNCOUNTED = {Cloth = true, Meat = true, Thread = true, Flux = true, Salt = true, Leather = true, Silk = true}
+local function plural(name, n)
+    if n == 1 then return name end
+    local last = name:match('(%a+)$') or ''
+    if UNCOUNTED[last] or name:sub(-1) == 's' then return name end
+    return name .. 's'
+end
+M.Plural = plural
+-- One Worth buying entry as the panel shows it: {title, price, lines}.
+function M.WorthText(e, name)
+    local product = name(e.product)
+    local price = e.price and (M.Coin(e.price) .. ' each') or 'no recent price'
+    local line
+    if e.reason == 'profit' then
+        line = format('%d per %s: sells for %s, costs %s \194\183 %d%% profit', e.perCraft, product, M.Coin(e.value),
+            M.Coin(e.cost), e.percent)
+    elseif e.reason == 'upgrade' then
+        line = format('%d for %s: upgrade', e.count, product)
+            .. (e.gain and format(', +%d%% over what you wear', floor(e.gain * 100 + 0.5)) or '')
+    elseif e.reason == 'bag' then
+        line = format('%d for %s: a bag, %d bag %s free', e.count, product, e.free, e.free == 1 and 'slot' or 'slots')
+    else
+        line = format("%d for %s: %d is about 2 levels' worth, you have %d", e.count, plural(product, e.crafts),
+            e.keep, e.have)
+    end
+    return {title = name(e.item), price = price, lines = {line}}
+end
+-- The Hub's sell errand row, or nil when nothing crafted is for the vendor.
+function M.SellRow(products, name, townKey)
+    if not products or #products.sell == 0 then return nil end
+    local total, worth, parts = 0, 0, {}
+    for _, s in ipairs(products.sell) do
+        total, worth = total + s.count, worth + s.count * s.price
+        parts[#parts + 1] = format('%s %d', name(s.item), s.count)
+    end
+    local lines = {concat(parts, ', ') .. ' \194\183 about ' .. M.Coin(worth)}
+    local kept = {}
+    for _, k in ipairs(products.keep) do
+        kept[#kept + 1] = k.why == 'upgrade' and (name(k.item) .. ' (upgrade)')
+            or k.count == 1 and name(k.item) or format('%d %s', k.count, plural(name(k.item), k.count))
+    end
+    if #kept > 0 then lines[#lines + 1] = 'Kept: ' .. concat(kept, ', ') end
+    local posted = {}
+    for _, a in ipairs(products.auction) do posted[#posted + 1] = format('%d %s', a.count, name(a.item)) end
+    if #posted > 0 then lines[#lines + 1] = 'For the Auction House: ' .. concat(posted, ', ') end
+    local detail = concat(lines, '\n')
+    return {id = 'gf-craft:sell', kind = 'sell', hubErrand = true, craftSession = 'sell', profession = 'sell',
+        category = 'Crafting', townKey = townKey, title = format('Sell %d crafted %s', total, total == 1 and 'item' or 'items'),
+        detail = detail, body = detail, craftSell = true}
+end
+-- The Auction House panel's two lists as text: {worth = {{title, price, lines, item}}, auction = {...}, held = line}.
+function M.Lists(state, name)
+    local worth, auction = {}, {}
+    for _, e in ipairs(M.WorthBuying(state)) do
+        local t = M.WorthText(e, name)
+        t.item, t.reason = e.item, e.reason
+        worth[#worth + 1] = t
+    end
+    local products = M.Products(state)
+    for _, a in ipairs(products.auction) do
+        auction[#auction + 1] = {item = a.item, title = format('%s \195\151%d', name(a.item), a.count),
+            price = 'about ' .. M.Coin(a.price), lines = {'each; ' .. (a.vendor and ('a vendor pays ' .. M.Coin(a.vendor)) or 'a vendor won\'t buy it')}}
+    end
+    local held
+    if #products.held > 0 then
+        local parts = {}
+        for _, h in ipairs(products.held) do parts[#parts + 1] = format('%d %s', h.count, name(h.item)) end
+        held = 'Not for sale: ' .. concat(parts, ', ') .. ' (your profession paths still need them).'
+    end
+    return {worth = worth, auction = auction, held = held}
+end
+
+-- ---------------------------------------------------------------- the Auction House panel
+-- Beside the Auction House window, only while it is open. Main.lua sets M.State (a function returning the state
+-- above) and M.Name (item names). Hide closes it until the next visit; clicking a row searches for that item.
+local panel
+local W, PAD = 300, 7
+local INK, MUTED = {0.18, 0.106, 0.043}, {0.32, 0.2, 0.1}
+local MEDIA = 'Interface\\AddOns\\GrindingForever\\Media\\'
+local function fontString(parent, size, color)
+    local f = parent:CreateFontString(nil, 'OVERLAY')
+    f:SetFont(MEDIA .. 'Naowh.ttf', size, '')
+    f:SetTextColor(color[1], color[2], color[3])
+    f:SetJustifyH('LEFT')
+    if f.SetShadowOffset then f:SetShadowOffset(0, 0) end
+    return f
+end
+local function search(item)
+    local name = M.Name and M.Name(item)
+    local box = AuctionHouseFrame and AuctionHouseFrame.SearchBar and AuctionHouseFrame.SearchBar.SearchBox
+    if type(name) ~= 'string' or not box then return end
+    box:SetText(name)
+    local bar = AuctionHouseFrame.SearchBar
+    if bar.StartSearch then pcall(bar.StartSearch, bar) end
+end
+local function build()
+    if panel or type(CreateFrame) ~= 'function' or not AuctionHouseFrame then return panel end
+    panel = CreateFrame('Frame', nil, AuctionHouseFrame)
+    panel:SetWidth(W)
+    panel:SetPoint('TOPLEFT', AuctionHouseFrame, 'TOPRIGHT', 4, 0)
+    local paper = panel:CreateTexture(nil, 'BACKGROUND')
+    paper:SetAllPoints()
+    paper:SetTexture(MEDIA .. 'BaseParchment')
+    panel.lines = {}
+    local hide = CreateFrame('Button', nil, panel, 'UIPanelButtonTemplate')
+    hide:SetSize(48, 18)
+    hide:SetText('Hide')
+    hide:SetScript('OnClick', function() panel.hidden = true; panel:Hide() end)
+    panel.hideButton = hide
+    -- New prices (a scan, a search) redraw the lists.
+    panel:SetScript('OnUpdate', function(_, elapsed)
+        panel.wait = (panel.wait or 0) + (elapsed or 0)
+        if panel.wait < 1 then return end
+        panel.wait = 0
+        local stamp = ns.QuestPlan and ns.QuestPlan.priceStamp
+        if stamp ~= panel.stamp then panel.stamp = stamp; M.Refresh() end
+    end)
+    return panel
+end
+local function piece(i)
+    local p = panel.lines[i]
+    if not p then
+        p = CreateFrame('Button', nil, panel)
+        p.band = p:CreateTexture(nil, 'ARTWORK')
+        p.band:SetAllPoints()
+        p.title = fontString(p, 15, INK)
+        p.price = fontString(p, 12, INK)
+        p.price:SetJustifyH('RIGHT')
+        p.detail = fontString(p, 12, MUTED)
+        p.detail:SetWidth(W - 2 * PAD)
+        p.detail:SetWordWrap(true)
+        p:SetScript('OnClick', function(self) if self.item then search(self.item) end end)
+        panel.lines[i] = p
+    end
+    p:Show()
+    return p
+end
+function M.Refresh()
+    local hooks = ns.CraftingMarketHooks
+    if hooks then M.State, M.Name = M.State or hooks.State, M.Name or hooks.Name end
+    if not build() then return end
+    if panel.hidden or not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or not M.State then panel:Hide(); return end
+    local ok, state = pcall(M.State)
+    if not ok or type(state) ~= 'table' then panel:Hide(); return end
+    local name = M.Name or function(id) return 'Item ' .. id end
+    local lists = M.Lists(state, name)
+    local i, y = 0, 0
+    local function add(kind, title, price, lines, item)
+        i = i + 1
+        local p = piece(i)
+        p.item = item
+        p:ClearAllPoints()
+        p.title:ClearAllPoints(); p.price:ClearAllPoints(); p.detail:ClearAllPoints()
+        p.title:SetText(title or '')
+        p.price:SetText(price or '')
+        p.detail:SetText(lines and concat(lines, '\n') or '')
+        local h
+        if kind == 'head' then
+            p.band:SetColorTexture(0.29, 0.17, 0.08, 1)
+            p.title:SetFont(MEDIA .. 'Naowh.ttf', 18, ''); p.title:SetTextColor(0.96, 0.77, 0.26)
+            p.title:SetPoint('TOPLEFT', p, 'TOPLEFT', 10, -5)
+            h = 28
+        elseif kind == 'sec' then
+            p.band:SetColorTexture(0.84, 0.745, 0.57, 1)
+            p.title:SetFont(MEDIA .. 'Naowh.ttf', 13, ''); p.title:SetTextColor(INK[1], INK[2], INK[3])
+            p.title:SetPoint('TOPLEFT', p, 'TOPLEFT', PAD, -5)
+            h = 24
+        elseif kind == 'foot' then
+            p.band:SetColorTexture(0, 0, 0, 0)
+            p.title:SetText('')
+            p.detail:SetPoint('TOPLEFT', p, 'TOPLEFT', PAD, -2)
+            h = 6 + p.detail:GetStringHeight()
+        else
+            p.band:SetColorTexture(0, 0, 0, 0)
+            p.title:SetFont(MEDIA .. 'Naowh.ttf', 15, ''); p.title:SetTextColor(INK[1], INK[2], INK[3])
+            p.title:SetPoint('TOPLEFT', p, 'TOPLEFT', PAD, -4)
+            p.price:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -8, -6)
+            p.detail:SetPoint('TOPLEFT', p, 'TOPLEFT', PAD, -24)
+            h = 28 + p.detail:GetStringHeight()
+        end
+        p:SetPoint('TOPLEFT', panel, 'TOPLEFT', 0, -y)
+        p:SetSize(W, h)
+        y = y + h + 2
+        return p
+    end
+    local head = add('head', 'Worth buying')
+    panel.hideButton:ClearAllPoints()
+    panel.hideButton:SetPoint('TOPRIGHT', head, 'TOPRIGHT', -6, -5)
+    panel.hideButton:SetFrameLevel(head:GetFrameLevel() + 2)
+    local section
+    for _, e in ipairs(lists.worth) do
+        local want = e.reason == 'profit' and 'Turns a profit' or 'Useful to you'
+        if want ~= section then section = want; add('sec', want) end
+        add('row', e.title, e.price, e.lines, e.item)
+    end
+    if #lists.worth == 0 then add('foot', nil, nil, {'Nothing worth buying for your recipes right now.'}) end
+    add('foot', nil, nil, {'Prices from the last 14 days. Nothing here is only for skill-ups. Click a row to search for it.'})
+    if #lists.auction > 0 or lists.held then
+        y = y + 6
+        add('head', 'Auction list')
+        for _, a in ipairs(lists.auction) do add('row', a.title, a.price, a.lines, a.item) end
+        if lists.held then add('foot', nil, nil, {lists.held}) end
+    end
+    for k = i + 1, #panel.lines do panel.lines[k]:Hide() end
+    panel:SetHeight(y + 4)
+    panel:Show()
+end
+
+function M.PanelShown() return panel ~= nil and panel:IsShown() == true end
+
+local events = type(CreateFrame) == 'function' and CreateFrame('Frame')
+if events then
+    for _, event in ipairs({'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED', 'BAG_UPDATE_DELAYED'}) do pcall(events.RegisterEvent, events, event) end
+    events:SetScript('OnEvent', function(_, event)
+        if event == 'AUCTION_HOUSE_SHOW' then
+            if panel then panel.hidden = nil end
+            M.Refresh()
+        elseif event == 'AUCTION_HOUSE_CLOSED' then
+            if panel then panel.hidden = nil; panel:Hide() end
+        elseif panel and panel:IsShown() then
+            M.Refresh()
+        end
+    end)
+end

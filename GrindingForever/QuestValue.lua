@@ -693,6 +693,22 @@ function V.Specs(s)
     local base, off = context(s), Spec.offContext(s)
     return {active = base.label, off = off and off.label or nil}
 end
+-- The character's talented specs for the Pre-BiS lists (BisLists.lua): class, {{spec = tree name, form = 'bear'/'cat'/nil}, ...},
+-- active spec first, then the other talent group's when it has talents. A spec with no points yet is left out.
+function V.MySpecs(s)
+    local base = context(s)
+    local c = roleCache
+    if not c.bisSpecs then
+        local list, groups = {}, {Spec.active()}
+        if Spec.count() >= 2 then groups[2] = Spec.active() == 1 and 2 or 1 end
+        for _, group in ipairs(groups) do
+            local _, _, spec, form, talented = detectRole(base.class, group)
+            if spec and talented ~= false then list[#list + 1] = {spec = spec, form = form} end
+        end
+        c.bisSpecs = list
+    end
+    return base.class, c.bisSpecs
+end
 
 -- What the character wears now is the gear of the active spec (kept while it is active).
 function Spec.snapshot()

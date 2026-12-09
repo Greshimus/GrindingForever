@@ -3179,7 +3179,7 @@ function N.Refresh(skipTick)
   body:SetText("Check your quest log or use Fresh Steps in another questing area.")
  end
  for _,b in ipairs({root.back,root.stepButton,root.forward})do b:EnableMouse(P.active or ns.FarmingPlanner and ns.FarmingPlanner.route~=nil);b:SetAlpha((P.active or ns.FarmingPlanner and ns.FarmingPlanner.route)and 1 or .45)end
- if root.done then root.done:SetShown(node~=nil and node.kind~='objective' and node.kind~='accept' and node.kind~='turnin') end
+ if root.done then root.done:SetShown(node~=nil and node.kind~='objective' and node.kind~='accept' and node.kind~='turnin');if root.done.label then root.done.label:SetText(node and node.specChoice and 'Pick' or 'Done')end end
  reflowBody();showArrow();refreshing=false
  if not skipTick then N.Tick() end
 end
@@ -3523,6 +3523,27 @@ function N.Step(value)
  chooseStep(visible[at])
 end
 function N.Move(delta) session:Move(delta);chooseStep(session:Current()) end
+-- Selects the step with this id, or the card that holds it as one of its steps (that step picked on the card), as a
+-- click in the list would; another view goes back to All when the step is not in it. The Professions section's Start
+-- and Skip use it (ProfessionSection.lua, crafting plan ticket 12). Returns whether it found the step.
+function N.SelectStep(id)
+ if id==nil then return false end
+ local function find()
+  for _,node in ipairs(session:Visible())do
+   if node.id==id then return node end
+   for _,section in ipairs(node.routeGroup and node.routeGroup.sections or{})do
+    for _,action in ipairs(section.actions or{})do if action.id==id then return node,true end end
+   end
+  end
+ end
+ local node,inside=find()
+ if not node and N.view~=1 then N.view=1;session:SetView(viewNames[1]);node,inside=find()end
+ if not node then return false end
+ local steps=ns.GroupedQuestSteps
+ if inside and steps and steps.SelectRouteAction then steps.SelectRouteAction(node,id)end
+ chooseStep(node)
+ return true
+end
 function N.SetView(value)
  N.view=(value-1)%#viewNames+1;session:SetView(viewNames[N.view]);N.rowStart=1;activate();N.Refresh()
 end
@@ -7696,7 +7717,7 @@ function N.LayoutStepRows(visible,start)
     local prep=ns.DungeonPrep
     local dungeonRun=step.kind=='dungeonRun'
     local preparing=dungeonRun and step.dungeonPrep and prep and prep.active~=nil and not (ns.FarmingPlanner and ns.FarmingPlanner.route)
-    r.done.label:SetText('Done')
+    r.done.label:SetText(step.specChoice and 'Pick' or 'Done') -- a specialization choice (ProfessionTrips.lua)
     r.skip.label:SetText(preparing and 'Stop Dungeon Prep' or dungeonRun and 'Stop Directions' or 'Skip')
       local showDone=manual and not dungeonRun
       r.done:SetShown(showDone);r.skip:Show()
@@ -12482,7 +12503,8 @@ local function guidedRecipes(profession,rank)
  end
  return choices
 end
--- One bounded batch per profession, sharing an inventory ledger. Exact conversion
+-- One bounded batch per profession, sharing an inventory ledger. It sizes material needs only (gather counters,
+-- Gathering trips' path needs); crafting steps are the Hub's Crafting session (crafting plan ticket 05). Exact conversion
 -- output/inputs must come from a learned recipe, not a presumed cross-client rule.
 function Q.Plan(state)
  state.rare=state.rare or {};state.vendorStock=state.vendorStock or {};state.prices=state.prices or {}
@@ -12552,7 +12574,7 @@ function Q.Plan(state)
   for _,option in ipairs(craftsByProfession[profession])do
    local r=option.recipe
    local guaranteed=option.chance==100 and option.yellow and math.max(1,option.yellow-skill.rank+1)or 1
-   local limit=state.previewTarget and math.min(40,state.previewTarget-skill.rank) or (secondary[profession] and 10 or 5)
+   local limit=secondary[profession] and 10 or 5
    local count=math.min(limit,skill.cap-skill.rank,guaranteed)
    local valid,available=true,math.huge
    for id,quantity in pairs(r.reagents)do
@@ -12584,8 +12606,7 @@ function Q.Plan(state)
      end
     end
     candidate.localMissing=localMissing
-    -- A profession behind its pace may plan a craft before its materials are at hand (owner, 2026-12-01).
-    local allowed=localMissing or not remoteMissing or state.allowNonlocalMaterials or(state.nonlocalProfessions and state.nonlocalProfessions[profession])
+    local allowed=localMissing or not remoteMissing or state.allowNonlocalMaterials
     if allowed and better(candidate,best)then best=candidate end
    end
   end
@@ -12611,49 +12632,6 @@ function Q.Plan(state)
   end
  end
  return {plans=plans,needs=needs,materials=materials,inventory=state.inventory}
-end
-function Q.LevelingPreview(state,profession,target,first)
- local skill=state.skills[profession]
- if not skill then return end
- local rank=skill.rank
- target=math.min(target,skill.cap)
- if target<=rank then return end
- local stock,steps,shortfall=copy(state.inventory),{},{}
- local preview=copy(state)
- preview.skills={[profession]={rank=rank,cap=skill.cap}}
- preview.previewTarget=target
- preview.localMaterials=nil
- local progression=ns.ProfessionProgression
- for _=1,4 do
-  local suggested=guidedRecipes(profession,rank)
-  preview.inventory,preview.recipes=stock,{}
-  preview.skills[profession].rank=rank
-  for _,base in ipairs(state.recipes)do
-   if base.conversion or base.profession==profession and (suggested[base.id] or first==base.id)then
-    local recipe=copy(base)
-    recipe.bookRank,recipe.orange=rank,base.bookRank==rank and base.orange
-    preview.recipes[#preview.recipes+1]=recipe
-   end
-  end
-  local nextBatch=Q.Plan(preview).plans[1]
-  if not nextBatch then break end
-  local recipe=nextBatch.recipe
-  local bands=progression and progression.Thresholds(recipe)
-  local gains=bands and bands.skillUps or 1
-  local after=nextBatch.chance==100 and math.min(target,rank+gains*nextBatch.count)or nil
-  local previous=steps[#steps]
-  if previous and previous.recipe.id==recipe.id and previous.after and after then
-   previous.after,previous.count=after,previous.count+nextBatch.count
-  else
-   steps[#steps+1]={recipe=recipe,from=rank,after=after,count=nextBatch.count,chance=nextBatch.chance}
-  end
-  for id,amount in pairs(nextBatch.missing)do shortfall[id]=(shortfall[id]or 0)+amount end
-  if not after or after>=target then break end
-  stock=nextBatch.ledger
-  if recipe.product and recipe.output then stock[recipe.product]=(stock[recipe.product]or 0)+recipe.output*nextBatch.count end
-  rank=after
- end
- if #steps>0 then return steps,shortfall,target end
 end
 local function questMobs(row)
  local mobs={}
@@ -13169,244 +13147,180 @@ function R.Sources(plan,pos,rows)
  end
  return sources
 end
-function R.Stop(profession,recipe)
- if unsafe()then return false end
- local pos=position()
- -- Station-dependent crafts need positive live evidence. A merchant or a city
- -- name alone is insufficient. Caller may attach verified station observations.
- local required=({Blacksmithing='Anvil',Engineering='Anvil',Cooking='Cooking Fire',Mining='Forge'})[profession]
- if required then
-  if recipe and recipe.foreverBook and C_TradeSkillUI then
-   local api=C_TradeSkillUI
-   local info=read(api.GetChildProfessionInfo) or read(api.GetBaseProfessionInfo)
-   if E.Public(info) and type(info)=='table' and E.Public(info.professionName) and info.professionName==profession then
-    local requirements=read(api.GetRecipeRequirements,recipe.id)
-    if E.Public(requirements) and type(requirements)=='table' and #requirements>0 then
-     local ready=true
-     for _,requirement in ipairs(requirements)do
-      if not E.Public(requirement.met) or requirement.met~=true then ready=false;break end
-     end
-     if ready then return true end
-    end
-   end
+local function isDeferred(id)return(R.deferred[id]or 0)>now()end
+-- The old "Craft / Prepare N × <recipe>" batches retired (crafting plan ticket 05): crafting is the Hub's Crafting
+-- session below. The old "Unlock <rank>" rows retired too (crafting plan ticket 09): training is a Hub errand
+-- (R.WithTraining, TrainingErrands.lua).
+function R.CraftRows(plan,state)
+ return {}
+end
+-- Crafting sessions (crafting plan ticket 04, CraftingSession.lua): at a Hub or capital city, one session per
+-- profession that uses up the bag reagents still giving skill-ups. Its rows take the place of that profession's old
+-- craft and rank rows, after the Hub's own steps; every other row keeps its place (the ring's order never changes).
+R.craftFrozen,R.craftSkips={},{}
+local CAPITAL_MAPS={[1453]=true,[1454]=true,[1455]=true,[1456]=true,[1457]=true,[1458]=true}
+local function sessionTown(pos)
+ local CS=ns.CraftingSession
+ if not CS or type(pos)~='table'or not pos.mapID then return end
+ local faction=E.state and E.state.faction or read(UnitFactionGroup,'player')
+ local function near(site)local d=distance(pos,site);return d~=nil and d<=200 end
+ if CAPITAL_MAPS[pos.mapID]then
+  for _,place in ipairs(ns.ProfessionPathFacts and ns.ProfessionPathFacts.Stations or{})do
+   if place.capital and place.uiMapID==pos.mapID then return CS.Town(place.name,pos.mapID,faction,true,near)end
   end
-  -- Query current tool availability while the matching book is open. Never
-  -- persist "near an anvil" from an old book inspection after walking away.
-  local linked=read(GetTradeSkillIsLinked)
-  local link=recipe and recipe.index and read(GetTradeSkillRecipeLink,recipe.index)
-  local currentID=type(link)=='string'and tonumber(link:match('enchant:(%d+)')or link:match('spell:(%d+)'))
-  if currentID and currentID==recipe.id and not(linked==true or linked==1)and read(GetTradeSkillLine)==profession then
-   local tools={E.Call(GetTradeSkillTools,recipe.index)};local station=false;local all=true
-   for i=1,#tools,2 do
-    if tools[i]==required or tools[i]==_G[required=='Anvil'and'ANVIL'or required=='Forge'and'FORGE'or'COOKING_FIRE']then station=true end
-    if tools[i+1]~=true and tools[i+1]~=1 then all=false end
-   end
-   if station and all then return true end
+  return
+ end
+ local ring=ns.RingPlan
+ local hub=ring and ring.HubAt and read(ring.HubAt,pos)
+ if type(hub)=='string'then return CS.Town(hub,pos.mapID,faction,false,near)end
+end
+local function sessionState(snapshot)
+ local CS=ns.CraftingSession
+ local progression=ns.ProfessionProgression
+ local state={level=read(UnitLevel,'player')or 1,skills=snapshot.skills or{},reagents={},recipeNames={},
+  recipeProfessions={},upgrades={}}
+ local learned={}
+ for _,r in ipairs(snapshot.recipes or{})do
+  if r.id then
+   learned[r.id]=true;state.reagents[r.id]=r.reagents;state.recipeNames[r.id]=r.name;state.recipeProfessions[r.id]=r.profession
+   if r.reserve==1 then state.upgrades[r.id]=true end
   end
-  for _,station in ipairs(R.stations or{})do
-   local yards=distance(pos,station.location)
-   if station.kind==required and station.expires and station.expires>now()and yards and yards<=15 then return true end
+ end
+ state.known=function(id)return learned[id]==true or E.Known({spellID=id})==true end
+ state.inventory=setmetatable({},{__index=function(t,id)local n=count(id);rawset(t,id,n);return n end})
+ state.prices=setmetatable({},{__index=function(t,id)
+  local price=progression and read(progression.UnitPrice,id,snapshot)
+  price=type(price)=='number'and price or false;rawset(t,id,price);return price or nil end})
+ -- A second job: the craft makes a consumable (potion, food, bandage, stone), a bag or ammo.
+ state.twoJob=setmetatable({},{__index=function(t,id)
+  local item=CS.Product(id)
+  local classID=item and select(12,read(GetItemInfo,item))
+  local yes=classID==0 or classID==1 or classID==6;rawset(t,id,yes);return yes end})
+ return state
+end
+-- Worth buying list, Auction list and products to keep (crafting plan ticket 08, CraftingMarket.lua): its state.
+local function marketState(snapshot)
+ local CM,CS,progression=ns.CraftingMarket,ns.CraftingSession,ns.ProfessionProgression
+ local state={level=read(UnitLevel,'player')or 1,class=select(2,read(UnitClass,'player')),skills=snapshot.skills or{},
+  recipes={},now=read(time),bagSlots={}}
+ for _,r in ipairs(snapshot.recipes or{})do
+  if r.id and r.product then state.recipes[#state.recipes+1]={id=r.id,product=r.product,output=r.output,reagents=r.reagents,profession=r.profession}end
+ end
+ local bags={}
+ for id,n in pairs(snapshot.inventory or{})do if type(n)=='number'and n>0 then bags[id]=n end end
+ for id in pairs(CM.Producers(state))do if not bags[id]then local n=count(id);if type(n)=='number'and n>0 then bags[id]=n end end end
+ state.bags=bags
+ local info={}
+ local function item(id)
+  if info[id]==nil then
+   local r={pcall(C_Item and C_Item.GetItemInfo or GetItemInfo,id)}
+   info[id]=r[1]and r[2]and{minLevel=r[6],sell=r[12],class=r[13]}or false
   end
+  return info[id]or nil
+ end
+ state.info=item
+ state.vendorSell=function(id)local i=item(id);return i and i.sell end
+ state.vendorBuy=function(id)return CS and CS.SUPPLY[id]and progression and read(progression.UnitPrice,id,snapshot)or nil end
+ state.auction=function(id)
+  local api=Auctionator and Auctionator.API and Auctionator.API.v1
+  if api then return read(api.GetAuctionPriceByItemID,'GrindingForever',id),read(api.GetAuctionAgeByItemID,'GrindingForever',id)end
+  if TSM_API then return read(TSM_API.GetCustomPriceValue,'first(DBRecent, DBMinBuyout, DBMarket)','i:'..id)end
+  if progression and progression.SavedAuctionPrice then local p,_,age=progression.SavedAuctionPrice(id);return p,age end
+ end
+ local V=ns.QuestValue
+ state.upgrade=function(id)
+  local ok,c=pcall(V and V.GearCheck,id,E.state)
+  if ok and type(c)=='table'and not c.waiting and(c.value or 0)>=0.15 then return c.fraction or true end
   return false
  end
- if ns.Forever then return not not read(E.CraftingStop,profession,E.state or{}) end
- return L and ns.CraftingSessions and read(ns.CraftingSessions.AtService,profession,L.Context())==true
-end
-local function isDeferred(id)return(R.deferred[id]or 0)>now()end
-local function coinLabel(amount)
- local copper=math.ceil(amount)
- local gold=math.floor(copper/10000)
- local silver=math.floor(copper%10000/100)
- return (gold>0 and gold..'g 'or'')..(silver>0 and silver..'s 'or'')..(copper%100)..'c'
-end
-local function craftEstimate(work,state,skill)
- local progression=ns.ProfessionProgression
- if not progression then return end
- return progression.Describe(work.recipe,state,skill and math.min(skill.cap,skill.rank+work.count),work.count)
-end
-local function percentLabel(percent)
- return (string.format('%.1f',percent):gsub('%.0$',''))..'%'
-end
-local function costLabel(estimate)
- local amount=estimate.costCopper or estimate.partialCostCopper
- if not amount or not estimate.costCopper and amount==0 then return end
- local unpriced=estimate.unpricedReagents or 0
- return coinLabel(amount/estimate.quantity)..(unpriced>0 and (' known · '..unpriced..' unpriced')or'')
-end
-local function planSections(sections,batch,state)
- local profession=batch.recipe.profession
- local skill=state.skills[profession]
- if not skill then return end
- local goal=nextMilestone(state,profession)
- if not goal then return end
- if batch.previewGoal~=goal then
-  batch.preview,batch.shortfall,batch.previewTarget=Q.LevelingPreview(state,profession,goal,batch.recipe.id)
-  batch.previewGoal=goal
+ local slots=C_Container and C_Container.GetContainerNumSlots or GetContainerNumSlots
+ local free=C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
+ for bag=1,4 do
+  local size=read(slots,bag)or 0
+  local _,family=read(free,bag)
+  state.bagSlots[bag]=(type(family)=='number'and family~=0)and 99 or size
  end
- if not batch.preview then return end
- local stages={}
- for _,step in ipairs(batch.preview)do
-  local ranks=step.after and (step.from..'–'..step.after)or (step.from..' · recheck after a skill-up')
-  stages[#stages+1]={text=ranks..' · '..step.count..' × '..step.recipe.name}
- end
- sections[#sections+1]={title=profession..' toward '..batch.previewTarget,lines=stages}
- local needs={}
- for id,amount in pairs(batch.shortfall)do
-  local label=materialLabel(id)or('Item '..id)
-  needs[#needs+1]={text=amount..' × '..label,itemID=id}
- end
- if #needs>0 then
-  table.sort(needs,function(a,b)return a.text<b.text end)
-  sections[#sections+1]={title='Still needed for these stages',lines=needs}
- end
- local facts=ns.ProfessionLevelingData
- local comparison={}
- for _,band in ipairs(facts and facts.Crafts[profession] or {})do
-  if skill.rank<band[1]then
-   for i=2,#band do comparison[band[i]]=true end
-   break
-  end
- end
- local alternatives,known={},{}
- for _,recipe in ipairs(state.recipes)do
-  if recipe.known then known[recipe.id]=true end
-  if recipe.id~=batch.recipe.id and known[recipe.id] and comparison[recipe.id]then
-   local estimate=craftEstimate({recipe=recipe,count=1},state,skill)
-   if estimate and estimate.chancePercent and estimate.chancePercent>0 then
-    alternatives[#alternatives+1]={text=recipe.name..' · '..percentLabel(estimate.chancePercent)..' · '..(costLabel(estimate)or'cost unavailable'),itemID=recipe.product}
+ return state
+end
+local function itemLabel(id)return materialLabel(id)or name(id)or('Item '..id)end
+-- CraftingMarket.lua loads after Main.lua and picks these up for its Auction House panel.
+ns.CraftingMarketHooks={State=function()return marketState(R.Snapshot())end,Name=itemLabel}
+function R.WithSessions(rows)
+ local CS=ns.CraftingSession
+ if not CS or unsafe()then return rows end
+ local town=sessionTown(position())
+ if not town then return rows end
+ local key=town.key..':'..tostring(read(UnitLevel,'player'))
+ if R.sessionEpoch~=R.epoch or R.sessionKey~=key then
+  local snapshot=R.Snapshot();local state=sessionState(snapshot)
+  local add,owned={},{}
+  for _,fresh in ipairs(CS.Plan(state,town))do
+   local p=fresh.profession
+   if not CS.Skipped(R.craftSkips,p,town.key)then
+    local view,keep=CS.Merge(R.craftFrozen[p],fresh)
+    R.craftFrozen[p]=keep
+    local list=CS.Rows(view,materialLabel,state)
+    if #list>0 then owned[p]=true;for _,row in ipairs(list)do add[#add+1]=row end end
    end
   end
- end
- if #alternatives>0 then sections[#sections+1]={title='Other learned recipes',lines=alternatives}end
- local training={}
- for id in pairs(comparison)do
-  local recipe=not known[id] and E.recipes and E.recipes[id]
-  if recipe and type(recipe.requiredSkill)=='number'and recipe.requiredSkill<=skill.rank
-   and E.Known(recipe)==false and ns.Availability.IsRecipeAvailable(recipe)then
-   local canTrain=false
-   for _,source in ipairs(recipe.sources or {})do if source=='Trainer'then canTrain=true;break end end
-   local estimate=canTrain and craftEstimate({recipe=recipe,count=1},state,skill)
-   if estimate and estimate.chancePercent and estimate.chancePercent>0 and estimate.missingCostCopper==0 then
-    training[#training+1]={text=recipe.name..' · '..percentLabel(estimate.chancePercent)..' · reagents on hand',itemID=recipe.productID}
-   end
+  for p in pairs(R.craftFrozen)do if not owned[p]then R.craftFrozen[p]=nil end end
+  -- The Hub's sell errand for crafted items not kept (ticket 08); path reagents are never on it.
+  local CM=ns.CraftingMarket
+  if CM and not CS.Skipped(R.craftSkips,'sell',town.key)then
+   local ok,products=pcall(CM.Products,marketState(snapshot))
+   local sell=ok and CM.SellRow(products,itemLabel,town.key)
+   if sell then add[#add+1]=sell end
   end
+  R.sessionEpoch,R.sessionKey,R.sessionRows,R.sessionOwned=R.epoch,key,add,owned
  end
- if #training>0 then
-  table.sort(training,function(a,b)return a.text<b.text end)
-  sections[#sections+1]={title='Recipes to learn at a trainer',lines=training}
+ if #R.sessionRows==0 then return rows end
+ local kept={}
+ for _,row in ipairs(rows)do
+  if not(row.integratedProfession and R.sessionOwned[row.profession]and not row.hubErrand)then kept[#kept+1]=row end
  end
+ local ring=ns.RingPlan;local now=ring and ring.Now and read(ring.Now)
+ local places=now and now.places or{}
+ return CS.Insert(kept,R.sessionRows,function(row)return places[row.id]=='hub'end)
 end
-local rankTitles={[75]='Journeyman',[150]='Expert',[225]='Artisan'}
-local function rankSteps(out,state)
- local facts=ns.ProfessionLevelingData
- local training=facts and facts.Training or {}
- local player=E.state or {}
- for _,profession in ipairs(ns.ForeverFacts.professions)do
-  local skill=state.skills[profession]
-  local rank=skill and skill.rank>=skill.cap and rankTitles[skill.cap]
-  if rank then
-   local id='interleave:train:'..profession..':'..skill.cap
-   if not isDeferred(id)then
-    local special=training[profession] and training[profession][skill.cap]
-    local questID=special and special.questID
-    if type(questID)=='table'then questID=questID[player.faction]end
-    local trainerID=special and special.npcID
-    if type(trainerID)=='table'then trainerID=trainerID[player.faction] or trainerID.Both end
-    local skillID=ns.ForeverFacts.professionIDs[profession]
-    local destination
-    local planner=ns.ForeverQuestPlanner
-    if questID and planner and player.position then
-     local quest=ns.ForeverQuestData.quests[questID]
-     if quest then destination=planner.NearestSource(quest.starts,player,nil,true)end
-    elseif special and special.itemID and trainerID then
-     local catalog=ns.ForeverCatalog
-     local locations={}
-     for _,site in ipairs(catalog and catalog.byItem[special.itemID] or {})do
-      if site.npcID==trainerID and (not site.faction or site.faction==player.faction or site.faction=='Both')then
-       locations[#locations+1]=site
-      end
-     end
-     destination=E.Nearest(locations,player)
-    elseif trainerID then
-     for _,site in ipairs(ns.ProfessionOnboardingTrainers and ns.ProfessionOnboardingTrainers[skillID] or {})do
-      if site.npcID==trainerID and (site.faction==player.faction or site.faction=='Both')then destination=site;break end
-     end
-    end
-    local title='Unlock '..rank..' '..profession
-    local requirement=special and special.title
-    if type(requirement)=='table'then requirement=requirement[player.faction]end
-    local body='You are at '..skill.rank..'/'..skill.cap..'. Raise the cap before making more crafts or gathering for skill.'
-    if special and special.level and player.level and player.level<special.level then
-     body=body..' Return at level '..special.level..'.';destination=nil
-    elseif special and special.itemID then
-     local book=requirement or name(special.itemID)
-     if count(special.itemID)>0 then
-      body=body..' Use '..book..' from your bags.';destination=nil
-     elseif destination then body=body..' Buy '..book..' from '..destination.name..' in '..destination.zone..', then use it.'
-     else body=body..' Obtain and use '..book..'.'end
-    elseif questID then
-     body=body..' Complete '..(requirement or ('quest '..questID))..' to unlock the next rank.'
-    elseif destination then
-     body=body..' Train with '..destination.name..' in '..destination.zone..'.'
-    else body=body..' Visit a trainer who teaches '..rank..' '..profession..'.'end
-    out[#out+1]={id=id,kind='profession',integratedProfession=true,profession=profession,category='Crafting',
-     title=title,body=body,itemID=special and special.itemID,destination=destination,professionTrainingQuestID=questID}
-   end
-  end
- end
+-- Training errands (crafting plan ticket 09, TrainingErrands.lua): at a Hub or capital whose trainer teaches a rank
+-- that is due, "Train <rank> <profession>" (or a rank book's "Buy"/"Use") under "At <Hub>", before that town's
+-- Crafting sessions. A session that already trains the rank inline isn't doubled. Skip: this town only.
+R.trainSkips={}
+-- The character's state for TrainingErrands.lua (it loads after Main.lua, so it asks for this at call time).
+function ns.TrainingLive()
+ local snapshot=R.Snapshot()
+ return {level=read(UnitLevel,'player')or 1,faction=E.state and E.state.faction or read(UnitFactionGroup,'player'),
+  skills=snapshot.skills or{},count=count}
 end
-function R.CraftRows(plan,state)
- state=state or R.Snapshot()
- local out={}
- for _,p in ipairs(plan.plans)do
-  local r=p.recipe;local id='interleave:craft:'..r.id
-  local work=p.conversions[1]or{recipe=r,count=p.count};local action=work.recipe
-  if not unsafe()and not isDeferred(id)then
-   local ready=p.ready and R.Stop(action.profession,action)
-   local materials={}
-   for itemID,amount in pairs(action.reagents or {})do
-    local label=materialLabel(itemID)or('Item '..itemID)
-    local need=amount*work.count
-    local have=state.inventory[itemID]or 0
-    materials[#materials+1]={text=(ready and need..' × 'or math.min(have,need)..'/'..need..' ')..label,itemID=itemID}
-   end
-   table.sort(materials,function(a,b)return a.text<b.text end)
-   local instructions={}
-   local skill=state.skills[action.profession]
-   local estimate=craftEstimate(work,state,skill)
-   if estimate then
-    local chance=estimate.chancePercent
-    if chance then instructions[#instructions+1]=percentLabel(chance)..' skill-up chance now.' end
-    local cost=costLabel(estimate)
-    if cost then
-     instructions[#instructions+1]='Per craft '..cost
-     if estimate.costPerSkillCopper then instructions[#instructions+1]='Estimated per point '..coinLabel(estimate.costPerSkillCopper)end
-    else instructions[#instructions+1]='Craft cost unavailable.' end
-    if estimate.missingCostCopper and estimate.missingCostCopper>0 then
-     instructions[#instructions+1]='Missing reagents '..coinLabel(estimate.missingCostCopper)..' for this batch.'
-    end
-   end
-   if p.conversions[1] then instructions[#instructions+1]='Prepare these materials before crafting '..r.name..'.' end
-   if not p.ready then
-    instructions[#instructions+1]='Collect the missing reagents, then craft manually.'
-   elseif not ready then
-    local station=({Blacksmithing='an anvil',Engineering='the recipe’s required tools or station',Cooking='a cooking fire',Mining='a forge'})[action.profession]
-    instructions[#instructions+1]=station and ('Use '..station..' when you stop to craft.')or'Craft manually at your next stop.'
-   elseif action.product and type(action.output)=='number'and action.output>0 then
-    local label=materialLabel(action.product)or action.name
-    instructions[#instructions+1]='Makes '..(action.output*work.count)..' × '..label..'.'
-   end
-   local detail=table.concat(instructions,'\n')
-   local sections={{title='Materials for this craft',lines=materials}}
-   planSections(sections,p,state)
-   out[#out+1]={id=id,kind='profession',integratedProfession=true,profession=action.profession,category='Crafting',
-    title=(ready and 'Craft 'or 'Prepare ')..work.count..' × '..action.name,body=detail,craftingBody=detail,
-    craftingSections=sections,
-    itemID=action.product,recipe={name=action.name,spellID=action.id},craftReady=ready or nil,craftEstimate=estimate}
+function R.WithTraining(rows)
+ local CS,TR=ns.CraftingSession,ns.TrainingErrands
+ if not (TR and CS) or unsafe()then return rows end
+ local town=sessionTown(position())
+ if not town then return rows end
+ local key=town.key..':'..tostring(read(UnitLevel,'player'))
+ if R.trainEpoch~=R.epoch or R.trainKey~=key then
+  R.trainEpoch,R.trainKey,R.trainRows=R.epoch,key,TR.Rows(TR.Current()or{},town)
+ end
+ local present={}
+ for _,row in ipairs(rows)do present[row.id]=true end
+ local add={}
+ for _,row in ipairs(R.trainRows)do
+  local inline=present['gf-craft:train:'..row.profession..':rank'..(row.id:match(':(%d+)$')or'')]
+  if not inline and not present[row.id] and not CS.Skipped(R.trainSkips,row.profession,town.key)then add[#add+1]=row end
+ end
+ if #add==0 then return rows end
+ for i,row in ipairs(rows)do
+  if row.craftSession then
+   local out={}
+   for j=1,i-1 do out[#out+1]=rows[j]end
+   for _,r in ipairs(add)do out[#out+1]=r end
+   for j=i,#rows do out[#out+1]=rows[j]end
+   return out
   end
  end
- if not unsafe()then rankSteps(out,state)end
- return out
+ local ring=ns.RingPlan;local now=ring and ring.Now and read(ring.Now)
+ local places=now and now.places or{}
+ return CS.Insert(rows,add,function(row)return places[row.id]=='hub'end)
 end
 function R.FarmRow(plan,sources)
  if unsafe()then return end
@@ -13455,13 +13369,9 @@ function R.Apply(rows)
   if #list>0 then allowed[id]=true;ids[#ids+1]=id end
  end
  table.sort(ids)
- -- Professions behind their pace (QuestPlan.lua) may plan crafts whose materials are not at hand.
- local ok,behind=pcall(Q.BehindPace or function()return{}end,snapshot)
- if not ok or type(behind)~='table'then behind={}end
- local behindNames={};for profession in pairs(behind)do behindNames[#behindNames+1]=profession end;table.sort(behindNames)
- local signature=workflow..':'..table.concat(ids,',')..':'..table.concat(behindNames,',')
+ local signature=workflow..':'..table.concat(ids,',')
  if not plan or R.planEpoch~=R.epoch or R.planLocalMaterials~=signature then
-  local state=copy(snapshot);state.localMaterials=allowed;state.vendorStock={};state.allowNonlocalMaterials=workflow=='Farming';state.nonlocalProfessions=behind
+  local state=copy(snapshot);state.localMaterials=allowed;state.vendorStock={};state.allowNonlocalMaterials=workflow=='Farming'
   plan=Q.Plan(state)
   R.plan=plan;R.planEpoch=R.epoch;R.planLocalMaterials=signature
  end
@@ -13492,6 +13402,12 @@ function R.Apply(rows)
  for i=#additions,1,-1 do table.insert(out,at,additions[i])end
  return out
 end
+-- A Crafting session is offered in every mode (Completionist too), but not while a Farm route is being walked.
+local applyCraftRows=R.Apply
+function R.Apply(rows)
+ if manual()then return rows end
+ return R.WithTraining(R.WithSessions(applyCraftRows(rows)))
+end
 -- Suppress old skill-target generators only in the replacement modes.
 if L then
  local apply=L.Apply
@@ -13515,6 +13431,17 @@ end
 local skip=P.Skip
 P.Skip=function(...)
  local row=P.selected
+ -- Skipping a Crafting session row skips that profession's session in this town; the next Hub offers it again.
+ local active=row and row.routeGroup and row.routeGroup.activeRow or row
+ if active and active.craftSession and active.townKey then
+  R.craftSkips[active.profession]=active.townKey;R.sessionEpoch=nil;R.focus=nil;P.selected=nil;P.Refresh()
+  if ns.NormalUI then ns.NormalUI.Resync()end;return true
+ end
+ -- Skipping a training errand skips it in this town; the next Hub or city offers it again (crafting plan ticket 09).
+ if active and active.trainErrand and active.townKey then
+  R.trainSkips[active.profession]=active.townKey;R.focus=nil;P.selected=nil;P.Refresh()
+  if ns.NormalUI then ns.NormalUI.Resync()end;return true
+ end
  if row and row.integratedProfession then
   R.deferred[row.id]=now()+600;R.focus=nil;P.selected=nil;P.Refresh()
   if ns.NormalUI then ns.NormalUI.Resync()end;return true
@@ -16445,10 +16372,21 @@ local function learned(t,id)
  if E.Public(info)and type(info)=='table'and E.Public(info.learned)and type(info.learned)=='boolean'then return info.learned end
 end
 local function wanted(visible,t)
- for _,node in ipairs(visible)do
-  if node.category=='Crafting'and node.kind~='recipe'then
+ local function pick(node)
+  if type(node)=='table'and node.category=='Crafting'and node.kind~='recipe'then
    local id,name=recipeOf(node)
    if id and learned(t,id)~=false then return id,name end
+  end
+ end
+ for _,node in ipairs(visible)do
+  local id,name=pick(node)
+  if id then return id,name end
+  -- A Crafting session inside a ring card (its rows sit under "At <Hub>").
+  for _,section in ipairs(type(node)=='table'and node.routeGroup and node.routeGroup.sections or{})do
+   for _,action in ipairs(section.actions or{})do
+    id,name=pick(action.row)
+    if id then return id,name end
+   end
   end
  end
 end
@@ -16678,6 +16616,86 @@ function G.Scroll(delta)
  page.rail:SetShown(maximum>0);page.thumb:SetShown(maximum>0)
  return value,maximum
 end
+-- The Professions section (crafting plan ticket 12, ProfessionSection.lua; owner's picture
+-- E:\GF\notes\gf-professions-section-preview.png): one block per profession under the section's heading, with its status
+-- on the right, its lines and its buttons. Returns the height the blocks take.
+local BLOCK_INK={.18,.10,.04}
+local STATUS_INK={behind={'profBehind',.70,.12,.08},['on pace']={'profOnPace',.0,.50,.45},ahead={'profAhead',.40,.25,.12}}
+local function blockFrame(s,i)
+ s.blocks=s.blocks or{}
+ local f=s.blocks[i]
+ if f then return f end
+ f=CreateFrame('Frame',nil,s.detail)
+ local function text(size,ink)
+  local t=label(f,size);S.Text(t,ink or'profInk',BLOCK_INK[1],BLOCK_INK[2],BLOCK_INK[3]);return t
+ end
+ f.head=text(13);f.status=text(12);f.status:SetJustifyH('RIGHT');f.status:SetWordWrap(false)
+ f.pace,f.nxt,f.why,f.note=text(11),text(12),text(11),text(11)
+ f.thenLine,f.thenWhy=text(12),text(11)
+ f.sep=f:CreateTexture(nil,'ARTWORK');S.Fill(f.sep,'edge',.55,.40,.22,.6)
+ f.buttons={}
+ s.blocks[i]=f
+ return f
+end
+local function blockButton(f,i)
+ local b=f.buttons[i]
+ if b then return b end
+ local make=N.WoodButton or N.PlainButton
+ b=make(f,'',60,function()local PS=ns.ProfessionSection;if PS and PS.Act and b.def then E.Call(PS.Act,b.def)end end)
+ b:SetHeight(20)
+ f.buttons[i]=b
+ return b
+end
+local function layoutBlocks(s,sec,width)
+ local y,shown=5,0
+ for i,bl in ipairs(sec.blocks)do
+  local f=blockFrame(s,i)
+  f:ClearAllPoints();f:SetPoint('TOPLEFT',s.detail,'TOPLEFT',8,-y);f:SetWidth(width);f:Show()
+  local h=0
+  local function line(t,value,gap,w)
+   t:ClearAllPoints()
+   if not value then t:Hide();return end
+   t:SetWidth(w or width);t:SetText(value);t:SetPoint('TOPLEFT',f,'TOPLEFT',0,-h);t:Show()
+   h=h+t:GetStringHeight()+(gap or 1)
+  end
+  local ink=STATUS_INK[bl.status or'']
+  f.status:ClearAllPoints();f.status:SetWidth(90);f.status:SetPoint('TOPRIGHT',f,'TOPRIGHT',0,0)
+  f.status:SetText(bl.statusText or'');f.status:SetShown(bl.statusText~=nil)
+  if ink then S.Text(f.status,ink[1],ink[2],ink[3],ink[4])end
+  line(f.head,bl.head,2,width-(bl.statusText and 92 or 0))
+  line(f.pace,bl.paceLine)
+  line(f.nxt,bl.next)
+  line(f.why,bl.why)
+  line(f.note,bl.note)
+  local used=0
+  if bl.buttons and bl.buttons[1]then
+   h=h+3
+   local x=0
+   for j,def in ipairs(bl.buttons)do
+    local b=blockButton(f,j)
+    b.def=def;b.label:SetText(def.label)
+    local w=math.max(56,#def.label*7+16)
+    if x>0 and x+w>width then x=0;h=h+24 end
+    b:SetWidth(w);b:ClearAllPoints();b:SetPoint('TOPLEFT',f,'TOPLEFT',x,-h);b:Show()
+    x=x+w+6;used=j
+   end
+   h=h+24
+  end
+  for j=used+1,#f.buttons do f.buttons[j]:Hide()end
+  if bl.thenLine then h=h+4 end
+  line(f.thenLine,bl.thenLine)
+  line(f.thenWhy,bl.thenWhy)
+  f:SetHeight(h)
+  local last=i==#sec.blocks
+  f.sep:ClearAllPoints();f.sep:SetShown(not last)
+  if not last then f.sep:SetPoint('TOPLEFT',f,'TOPLEFT',0,-(h+4));f.sep:SetSize(width,1)end
+  y=y+h+(last and 0 or 9)
+  shown=i
+ end
+ for i=shown+1,#(s.blocks or{})do s.blocks[i]:Hide()end
+ return y+5
+end
+G.LayoutBlocks=layoutBlocks
 function G.Layout()
  local page=G.page;if not page then return end
  local width,height=page:GetWidth(),page:GetHeight()
@@ -16705,7 +16723,10 @@ function G.Layout()
   local body=bodyText(sec)
   s.body:SetWidth(inner-16);s.body:SetText(body)
   local bodyHeight=body~=''and s.body:GetStringHeight()+10 or 0
-  s.detail:SetShown(bodyHeight>0);s.cream:SetShown(bodyHeight>0);s.body:SetShown(bodyHeight>0)
+  local blocks=type(sec.blocks)=='table'and sec.blocks[1]~=nil
+  if blocks then bodyHeight=layoutBlocks(s,sec,inner-16)
+  else for _,f in ipairs(s.blocks or{})do f:Hide()end end
+  s.detail:SetShown(bodyHeight>0);s.cream:SetShown(bodyHeight>0);s.body:SetShown(bodyHeight>0 and not blocks)
   s:SetHeight(headHeight+(bodyHeight>0 and bodyHeight+2 or 0));s:Show()
   y=y+s:GetHeight()+GAP
  end

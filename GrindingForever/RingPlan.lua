@@ -345,9 +345,13 @@ function R.Now()
     local h = ring and hi and ring.hubs[hi]
     local petal = h and b.ringPetal and h.petals and h.petals[b.ringPetal]
     local name = petal and type(petal.name) == 'string' and petal.name ~= '' and petal.name or nil
+    -- The Training nudge (crafting plan ticket 09) goes first under every Hub heading, above the flight-path line.
+    local flight = R.FlightLine(b.hub, format('%d:%s', b.mapID, b.ringHub))
+    local T = ns.TrainingErrands
+    local live = T and T.Current()
+    if live then flight = T.HeadingNote(T.NudgeLines(live), flight) end
     return {key = format('%d:%s:%s', b.mapID, b.ringHub, tostring(b.ringPetal or 0)), name = b.zone, hub = b.ringHub,
-        anchor = b.hub, quests = b.quests, places = places, petal = name,
-        flight = R.FlightLine(b.hub, format('%d:%s', b.mapID, b.ringHub))}
+        anchor = b.hub, quests = b.quests, places = places, petal = name, flight = flight}
 end
 
 -- ---------------------------------------------------------------- the Hub rules (ticket 05)
@@ -843,6 +847,14 @@ local function trainLine(s, spots, zone)
         end
     end
 end
+-- Profession training due (crafting plan ticket 09) whose trainer or rank-book vendor is in that town: "Plan: train
+-- Expert Tailoring at Josef Gregorian while you're in Undercity." The next city visit takes it along.
+local function professionLine(spots, zone)
+    local T = ns.TrainingErrands
+    local live = T and T.Current()
+    if not live then return nil end
+    return T.TripLine(live, function(site) return inTownOf(site, spots) end, zone)
+end
 -- QuestPlan's P.Build, before routing: the due Critical quests' steps away from the ring under way (`homeMap`'s ring)
 -- become one trip per zone (`make`/`add` build blocks), and the errands in their towns move onto it: every step of an
 -- ordinary trip, only pickups and hand-ins from a bridge's or another Zone ring's trip. Mid-ring (a plan from scratch
@@ -915,9 +927,10 @@ local function townName(loc)
     return P.ZoneName(loc)
 end
 local classIndex, classMemo = nil, {}
--- Every chain's quests (any faction): quest -> true.
+-- Every chain's quests (any faction): quest -> true. Profession trip chains too (crafting plan ticket 10).
 function R.ClassQuest(q)
     local all = ns.ClassChains
+    if type(q) == 'number' and ns.ProfessionTrips and ns.ProfessionTrips.Quest(q) then return true end
     if type(all) ~= 'table' or type(q) ~= 'number' then return false end
     if not (classIndex and classIndex.data == all) then
         classIndex = {data = all, quests = {}}
@@ -1018,12 +1031,23 @@ function R.ClassDue(s)
     if not level then return out end
     local groups, order, doneGroup = {}, {}, {}
     local list = chainsFor(s)
+    -- Profession trips' chains (crafting plan ticket 10): quest ranks and a picked specialization.
+    local PT = ns.ProfessionTrips
+    if PT then
+        local mine = PT.ChainsFor(s)
+        if mine[1] then
+            local both = {}
+            for _, c in ipairs(list) do both[#both + 1] = c end
+            for _, c in ipairs(mine) do both[#both + 1] = c end
+            list = both
+        end
+    end
     for _, c in ipairs(list) do
-        local g = c.class .. ':' .. tostring(c.ability) .. ':' .. c.level
+        local g = c.group or (c.class .. ':' .. tostring(c.ability) .. ':' .. c.level)
         if chainDone(c, s) then doneGroup[g] = true end
     end
     for _, c in ipairs(list) do
-        local g = c.class .. ':' .. tostring(c.ability) .. ':' .. c.level
+        local g = c.group or (c.class .. ':' .. tostring(c.ability) .. ':' .. c.level)
         if level >= c.level and not doneGroup[g] and not dropped(c, s) then
             local q, pickup, begun, d = nextStep(c, s)
             if q then
@@ -1140,10 +1164,30 @@ local function classTrips(blocks, s, make, add, current)
         end
     end
     if not trips[1] then return blocks end
+    -- A Profession trip whose first stop is in a Class trip's town goes with it, as one trip (crafting plan ticket 10).
+    local kept = {}
+    for _, t in ipairs(trips) do
+        local into
+        if t.d.chain.profession then
+            local loc = t.lead and t.lead.loc or t.spots[1]
+            for _, o in ipairs(trips) do
+                if not into and o ~= t and not o.d.chain.profession and inTownOf(loc, o.spots) then into = o end
+            end
+        end
+        if into then
+            for st in pairs(t.due) do into.due[st] = true end
+            for _, sp in ipairs(t.spots) do into.spots[#into.spots + 1] = sp end
+            into.with = into.with or {}
+            into.with[#into.with + 1] = t
+        else
+            kept[#kept + 1] = t
+        end
+    end
+    trips = kept
     for _, t in ipairs(trips) do
         local loc = t.lead and t.lead.loc or t.spots[1]
         t.zone = townName(loc)
-        t.block = make(loc.mapID, format('Class trip (%s)', t.zone))
+        t.block = make(loc.mapID, format(t.d.chain.profession and 'Profession trip (%s)' or 'Class trip (%s)', t.zone))
     end
     local function tripFor(st, from)
         for _, t in ipairs(trips) do if t.due[st] then return t end end
@@ -1156,9 +1200,22 @@ local function classTrips(blocks, s, make, add, current)
         local b, c = t.block, t.d.chain
         local f = data and data.quests and data.quests[t.d.quest]
         b.critical, b.classTrip, b.siblingOf = true, c.key, {}
-        b.criticalLine = format('Plan: you\'re level %d, so GF goes for %s now (%s), with the other errands in %s.', level, tostring(c.ability),
-            f and f.title or ('quest ' .. t.d.quest), t.zone)
+        local PT = ns.ProfessionTrips
+        if c.profession and PT then
+            b.professionTrip = c.profession
+            b.criticalLine = PT.ChainLine(c, s, f and f.title or ('quest ' .. t.d.quest), t.zone)
+        else
+            b.criticalLine = format('Plan: you\'re level %d, so GF goes for %s now (%s), with the other errands in %s.', level, tostring(c.ability),
+                f and f.title or ('quest ' .. t.d.quest), t.zone)
+        end
+        -- The Profession trips merged into this Class trip: their lines too (crafting plan ticket 10).
+        for _, w in ipairs(t.with or NONE) do
+            local wf = data and data.quests and data.quests[w.d.quest]
+            b.alsoLines = b.alsoLines or {}
+            b.alsoLines[#b.alsoLines + 1] = PT and PT.ChainLine(w.d.chain, s, wf and wf.title or ('quest ' .. w.d.quest), t.zone) or nil
+        end
         b.trainLine = trainLine(s, t.spots, t.zone) or goldLine(s, t.spots)
+        b.professionLine = professionLine(t.spots, t.zone)
         b.legLine = travelLine(s, t.lead and t.lead.loc or t.spots[1])
         out[#out + 1] = b
     end
@@ -1216,19 +1273,25 @@ function R.Critical(blocks, s, make, add, homeMap)
         b.criticalLine = format('Plan: you\'re within %d levels of %s (%s-%s), so GF goes for %s now, with the other errands in %s.',
             DUE_LEVELS, d.name, tostring(d.lo), tostring(d.hi or '?'), q and q.title or ('quest ' .. t.quest), b.zone)
         b.trainLine = trainLine(s, t.spots, b.zone)
+        b.professionLine = professionLine(t.spots, b.zone)
+        -- Annora inside Uldaman (crafting plan ticket 10): pointed out on the run, never a trip of her own.
+        local annora = ns.ProfessionTrips and ns.ProfessionTrips.DungeonLine(d.name)
+        if annora then b.alsoLines = {annora} end
         out[#out + 1] = b
     end
     return out
 end
 -- QuestPlan's P.Build, once the trips are scored and the bridge weighed: the Class trips go first (ticket 19), then the
--- dungeon trips, best first.
+-- dungeon trips, best first, then the Profession trips (crafting plan ticket 10: after a Critical quest).
 function R.CriticalFirst(blocks)
-    local class, list, kept = {}, {}, {}
+    local class, list, prof, kept = {}, {}, {}, {}
     for _, b in ipairs(blocks) do
-        if b.classTrip then class[#class + 1] = b elseif b.critical then list[#list + 1] = b else kept[#kept + 1] = b end
+        if b.professionTrip then prof[#prof + 1] = b
+        elseif b.classTrip then class[#class + 1] = b elseif b.critical then list[#list + 1] = b else kept[#kept + 1] = b end
     end
-    if not (class[1] or list[1]) then return end
+    if not (class[1] or list[1] or prof[1]) then return end
     for _, b in ipairs(list) do class[#class + 1] = b end
+    for _, b in ipairs(prof) do class[#class + 1] = b end
     for i, b in ipairs(class) do blocks[i] = b end
     for i, b in ipairs(kept) do blocks[#class + i] = b end
 end
@@ -1419,6 +1482,8 @@ function R.TakeInside(out, s)
     if not here then return nil end
     for _, row in ipairs(insidePickups(out, s, here)) do out[#out + 1] = row end
     local taken, kept = {}, {}
+    -- Annora inside Uldaman: a step of the run when Artisan Enchanting is due (crafting plan ticket 10).
+    for _, row in ipairs(ns.ProfessionTrips and ns.ProfessionTrips.InsideRows(here) or NONE) do taken[#taken + 1] = row; row._insideAt = 0 end
     for i, row in ipairs(out) do
         local d = type(row) == 'table' and (row.questStep or row.groupObjectives) and not row.dungeonPrep and R.StepDungeon(row, true)
         if d and here[d.name] then

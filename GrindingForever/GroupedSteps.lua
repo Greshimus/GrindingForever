@@ -759,6 +759,8 @@ local function routeRows(rows, state, current)
  }
  local function role(row)
   if current.holiday then return 'field' end
+  -- A Hub errand (a Crafting session's rows, CraftingSession.lua) sits under "At <Hub>".
+  if current.ring and row.hubErrand then return 'pickup' end
   return current.ring and RING_ROLE[current.places and current.places[row.id]] or roleOf(row)
  end
  local function add(kind, action)
@@ -802,7 +804,7 @@ local function routeRows(rows, state, current)
     local detail
     if roleOf(row) ~= 'field' then detail = child.destination and child.destination.name
     elseif child.quest and not phase then detail = D.quests[child.quest] and D.quests[child.quest].title
-    elseif row.craftReady then detail = row.profession end
+    elseif row.craftReady then detail = row.detail or row.profession end
     local action = {id=phase and child.id..':'..phase.id or child.id, title=title, detail=detail,
      count=display and display.count, row=actionRow(row, child), state='ready', destination=child.destination,
      objective=display and child or nil}
@@ -903,9 +905,35 @@ local function gatheringCard(rows, state)
  return out
 end
 
+-- A faraway trainer's Profession trip (ProfessionTrips.lua, crafting plan ticket 10): one card, "Profession trip", headed
+-- "Profession trip · <town>" with its Plan line under it, then its rows (the trainer, the town's errands, back to the Hub).
+local function professionCard(rows, state)
+ local trips = ns.ProfessionTrips
+ local trip = trips and trips.Card and trips.Card(state)
+ if not trip then return rows end
+ local out, actions, at, taken = {}, {}, nil, {}
+ for _, row in ipairs(rows) do
+  if type(row) == 'table' and row._profTrip then
+   at = at or #out + 1
+   if not taken[row.id] then
+    taken[row.id] = true
+    actions[#actions+1] = {id=row.id, title=row.title, detail=row.detail, row=row, state='ready', destination=row.destination}
+   end
+  else
+   out[#out+1] = row
+  end
+ end
+ if not at then return rows end
+ local parent = {id='quest-route:proftrip:'..trip.key, kind='objective', category='Crafting', questStep=true, title=trip.title,
+  areaTask=false, routeGroup={sections={{kind='field', name=trip.heading, note=trip.progress, actions=actions}}}}
+ applyActive(parent, actions[1])
+ table.insert(out, at, parent)
+ return out
+end
+
 local routeGroups
 function Steps.RouteGroups(rows, state)
- return gatheringCard(routeGroups(rows, state), state)
+ return gatheringCard(professionCard(routeGroups(rows, state), state), state)
 end
 function routeGroups(rows, state)
  local view = N.model and N.model.view

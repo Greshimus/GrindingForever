@@ -5,11 +5,17 @@ local _, ns = ...
 -- determine whether a recipe can actually advance the character.
 -- Recipe IDs and ranges checked against Forever SkillLineAbility and SpellReagents.
 -- Book vendors and quest trainers use the bundled Forever catalog and quest records.
+-- Each bracket is {upTo, spellID...}: its recipes serve while skill < upTo, from the
+-- previous bracket's upTo (skill 1 for the first). Every path is swept from skill 1
+-- by E:\GF\private\tools\profession_path_facts.py: at each skill some default,
+-- trainer, vendor or quest recipe in the bracket gives a skill-up (Mining's smelting
+-- has none from 140 to 154; mining nodes level it there). How each recipe is learned
+-- is in ProfessionPathFacts.lua.
 ns.ProfessionLevelingData = {
     Crafts = {
         Alchemy = {
-            {15, 1245246, 1245250},
-            {55, 2329, 3170},
+            {15, 1245246, 1245250, 7183}, -- default recipes; Elixir of Minor Defense is orange to 55
+            {55, 2329, 3170, 7183},
             {80, 2331, 2334},
             {120, 3171, 7179, 2334},
             {145, 3173, 7837},
@@ -20,7 +26,7 @@ ns.ProfessionLevelingData = {
             {240, 11448, 12609, 11460},
             {265, 11467, 11478},
             {285, 11478, 17554, 17555},
-            {300, 17571, 17573, 17557, 17580},
+            {300, 17571, 17573, 17557, 17580, 1231583}, -- Major Discolored Healing Potion: trainer, 285-294
         },
         Blacksmithing = {
             {10, 1245287, 2660, 3115},
@@ -39,7 +45,7 @@ ns.ProfessionLevelingData = {
             {205, 9928, 9931, 7223},
             {225, 9931, 9959, 9964},
             {235, 16640, 16641, 16639},
-            {250, 16643, 16644, 9964},
+            {250, 16643, 16644, 9964, 9968, 10001}, -- Thorium plans drop in Forever; Heavy Mithril Boots, Big Black Mace train
             {275, 16643, 16644, 16649},
             {285, 16649, 16652, 16653},
             {300, 16662, 16657, 16658, 16725},
@@ -89,9 +95,11 @@ ns.ProfessionLevelingData = {
             {205, 10507, 10499, 10487},
             {225, 10511, 10548, 10507},
             {250, 19047, 19058, 10558},
-            {265, 19052, 19055},
-            {280, 19052, 19071},
-            {300, 19071, 19083, 19102},
+            -- Forever made the Wicked/Runic patterns below drops; the sold Wicked Leather Gauntlets
+            -- (Werg Thickblade / Leonard Porter) and Runic Leather Headband (Jase Farlane) fill 250-299.
+            {265, 19052, 19055, 19049},
+            {280, 19052, 19071, 19049, 19082},
+            {300, 19071, 19083, 19102, 19082},
         },
         Tailoring = {
             {30, 2963, 2387},
@@ -106,8 +114,8 @@ ns.ProfessionLevelingData = {
             {245, 18402, 12074},
             {260, 18402, 18403, 18406},
             {275, 18415, 18423, 18421, 18438},
-            {285, 18450, 18423, 18444},
-            {300, 18450, 18444, 18452, 24902},
+            {285, 18450, 18423, 18444, 1257487}, -- Runecloth Cuffs: Pexmit (Mount Hyjal) sells it
+            {300, 18450, 18444, 18452, 24902, 1257487, 18560}, -- Mooncloth (Qia, Winterspring) covers 295-299
         },
         Cooking = {
             {45, 7751, 7752, 15935, 2539},
@@ -130,8 +138,8 @@ ns.ProfessionLevelingData = {
             {180, 7928, 1259343},
             {210, 7929, 7928},
             {240, 10840, 1259341},
-            {260, 10841, 18629},
-            {290, 18629, 18630},
+            {260, 10841},
+            {290, 18629},
             {300, 18630, 1259345},
         },
         Mining = {

@@ -20,6 +20,8 @@
 -- goal adds those supplies, plus what the crafting professions' next crafts on GF's leveling path need (QuestGathering's
 -- plan; only on a trip that happens anyway). One trip, one route: every need that route gives joins it, the rest wait
 -- for the next trip. The route finishes the whole goal soonest, counting the ride from the Hub and back.
+-- Behind pace (crafting plan ticket 07; owner's grilling 2026-12-08): a crafting profession behind its Profession pace
+-- calls the trip for its next path reagents too (G.BehindNeeds); reagents no route serves get one note (G.NoteRows).
 local _, ns = ...
 local P, E, R = ns.QuestPlan, ns.Forever, ns.RingPlan
 if not (P and E and R) then return end
@@ -203,7 +205,11 @@ local function routed(item)
 end
 function G.ItemName(item)
     local c = cardsData()
-    return c and c.names and c.names[item] or ('item ' .. item)
+    local named = c and c.names and c.names[item]
+    if named then return named end
+    local f = C_Item and C_Item.GetItemInfo or GetItemInfo
+    local ok, got = pcall(f, item)
+    return ok and type(got) == 'string' and got or ('item ' .. item)
 end
 -- The profession snapshot (QuestGathering's Runtime: skills, known recipes with reagents).
 local function snapshot()
@@ -270,15 +276,20 @@ function G.PathNeeds(snap)
     end
     return out
 end
--- The supplies wanted now, sorted by item: {item, tracked = amount, path = amount, missing, short = tracked still short}.
-local function wantedList(tracked, path)
+-- The supplies wanted now, sorted by item: {item, tracked = amount, path = amount, missing, short = calls the trip}.
+-- A tracked supply still short calls it; so does a behind-pace profession's reagent still short (`calling`).
+local function wantedList(tracked, path, calling)
     local list = {}
     local seen = {}
+    calling = calling or NONE
     for id in pairs(tracked) do seen[id] = true end
     for id in pairs(path) do seen[id] = true end
     for id in pairs(seen) do
         local t, p, have = tracked[id] or 0, path[id] or 0, count(id)
-        if t + p > have then list[#list + 1] = {item = id, tracked = t, path = p, missing = t + p - have, short = t > have} end
+        if t + p > have then
+            list[#list + 1] = {item = id, tracked = t, path = p, missing = t + p - have,
+                short = t > have or (calling[id] or 0) > have}
+        end
     end
     sort(list, function(a, b) return a.item < b.item end)
     return list
@@ -303,6 +314,193 @@ local function collects(s, route, item)
     if route.kind == 'herb' then return hasSkill(s, 'Herbalism') end      -- a herb node's byproduct (Swiftthistle)
     if route.kind == 'ore' then return hasSkill(s, 'Mining') end          -- a vein's byproduct (stone, gems)
     return true                                                           -- cloth and other mob drops
+end
+
+-- ---------------------------------------------------------------- behind pace (crafting plan ticket 07)
+-- A crafting profession (Cooking and First Aid too) 15+ points behind its Profession pace calls the trip for the
+-- reagents of its next crafts on GF's leveling path (ProfessionLevelingData), up to its pace and never past a cap the
+-- level can't pass, counted against the bags: what the bags hold feeds a Crafting session first. Vendor reagents are
+-- Hub errands, never trip goals; an intermediate (a bolt, a bar) counts as what it is made from. A reagent a Farm route
+-- gives and the character can collect joins the trip: herbs need Herbalism, ore Mining, leather Skinning, fish Fishing
+-- (School circuits); cloth, meat and other mob drops anyone. The rest earn one note on the profession, in the step list.
+-- Never the Auction House for skill alone. At each skill the path's recipe is: one whose reagents a route serves, then
+-- one the character's own gathering skill serves (a cook who fishes cooks fish), then the fewest reagents per skill point,
+-- then the path's own order.
+local GATHERING_SKILL = {Herbalism = true, Mining = true, Skinning = true, Fishing = true}
+local MAX_WALK = 600
+local fishItems
+-- The items a School circuit gives (the cards' school lines).
+local function fishOf()
+    if fishItems then return fishItems end
+    local c = cardsData()
+    if not c then return NONE end
+    fishItems = {}
+    for _, text in pairs(c.cards) do
+        for line in text:gmatch('[^\n]+') do
+            if line:find('^%d+;school;') then
+                local yields = line:match('^%d+;school;[^;]*;[^;]*;[^;]*;[^;]*;[^;]*;[^;]*;[^;]*;([^;]*)')
+                for entry in tostring(yields or ''):gmatch('[^,]+') do
+                    local item = tonumber(entry:match('^(%d+)'))
+                    if item then fishItems[item] = true end
+                end
+            end
+        end
+    end
+    return fishItems
+end
+-- The gathering profession an item needs, or nil (cloth, meat and other mob drops).
+local function gatheredBy(item)
+    if skillsOf('Herbalism')[item] then return 'Herbalism' end
+    if skillsOf('Mining')[item] then return 'Mining' end
+    if SKINNED[item] then return 'Skinning' end
+    if fishOf()[item] then return 'Fishing' end
+end
+-- nil when a Farm route gives the item and the character can collect it; else what stands in the way ('route', or the
+-- gathering profession it needs).
+local function unserved(s, item)
+    if not routed(item) then return 'route' end
+    local by = gatheredBy(item)
+    if by and not hasSkill(s, by) then return by end
+end
+-- The recipe that makes an item, for an item no route gives (Bolt of Woolen Cloth, Copper Bar): RecipeSourceFacts.
+local makers
+local function makerOf(item)
+    if not makers then
+        makers = {}
+        local data = ns.RecipeSourceFacts
+        for _, fact in ipairs(data and data.recipes or NONE) do
+            local product = tonumber(fact[6])
+            if product and not makers[product] then makers[product] = fact[2] end
+        end
+    end
+    return makers[item]
+end
+-- A recipe's reagents worth a trip: vendor supplies left out, an unrouted intermediate as its own reagents.
+local function gatheredReagents(reagents, S)
+    local out = {}
+    for item, q in pairs(reagents) do
+        if not S.SUPPLY[item] then
+            local m = not routed(item) and makerOf(item)
+            local inputs = m and S.Reagents(m)
+            if inputs and next(inputs) then
+                for input, q2 in pairs(inputs) do
+                    if not S.SUPPLY[input] then out[input] = (out[input] or 0) + q * q2 end
+                end
+            else
+                out[item] = (out[item] or 0) + q
+            end
+        end
+    end
+    return out
+end
+local function pathChance(id, r)
+    local p = ns.ProfessionProgression
+    local b = p and p.Thresholds and p.Thresholds(id)
+    if not b then return 1, 1 end                                         -- no skill bands (bandages): one a point
+    local c = p.SkillChance and p.SkillChance(b, r)
+    return c or 0, b.skillUps or 1
+end
+-- The path recipe for this skill: {id, reagents, c, ups}, or nil.
+local function choosePath(s, profession, r, S, L)
+    local band
+    for _, b in ipairs(L.Crafts[profession] or NONE) do if r < b[1] then band = b break end end
+    if not band then return nil end
+    local teach = ns.ProfessionPathFacts and ns.ProfessionPathFacts.Teach or NONE
+    local best, bestKey
+    for i = 2, #band do
+        local id = band[i]
+        local t, reagents = teach[id], S.Reagents(id)
+        local c, ups = pathChance(id, r)
+        if t and t[2] ~= 'drop' and t[2] ~= 'unknown' and (tonumber(t[3]) or 1) <= max(r, 1) and c > 0
+            and reagents and next(reagents) then
+            local gathered, served, own = 0, true, true
+            for item, q in pairs(gatheredReagents(reagents, S)) do
+                gathered = gathered + q
+                if unserved(s, item) then served = false end
+                if not gatheredBy(item) then own = false end
+            end
+            local key = {served and 0 or 1, gathered == 0 and 0 or own and 1 or 2, gathered / (c * ups), i}
+            local wins = not bestKey
+            if bestKey then
+                for k = 1, #key do
+                    if key[k] ~= bestKey[k] then wins = key[k] < bestKey[k] break end
+                end
+            end
+            if wins then best, bestKey = {id = id, reagents = reagents, c = c, ups = ups}, key end
+        end
+    end
+    return best
+end
+-- Every reagent the path's crafts from `rank` to `goal` use (vendor supplies left out): {item = amount}.
+local walkMemo, walkMemoSize = {}, 0
+local function walkPath(s, profession, rank, goal, S, L)
+    local sig = {profession, rank, goal}
+    for kind in pairs(GATHERING_SKILL) do sig[#sig + 1] = kind .. (rankOf(s, kind) and 1 or 0) end
+    sort(sig, function(a, b) return tostring(a) < tostring(b) end)
+    local key = table.concat(sig, ':')
+    if walkMemo[key] then return walkMemo[key] end
+    local totals, r, n, picks = {}, rank, 0, {}
+    while r < goal and n < MAX_WALK do
+        local whole = floor(r)
+        local pick = picks[whole]
+        if pick == nil then pick = choosePath(s, profession, whole, S, L) or false; picks[whole] = pick end
+        if not pick then break end
+        for item, q in pairs(pick.reagents) do
+            if not S.SUPPLY[item] then totals[item] = (totals[item] or 0) + q end
+        end
+        r, n = r + pick.c * pick.ups, n + 1
+    end
+    walkMemoSize = walkMemoSize + 1
+    if walkMemoSize > 32 then walkMemo, walkMemoSize = {}, 1 end
+    walkMemo[key] = totals
+    return totals
+end
+-- What the professions behind pace call the trip for, {item = amount}, and the notes for reagents no route serves:
+-- {{profession, behind, items = {item, ...}, why = {item = 'route' | gathering profession}}, ...}.
+function G.BehindNeeds(s)
+    local S, L = ns.CraftingSession, ns.ProfessionLevelingData
+    local needs, notes = {}, {}
+    if not (type(s) == 'table' and S and S.Reagents and S.SUPPLY and L and L.Crafts and P.BehindProfessions) then
+        return needs, notes
+    end
+    local level = tonumber(s.level) or 1
+    local behind = P.BehindProfessions(s.skills, level)
+    local names = {}
+    for name in pairs(behind) do if not GATHERING_SKILL[name] and L.Crafts[name] then names[#names + 1] = name end end
+    sort(names)
+    for _, name in ipairs(names) do
+        local rank, cap = rankOf(s, name)
+        local pace = rank and P.ProfessionPace(name, level)
+        if pace then
+            local totals = walkPath(s, name, rank, min(pace, levelCap(level, cap)), S, L)
+            -- An intermediate in the bags (a bolt) is used first; the rest is made from its reagents.
+            local wants = {}
+            for item, q in pairs(totals) do
+                local m = not routed(item) and makerOf(item)
+                local inputs = m and S.Reagents(m)
+                if inputs and next(inputs) then
+                    local short = q - count(item)
+                    for input, q2 in pairs(short > 0 and inputs or NONE) do
+                        if not S.SUPPLY[input] then wants[input] = (wants[input] or 0) + short * q2 end
+                    end
+                else
+                    wants[item] = (wants[item] or 0) + q
+                end
+            end
+            local items, why = {}, {}
+            for item, q in pairs(wants) do
+                q = ceil(q - 1e-6)
+                local stop = unserved(s, item)
+                if not stop then needs[item] = (needs[item] or 0) + q
+                elseif count(item) < q then items[#items + 1] = item; why[item] = stop end
+            end
+            if items[1] then
+                sort(items)
+                notes[#notes + 1] = {profession = name, behind = behind[name], items = items, why = why}
+            end
+        end
+    end
+    return needs, notes
 end
 -- Seconds to collect the wanted items one route gives, and what it covers: seconds, tracked items, other items, items.
 local function supplyTime(route, wanted, s)
@@ -550,19 +748,23 @@ function G.Update(s)
         if skip.map ~= here then db.gatheringSkip[need.kind] = nil
         elseif not (need.urgent and not skip.urgent) then need = nil end
     end
-    -- Crafting needs: the player's tracked recipes still short of a routed supply call a trip; the leveling path's
-    -- next crafts only ride along.
+    -- Crafting needs: the player's tracked recipes still short of a routed supply call a trip, and so does a crafting
+    -- profession behind its pace (crafting plan ticket 07); otherwise the leveling path's next crafts only ride along.
     local snap = snapshot()
     local tracked, recipes = G.Tracked(snap)
     local short = false
     for id, n in pairs(tracked) do if count(id) < n then short = true end end
+    local behind = G.BehindNeeds(s)
+    for id, n in pairs(behind) do if count(id) < n then short = true end end
     local supplySkip = db.gatheringSkip and db.gatheringSkip.supplies
     if short and type(supplySkip) == 'table' then
         if supplySkip.map ~= here then db.gatheringSkip.supplies = nil
         elseif not newTracked(supplySkip, recipes) then short = false end
     end
     if not need and not short then return end
-    local wanted = wantedList(short and tracked or {}, G.PathNeeds(snap))
+    local path = G.PathNeeds(snap)
+    for id, n in pairs(behind) do path[id] = max(path[id] or 0, n) end
+    local wanted = wantedList(short and tracked or {}, path, behind)
     -- Measured from the Hub's own spot (the ride from the Hub; and the choice holds while the player walks about in it).
     local hubName, from = R.HubAt(s.position), nil
     for _, h in ipairs(ringHubs(here)) do if h.name == hubName then from = spot(here, h.x, h.y, h.name) end end
@@ -653,6 +855,41 @@ function G.Rows(s)
     return out
 end
 
+-- A behind-pace profession whose reagents no route serves for this character: one note row each (crafting plan ticket
+-- 07). Ticket 12 shows it as a line on the profession's block in the Professions section, not in the step list.
+local NOTE = ID .. 'noroute:'
+local function noted(id)
+    local db = E.db
+    if type(db) == 'table' and type(db.manual) == 'table' and db.manual[id] then return true end
+    local untilTime = E.StepDeferredUntil and E.StepDeferredUntil(id)
+    return untilTime and E.Time and untilTime > E.Time() or false
+end
+function G.NoteRows(s)
+    local rows = {}
+    local _, notes = G.BehindNeeds(s)
+    for _, n in ipairs(notes) do
+        local id = NOTE .. n.profession
+        if not noted(id) then
+            local names, reasons = {}, {}
+            for i, item in ipairs(n.items) do
+                local name = G.ItemName(item)
+                if i <= 3 then names[#names + 1] = name end
+                local why = n.why[item]
+                reasons[#reasons + 1] = why == 'route' and format('GF has no Farm route for %s', name)
+                    or format('%s needs %s', name, why)
+            end
+            local list = table.concat(names, ', ') .. (#n.items > 3 and format(' and %d more', #n.items - 3) or '')
+            rows[#rows + 1] = {id = id, kind = 'information', category = 'Crafting', questStep = false,
+                planProfessionNote = n.profession,
+                title = format('%s: no Farm route for %s', n.profession, list),
+                detail = format('%d behind its pace', n.behind),
+                body = format('%s is %d behind its pace, and no Gathering trip can bring what its next crafts use: %s. '
+                    .. 'Catching up needs the Auction House or a friend.', n.profession, n.behind, table.concat(reasons, '; '))}
+        end
+    end
+    return rows
+end
+
 -- QuestPlan's P.Apply, once the plan is in `out`: the trip's rows go just before the ring's own (after a bag trip, a
 -- dungeon trip, a Class trip or a Holiday that comes first), or after the must-do steps when the ring has none listed.
 function G.Insert(out, plan, s, at)
@@ -665,8 +902,8 @@ function G.Insert(out, plan, s, at)
             if at and i < at then at = at - 1 end
         end
     end
-    if not G.trip then return end
-    local rows = G.Rows(s)
+    -- The "no route" note is a line on the profession's block in the Professions section now (crafting plan ticket 12).
+    local rows = G.trip and G.Rows(s) or {}
     if not rows[1] then return end
     local ring
     for _, b in ipairs(plan and plan.blocks or NONE) do if b.ringHub then ring = b break end end

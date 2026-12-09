@@ -1529,24 +1529,6 @@ function P.OfferedXP(q, level)
     if type(o) == 'table' and o.x and o.x > 0 and (not o.level or o.level == level) then return o.x end
 end
 
--- ---------------------------------------------------------------- professions behind pace
-local PROFESSION_GAP = 15
-function P.ProfessionNote(s, level)
-    local worst, gap
-    for name, skill in pairs(s.skills or {}) do
-        local rank = type(skill) == 'table' and num(skill.rank)
-        local pace, band = P.ProfessionPace(name, level)
-        if rank and pace and pace - rank >= PROFESSION_GAP and (not gap or pace - rank > gap) then
-            worst, gap = {name = name, pace = pace, band = band}, pace - rank
-        end
-    end
-    if not worst then return nil end
-    local spec = D.professionPace[worst.name]
-    local how = spec.perLevel and (worst.name == 'Alchemy' and 'gather herbs as you go and craft at your next stop' or 'gather as you go')
-        or worst.band and format('collect %s as you go and craft at your next stop', worst.band.name) or 'craft at your next stop'
-    return format('Plan: %s is %d behind its pace (%d): %s.', worst.name, gap, worst.pace, how)
-end
-
 -- ---------------------------------------------------------------- the game's objective tracker
 -- The current trip's quests are watched in the game's own tracker. GF only removes watches it added itself,
 -- and a watch the player removes stays removed.
@@ -2097,6 +2079,9 @@ local function annotate(plan)
                     -- ... and lists the steps inside the dungeon ahead of time (ticket zone-rings 16).
                     lines[#lines + 1] = ns.RingPlan and ns.RingPlan.InsideLine(b)
                     lines[#lines + 1] = b.trainLine
+                    lines[#lines + 1] = b.professionLine -- profession training in that town (crafting plan ticket 09)
+                    -- A Profession trip merged in, or Annora on an Uldaman run (crafting plan ticket 10).
+                    for _, also in ipairs(b.alsoLines or EMPTY) do lines[#lines + 1] = also end
                     local savings = P.PaceText(plan.pace)
                     if savings then lines[#lines + 1] = savings end
                     for _, note in ipairs(plan.notes or {}) do lines[#lines + 1] = note end
@@ -2577,6 +2562,8 @@ function P.Apply(out, s)
     if ns.RingPlan then ns.RingPlan.HolidayRows(out, s) end
     -- A Gathering trip carries on, ends (back to the ring at the nearest Hub) or starts at a Hub (farm routes ticket 13).
     if ns.GatheringTrips then ns.GatheringTrips.Update(s) end
+    -- A faraway trainer's Profession trip carries on, ends or starts at a Hub (crafting plan ticket 10).
+    if ns.ProfessionTrips then ns.ProfessionTrips.Update(s) end
     -- A hand-in step GF has no spot for says so (or names the NPC) instead of staying blank.
     for _, row in ipairs(out) do
         if type(row) == 'table' and row.kind == 'turnin' and type(row.quest) == 'number' and type(row.destination) ~= 'table' then
@@ -2651,7 +2638,7 @@ function P.Apply(out, s)
         P.bagFrees = total
     end
     P.firstRow = firstBlock and firstBlock.route[1] and firstBlock.route[1].row.id or nil
-    -- Extra lines on the first stop: class training, a dungeon reminder (never a recommendation), a profession behind pace.
+    -- Extra lines on the first stop: class training, a dungeon reminder (never a recommendation).
     plan.training = P.Training(s)
     local trainingNote = P.TrainingNote(s, plan.training, plan.speed)
     plan.trainingNote = trainingNote
@@ -2665,14 +2652,11 @@ function P.Apply(out, s)
     if trainingNote then plan.notes[#plan.notes + 1] = trainingNote.text end
     plan.reminders = P.DungeonReminders(s)
     if plan.reminders[1] then plan.notes[#plan.notes + 1] = 'Plan: ' .. P.ReminderText(plan.reminders[1]) end
-    local profession = P.ProfessionNote(s, plan.level)
-    if profession then plan.notes[#plan.notes + 1] = profession end
     while #plan.notes > 2 do table.remove(plan.notes) end
     local inn, innSeconds
     if firstBlock and firstBlock.last then inn, innSeconds = P.StoppingPoint(firstBlock.last, s, plan.speed) end
     plan.stop = inn and innSeconds and {inn = inn, seconds = innSeconds} or nil
     plan.farm = P.FarmPlan(s, pace, plan)
-    plan.upgradeCraft = P.CraftUpgrade(s)
     plan.weapon = P.WeaponTraining(s, plan)
     annotate(plan)
     for i, row in ipairs(insideSteps or EMPTY) do table.insert(out, i, row) end
@@ -2715,24 +2699,9 @@ function P.Apply(out, s)
             at = at + 1
         end
     end
-    -- A craft upgrade with everything in the bags comes right after the must-do steps (gear beats XP); otherwise,
-    -- after the current trip (or now, when no trip is planned): the craft upgrade still missing materials, a
-    -- profession catch-up session, a farming session when behind the savings pace.
+    -- After the current trip (or now, when no trip is planned): weapon training, writs, a farming session when behind
+    -- the savings pace. Crafting rides the Hub's Crafting session (CraftingSession.lua), not a row here.
     local after = {}
-    local upgrade = plan.upgradeCraft
-    if upgrade and not dismissed(upgrade.row.id) then
-        local duplicate = false
-        for _, row in ipairs(out) do
-            if type(row.recipe) == 'table' and row.recipe.spellID == upgrade.recipe.id then duplicate = true break end
-        end
-        if not duplicate and upgrade.ready then
-            local i = at
-            while out[i] and mustDo(out[i]) do i = i + 1 end
-            table.insert(out, i, upgrade.row)
-        elseif not duplicate then
-            after[#after + 1] = upgrade.row
-        end
-    end
     if plan.weapon and not dismissed(plan.weapon.row.id) then after[#after + 1] = plan.weapon.row end
     for _, writ in ipairs(P.WritRows(s)) do
         if not dismissed(writ.id) then after[#after + 1] = writ end
@@ -2761,6 +2730,8 @@ function P.Apply(out, s)
     for _, row in ipairs(S1.awaitingRows(P.awaiting)) do out[#out + 1] = row end
     -- A Gathering trip under way: its rows just before the ring's own (GatheringTrips.lua, farm routes ticket 13).
     if ns.GatheringTrips then ns.GatheringTrips.Insert(out, plan, s, at) end
+    -- A faraway trainer's Profession trip (ahead of a Gathering trip) and the specialization choices (ticket 10).
+    if ns.ProfessionTrips then ns.ProfessionTrips.Insert(out, plan, s, at) end
     P.StartingStep(s, out)
     markTrips(out, plan, after)
     -- Every plan step names its destination (a step added later without one would break the guide arrow's text).
@@ -2812,8 +2783,21 @@ local function interpolate(points, level)
     return prevSkill
 end
 -- Pace for one profession: Forever's own skill target for the level, capped by what's farmable solo and the rank gates.
+-- Cooking and First Aid: the skill that makes the best food or First Aid healing product at or below the level
+-- (ProfessionPathFacts.lua Pace tables; crafting plan ticket 06).
+local PRODUCT_PACE = ns.ProfessionPathFacts and ns.ProfessionPathFacts.Pace or EMPTY
+local function rankGate(level)
+    local gate = 75
+    for _, g in ipairs(D.rankGates or EMPTY) do if level >= g.level then gate = g.cap end end
+    return gate
+end
 function P.ProfessionPace(name, level)
     local spec = D.professionPace and D.professionPace[name]
+    local products = not spec and PRODUCT_PACE[name]
+    if products and products.byLevel then
+        local skill = products.byLevel[max(1, min(#products.byLevel, floor(num(level) or 1)))]
+        return skill and min(skill, rankGate(level)) or nil
+    end
     if not spec then return nil end
     local target = spec.perLevel and spec.perLevel * level or interpolate(spec.target or {}, level)
     local band
@@ -2824,9 +2808,7 @@ function P.ProfessionPace(name, level)
         end
         target = min(target, cap)
     end
-    local gate = 75
-    for _, g in ipairs(D.rankGates or {}) do if level >= g.level then gate = g.cap end end
-    return floor(min(target, gate, 300)), band
+    return floor(min(target, rankGate(level), 300)), band
 end
 
 -- ---------------------------------------------------------------- gold plan
@@ -2968,13 +2950,11 @@ function P.FarmPlan(s, pace, plan)
             body = text, destination = P.Spot(where, 'Farming spot'), planFarm = true, questStep = false}}
 end
 
--- ---------------------------------------------------------------- professions behind pace, craft upgrades
--- A profession 15+ points behind its pace: crafting professions may plan a craft before its materials are at hand
--- (GF's craft planner in Main.lua asks QuestGathering.BehindPace). Gathering professions are Wayside nodes' and
--- Gathering trips' job (GatheringTrips.lua, farm routes ticket 13). A known recipe whose product is a gear upgrade
--- becomes a step of its own (gear beats XP).
+-- ---------------------------------------------------------------- professions behind pace
+-- A profession 15+ points behind its pace (the Professions section and Gathering trips read this). Crafting itself is
+-- the Hub's Crafting session (CraftingSession.lua); the old catch-up line, "Prepare N x" crafts before materials and
+-- the separate "Craft upgrade" row retired (crafting plan ticket 05).
 local CATCH_UP_BEHIND = 15
-local GATHERING = {Herbalism = true, Mining = true, Skinning = true}
 local GEAR_UPGRADE = 0.15
 function P.BehindProfessions(skills, level)
     local out = {}
@@ -2987,54 +2967,6 @@ function P.BehindProfessions(skills, level)
     return out
 end
 local gathering = ns.QuestGathering
-if type(gathering) == 'table' then
-    gathering.BehindPace = function(snapshot)
-        local s = E.state
-        if not enabled() or type(s) ~= 'table' then return {} end
-        local behind = P.BehindProfessions(type(snapshot) == 'table' and snapshot.skills or s.skills, num(s.level) or 1)
-        for name in pairs(GATHERING) do behind[name] = nil end
-        return behind
-    end
-end
--- The best gear upgrade among recipes the character knows (cached until the recipe snapshot or level changes).
-function P.CraftUpgrade(s)
-    local runtime = type(gathering) == 'table' and gathering.Runtime
-    local ok, snap = pcall(runtime and runtime.Snapshot)
-    if not ok or type(snap) ~= 'table' or not V.GearCheck then return nil end
-    local cached = P.upgradeCache
-    if cached and cached.snap == snap and cached.level == s.level and cached.revision == P.priceStamp then return cached.value end
-    local best, check, waiting
-    for _, r in ipairs(snap.recipes or EMPTY) do
-        if r.known and r.product and type(r.reagents) == 'table' and r.id then
-            local okCheck, c = pcall(V.GearCheck, r.product, s)
-            if okCheck and type(c) == 'table' then
-                if c.waiting then waiting = true
-                elseif (c.value or 0) >= GEAR_UPGRADE and (not check or c.value > check.value) then best, check = r, c end
-            end
-        end
-    end
-    local value
-    if best then
-        local have, parts, ready = snap.inventory or EMPTY, {}, true
-        for id, amount in pairs(best.reagents) do
-            local n = num(have[id]) or 0
-            if n < amount then ready = false end
-            parts[#parts + 1] = format('%d/%d %s', min(n, amount), amount, itemName(id, 'item ' .. id))
-        end
-        sort(parts)
-        local name = check.info and check.info.name or best.name or 'your craft'
-        local gain = check.empty and 'fills an empty slot' or format('+%d%% over what you wear', floor((check.fraction or 0) * 100 + 0.5))
-        local text = format('%s (%s) is a gear upgrade: %s. Materials: %s.%s', name, best.profession or 'craft', gain, concat(parts, ', '),
-            ready and ' You have everything; craft it at your next stop.' or ' GF tracks the recipe, so the objective tracker shows what is still missing.')
-        value = {ready = ready, text = text, recipe = best,
-            row = {id = 'gf-plan:upgradecraft:' .. best.id, kind = 'information', category = 'Crafting',
-                title = (ready and 'Craft upgrade: ' or 'Prepare upgrade: ') .. name, body = text,
-                recipe = {name = best.name, spellID = best.id}, itemID = best.product, planUpgradeCraft = true, questStep = false}}
-    end
-    -- Items still loading: work it out again next time instead of keeping a partial answer.
-    P.upgradeCache = not waiting and {snap = snap, level = s.level, revision = P.priceStamp, value = value} or nil
-    return value
-end
 -- Recipe drops a dungeon offers that the character lacks for its professions, with the runs for even odds.
 local RECIPE_PROFESSIONS = {[1] = 'Leatherworking', [2] = 'Tailoring', [3] = 'Engineering', [4] = 'Blacksmithing',
     [5] = 'Cooking', [6] = 'Alchemy', [7] = 'First Aid', [8] = 'Enchanting', [9] = 'Fishing'}
@@ -3084,7 +3016,7 @@ function P.WritRows(s)
 end
 
 -- ---------------------------------------------------------------- weapon skills and demon tomes
--- A weapon upgrade (a current-trip quest reward or the craft upgrade) of a type the character hasn't trained: train
+-- A weapon upgrade (a current-trip quest reward) of a type the character hasn't trained: train
 -- it with the nearest weapon master of the faction who teaches it. Warlocks: demon tomes that became available at
 -- this level or the one before, for demons they can summon.
 local WEAPON_SKILLS = {[0] = {196, 'One-Handed Axes'}, [1] = {197, 'Two-Handed Axes'}, [2] = {264, 'Bows'}, [3] = {266, 'Guns'},
@@ -3108,7 +3040,6 @@ local function weaponUpgrades(s, plan)
         end
         if best then consider(best.id) end
     end
-    if plan and plan.upgradeCraft then consider(plan.upgradeCraft.recipe.product) end
     return out
 end
 function P.WeaponTraining(s, plan)
@@ -3315,7 +3246,6 @@ function P.ReportSections()
     local known = 0
     for _ in pairs(E.db and type(E.db.auctionPrices) == 'table' and E.db.auctionPrices or EMPTY) do known = known + 1 end
     if known > 0 then say('Gold', format('Auction prices: GF knows %d items from your auction house browsing.', known)) end
-    if plan.upgradeCraft then say('Craft', 'Craft: ' .. plan.upgradeCraft.text) end
     if plan.weapon then say('Weapon skill', 'Weapon skill: ' .. plan.weapon.text) end
     -- Dungeons are never recommended: only reminders once their quests' level is reached, with what the run would bring.
     local options = {}
@@ -3340,13 +3270,15 @@ function P.ReportSections()
         end
     end
     sort(profs)
-    if #profs > 0 then say('Professions', 'Professions: ' .. concat(profs, '; ') .. '.', concat(profs, '\n')) end
-    local note = P.ProfessionNote(s, plan.level)
-    if note then say('Professions', '  ' .. (note:gsub('^Plan: ', ''))) end
-    for name, by in pairs(P.BehindProfessions(s.skills, plan.level)) do
-        if not GATHERING[name] then
-            say('Professions', format('Catch up: %s is %d behind its pace; GF may list a craft before you have its materials (the tracker shows what is missing).', name, by))
-        end
+    -- The Professions section (crafting plan ticket 12, ProfessionSection.lua): one block per profession with its
+    -- buttons, in place of these lines. Without it (offline planner tests) the summary lines stay.
+    local section = ns.ProfessionSection
+    local ok, sec = false, nil
+    if section and section.Section then ok, sec = pcall(section.Section) end
+    if ok and type(sec) == 'table' then
+        byTitle[sec.title], sections[#sections + 1] = sec, sec
+    elseif #profs > 0 then
+        say('Professions', 'Professions: ' .. concat(profs, '; ') .. '.', concat(profs, '\n'))
     end
     if P.RoadFor and P.RoadLines then
         for _, line in ipairs(P.RoadLines(P.RoadFor(s, plan), true)) do say('Road to 60', line) end
