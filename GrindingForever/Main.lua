@@ -10136,12 +10136,46 @@ local function addGlow(parent,size)
  return glow
 end
 function K.GlowEnabled()return not(ns.db and ns.db.nodeGlowOff)end
+local function skillRank(kind)
+ local s=ns.Forever.state or read(ns.Forever.Snapshot)
+ local skill=type(s)=='table' and type(s.skills)=='table' and s.skills[kind]
+ local rank=type(skill)=='table' and skill.rank
+ return type(rank)=='number' and rank or nil
+end
 -- Only what this character can gather now: knows the node's profession, at or above its skill.
 local function canGather(meta)
- local s=ns.Forever.state or read(ns.Forever.Snapshot)
- local skill=type(s)=='table' and type(s.skills)=='table' and s.skills[meta.kind]
- local rank=type(skill)=='table' and skill.rank
- return type(rank)=='number' and (meta.skill or 1)<=rank
+ local rank=skillRank(meta.kind)
+ return rank~=nil and (meta.skill or 1)<=rank
+end
+-- Skinning (owner 2026-12-08): a dead mob the game marks "Skinnable", when Skinning is high enough. The skill a
+-- mob needs follows its level: 1 up to level 10, (level - 10) x 10 from 11 to 20, level x 5 above 20.
+function K.SkinSkill(level)
+ if type(level)~='number' or level<=0 then return nil end
+ if level<=10 then return 1 end
+ if level<=20 then return (level-10)*10 end
+ return level*5
+end
+local function seen(v)return ns.Forever.Public==nil or ns.Forever.Public(v)end
+local function skinnable(unit)
+ local get=C_TooltipInfo and C_TooltipInfo.GetUnit
+ if type(get)=='function' then
+  local data=read(get,unit)
+  local label=UNIT_SKINNABLE_LEATHER or 'Skinnable'
+  for _,line in ipairs(type(data)=='table' and type(data.lines)=='table' and data.lines or {})do
+   if type(line)=='table' and seen(line.leftText) and line.leftText==label then return true end
+  end
+  return false
+ end
+ local kind=read(UnitCreatureType,unit)
+ return seen(kind) and kind=='Beast'
+end
+function K.CanSkin(unit)
+ local dead=read(UnitIsDead,unit)
+ if not seen(dead) or dead~=true then return false end
+ local level=read(UnitLevel,unit)
+ local need=seen(level) and K.SkinSkill(level)
+ local rank=skillRank('Skinning')
+ return need and rank and need<=rank and skinnable(unit) or false
 end
 local worldGlint
 function K.ClearLiveArt()
@@ -10154,7 +10188,9 @@ local function refreshWorldGlint()
  local name=read(UnitName,'softinteract')
  if not ns.Forever.Public(name) or type(name)~='string' then return end
  local meta=resourcesByName()[name:lower()]
- if not meta or not canGather(meta) then return end
+ if meta then
+  if not canGather(meta) then return end
+ elseif not K.CanSkin('softinteract') then return end
  local plate=read(C_NamePlate and C_NamePlate.GetNamePlateForUnit,'softinteract')
  if not ns.Forever.Public(plate) or not plate then return end
  if not worldGlint then worldGlint=addGlow(UIParent,34) end
@@ -10173,7 +10209,7 @@ sparkleEvents:SetScript('OnEvent',function(_,event,unit)
  end
  refreshWorldGlint()
 end)
-for _,event in ipairs({'PLAYER_SOFT_INTERACT_CHANGED','NAME_PLATE_UNIT_ADDED','NAME_PLATE_UNIT_REMOVED','PLAYER_REGEN_DISABLED','PLAYER_REGEN_ENABLED','PLAYER_ENTERING_WORLD'})do
+for _,event in ipairs({'PLAYER_SOFT_INTERACT_CHANGED','NAME_PLATE_UNIT_ADDED','NAME_PLATE_UNIT_REMOVED','PLAYER_REGEN_DISABLED','PLAYER_REGEN_ENABLED','PLAYER_ENTERING_WORLD','LOOT_CLOSED'})do
  pcall(sparkleEvents.RegisterEvent,sparkleEvents,event)
 end
 local function probeNodes(p)
