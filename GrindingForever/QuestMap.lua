@@ -641,7 +641,13 @@ local function drawWorld(frame, map, s)
     if world.key == key then return end
     world.key = key
     local markers, routes = world.markers, world.routes
+    -- The game's own map layers (explored-area art, the lit-up area under the mouse) sit at fixed levels above the
+    -- canvas: GF's marks drawn just above the canvas went under them, unseen or washed out (Thousand Needles, owner
+    -- 2026-12-08). Everything GF draws here starts above the lit-up area, as GF's travel routes do.
     local level = canvas:GetFrameLevel()
+    local manager = call(frame.GetPinFrameLevelsManager, frame)
+    local highlight = manager and num(call(manager.GetValidFrameLevel, manager, 'PIN_FRAME_LEVEL_MAP_HIGHLIGHT'))
+    if highlight then level = max(level, highlight) end
     local pinCount, areaCount = 0, 0
     for _, m in ipairs(markers) do
         local b, size, above
