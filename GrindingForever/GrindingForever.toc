@@ -115,6 +115,7 @@ TrainingErrands.lua
 ProfessionTrips.lua
 ProfessionSection.lua
 WaysideNodes.lua
+TurnInErrands.lua
 QuestRoadmap.lua
 QuestMap.lua
 Options.lua

@@ -7141,6 +7141,9 @@ local function layoutStepDetails(step,body,content,width)
  -- Wayside nodes: a herb or ore near the way to this ring Stop, under the How line. A crafting step clears it.
  local way=ns.WaysideNodes and ns.WaysideNodes.Display(not sections and step or nil,body)
  if way then description=description~='' and description..'\n\n'..way or way end
+ -- Turn-in errands (TurnInErrands.lua): a buff or experience repeatable whose items are in the bags, its NPC in reach.
+ local turnIn=ns.TurnInErrands and ns.TurnInErrands.Display(not sections and step or nil,body)
+ if turnIn then description=description~='' and description..'\n\n'..turnIn or turnIn end
  body:SetWidth(width)
  body:SetText(route and '' or description)
  body:SetHeight(0)

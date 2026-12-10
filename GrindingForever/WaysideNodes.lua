@@ -64,6 +64,20 @@ local function side(east, south, facing)
     return rel > 0 and 'to your left' or 'to your right'
 end
 
+-- Whether (x, y) lies within `reach` yards of the stretch from the player (pos) to the Stop (to), neither behind the
+-- player nor past the Stop. Returns its yards east and south of the player when it does.
+local function along(pos, to, x, y, w, h, reach)
+    local ex, ey = yardsTo(pos, to.x, to.y, w, h)
+    local len2 = ex * ex + ey * ey
+    local dx, dy = yardsTo(pos, x, y, w, h)
+    local t = len2 > 0 and (dx * ex + dy * ey) / len2 or 0     -- 0 at the player, 1 at the Stop
+    if t < 0 or t > 1 then return nil end
+    local ox, oy = dx - t * ex, dy - t * ey
+    if ox * ox + oy * oy <= reach * reach then return dx, dy end
+end
+-- Shared with Turn-in errands (TurnInErrands.lua), which find NPCs on the way the same way.
+W.MapSize, W.YardsTo, W.Side, W.Along = mapSize, yardsTo, side, along
+
 -- ---------------------------------------------------------------- what the player harvested lately
 -- The node memory's harvests on this map in the last HIDE seconds, read once per look rather than once per node.
 local function recentHarvests(mapID, now)
@@ -96,8 +110,6 @@ function W.Find(s, step, facing, now)
     local w, h = mapSize(pos.mapID)
     if not w then return end
     call(F.LoadKnown)
-    local ex, ey = yardsTo(pos, to.x, to.y, w, h)
-    local len2 = ex * ex + ey * ey
     local recent = recentHarvests(pos.mapID, now)
     local found = {}
     for kind in pairs(KINDS) do
@@ -108,14 +120,10 @@ function W.Find(s, step, facing, now)
                 local meta = F.meta[id]
                 if meta and meta.kind == kind and (meta.skill or 1) <= rank then
                     local x, y = F.Decode(coord)
-                    local dx, dy = yardsTo(pos, x, y, w, h)
-                    local t = len2 > 0 and (dx * ex + dy * ey) / len2 or 0     -- 0 at the player, 1 at the Stop
-                    if t >= 0 and t <= 1 then
-                        local ox, oy = dx - t * ex, dy - t * ey
-                        if ox * ox + oy * oy <= REACH * REACH and not harvestedNear(recent, x, y, w, h) then
-                            found[#found + 1] = {name = meta.name, kind = kind, mapID = pos.mapID, x = x, y = y,
-                                yards = sqrt(dx * dx + dy * dy), side = side(dx, dy, facing)}
-                        end
+                    local dx, dy = along(pos, to, x, y, w, h, REACH)
+                    if dx and not harvestedNear(recent, x, y, w, h) then
+                        found[#found + 1] = {name = meta.name, kind = kind, mapID = pos.mapID, x = x, y = y,
+                            yards = sqrt(dx * dx + dy * dy), side = side(dx, dy, facing)}
                     end
                 end
             end
@@ -129,10 +137,14 @@ function W.Find(s, step, facing, now)
 end
 
 -- The line under the current step: "Peacebloom, 40 yd to your left (+2 more nearby)".
+-- "Peacebloom, 40 yd to your left": the name, the distance rounded to 5 yards, and the side.
+function W.Where(hit)
+    local yards = max(5, floor(hit.yards / 5 + 0.5) * 5)
+    return format('%s, %d yd%s', hit.name, yards, hit.side and (' ' .. hit.side) or '')
+end
 function W.Text(hit)
     if not hit then return nil end
-    local yards = max(5, floor(hit.yards / 5 + 0.5) * 5)
-    local text = format('%s, %d yd%s', hit.name, yards, hit.side and (' ' .. hit.side) or '')
+    local text = W.Where(hit)
     if (hit.more or 0) > 0 then text = text .. format(' (+%d more nearby)', hit.more) end
     return text
 end
