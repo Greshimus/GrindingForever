@@ -438,7 +438,7 @@ end
 -- resumes the Petal under way; any other plan from scratch, except at a Hub, rejoins at the nearest Stop going the
 -- same way round.
 function R.Prepare(why, s)
-    R.from = nil
+    R.from, R.why = nil, why
     -- A Holiday over (holiday rings ticket 06): back to the Hub left and the Petal it was about to do, once.
     local back = why == 'return' and E.db and E.db.holidayReturn
     if type(back) == 'table' and back.map and back.hub then
@@ -462,6 +462,23 @@ function R.Hold(plan)
     if not (b and b.ringHub and b.ringWalk) then return end
     if E.db then E.db.ringPlace = {map = b.mapID, hub = b.ringHubIndex, petal = b.ringPetal, dir = b.ringWalk.dir} end
     if P.journey then P.journey.ring = b.mapID end
+end
+-- The ring the player is on, for a plan from scratch (QuestPlan's P.Build; zone-rings 24): the index in `blocks` of the
+-- Zone ring of the zone the player stands in, else of the ring of the saved place (E.db.ringPlace, kept after every
+-- plan); never a ring a leave condition let go (mostly gray: b.leaving), nor a bag run. nil: on no ring, and the next
+-- place is chosen by score. Questing in a zone off the plan ('elsewhere') keeps its own rule: GF follows that zone when
+-- it's worth it (by score), otherwise points back; a short detour doesn't make another ring the one the player is on.
+function R.Current(blocks, s)
+    if R.why == 'elsewhere' then return nil end
+    local function find(map)
+        if not map then return nil end
+        for i, b in ipairs(blocks or {}) do
+            if b.ring and b.mapID == map and not b.leaving and not b.bagRun and not b.bridge then return i end
+        end
+    end
+    local saved = E.db and E.db.ringPlace
+    local here = type(s) == 'table' and type(s.position) == 'table' and s.position.mapID or nil
+    return find(here) or find(type(saved) == 'table' and saved.map or nil)
 end
 -- Stage 2's refit on a ring: a step new to the plan (a quest picked up, a hand-in now ready) joins the Petal and Stop
 -- where its work is, in the Petal's order; the steps already listed keep their places. A hand-in at the Hub of the

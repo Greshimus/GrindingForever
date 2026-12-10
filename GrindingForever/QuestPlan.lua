@@ -1937,9 +1937,16 @@ function P.Build(rows, s, pace, bags)
         local w = world(b.stops[1].loc)
         if home and w and w[1] == home[1] then b.score = b.score * CROSS_SEA end
     end
+    -- The score orders only the trips after the ring, and picks the next place when the player is on no ring (a ring
+    -- ended, or off every ring): the one place a score still decides (zone-rings 24).
     sort(blocks, function(a, b) return a.score > b.score end)
+    -- The ring the player is on leads, whatever the scores (zone-rings 24; owner's rule: Band, Ring and Petal replace the
+    -- score order): after a reload or a Hub return it keeps going until a leave condition lets it go.
+    local current = ns.RingPlan and ns.RingPlan.Current(blocks, s)
+    if current then
+        table.insert(blocks, 1, table.remove(blocks, current))
     -- Keep the trip under way unless another one is clearly better (with the home bonus above, about 60% better).
-    if committed and blocks[1] and blocks[1].mapID ~= committed then
+    elseif committed and blocks[1] and blocks[1].mapID ~= committed then
         for i, b in ipairs(blocks) do
             if b.mapID == committed and not b.leaving and b.score * KEEP_BLOCK >= blocks[1].score then
                 table.remove(blocks, i)
@@ -1949,7 +1956,8 @@ function P.Build(rows, s, pace, bags)
         end
     end
     -- The usable Bridge rings, scored like a zone (RingPlan.lua, ticket zone-rings 07).
-    if ns.RingPlan and blocks[1] then ns.RingPlan.Weigh(blocks, s, KEEP_BLOCK, committed) end
+    -- A Bridge ring is a ring too: it never outscores the ring the player is on.
+    if ns.RingPlan and blocks[1] and not current then ns.RingPlan.Weigh(blocks, s, KEEP_BLOCK, committed) end
     -- Completionist: the ring of the zone the player is in goes first, and is left only when its quests are done
     -- (ticket zone-rings 09); nothing else outscores it.
     if here and E.db and E.db.journey == 'Completionist' then
