@@ -1256,6 +1256,8 @@ function P.Skip()
    E.db.recipeDeferred[r.recipe.spellID or r.recipe.learnableItemID]={
     npcID=r.destination.npcID,position=E.CurrentPosition(),journey=E.db.journey,
    }
+  elseif ns.QuestPlan and ns.QuestPlan.LaterDungeon and ns.QuestPlan.LaterDungeon(r.routeGroup and r.routeGroup.activeRow or r,E.state) then
+   -- A dungeon quest waits for the run, not 3 minutes (QuestPlan.lua P.LaterDungeon, ticket zone-rings 23).
   else
    local deferrals=stepDeferrals(isQuestStep(r))
    deferrals[r.id]=E.Time()+180
@@ -14326,6 +14328,7 @@ function prep.Start(value)
  if not E.db then return false,'Character settings are not loaded yet.'end
  local previous=goal()
  E.db.dungeonPrepGoal={name=instance.name,paused=false,savedIndex=previous and previous.savedIndex or N.model and N.model.index}
+ if ns.QuestPlan and ns.QuestPlan.RunDungeon then ns.QuestPlan.RunDungeon(instance.name)end -- held for later (ticket zone-rings 23)
  E.db.questTravelLeg=nil;prep.instance=instance;prep.active=instance;prep.offer=nil
  if N.model then N.model.goals.Dungeons=true end
  resync()

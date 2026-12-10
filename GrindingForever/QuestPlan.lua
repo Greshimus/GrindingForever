@@ -2251,7 +2251,31 @@ local criticalLine, questTitle = S1.criticalLine, S1.title
 function S1.awaits(row)
     if type(row.quest) ~= 'number' or not (row.questStep or row.groupObjectives) or row.dungeonPrep or row.dungeonPrerequisite
         or call(IsInInstance) or not ns.RingPlan then return nil end
-    return ns.RingPlan.StepDungeon(row)
+    local d = ns.RingPlan.StepDungeon(row)
+    if d then return d end
+    -- A dungeon the player will run later (ticket zone-rings 23): its pickups and objectives wait for the run too.
+    local later = E.db and type(E.db.dungeonLater) == 'table' and E.db.dungeonLater
+    local c = later and (row.kind == 'accept' or row.kind == 'objective') and P.DungeonChains()[row.quest]
+    local name = c and c.dungeon and c.dungeon.name
+    if name and later[name] then return P.DungeonFacts()[name] or c.dungeon end
+end
+-- "I'll run it later" (owner, 2026-12-09: "every time I skip the quest because I will run the dungeon later, it pops
+-- back up"; ticket zone-rings 23). Skip on a dungeon quest's step (a Critical quest) puts that dungeon's quests with
+-- the ones waiting for the run: one line under Later, no dungeon trip. Prepare for it in GF's Dungeons tab
+-- (P.RunDungeon) or entering it lets them go. Returns true when the step was held (Main.lua's P.Skip).
+function P.LaterDungeon(row, s)
+    local q = type(row) == 'table' and type(row.quest) == 'number' and row.quest
+    s = type(s) == 'table' and s or E.state
+    if not (q and E.db and type(s) == 'table') or row.dungeonPrep then return false end
+    local c = P.DungeonChains()[q]
+    local name = c and c.dungeon and c.dungeon.name
+    if not (name and P.Critical(q, s)) then return false end
+    E.db.dungeonLater = type(E.db.dungeonLater) == 'table' and E.db.dungeonLater or {}
+    E.db.dungeonLater[name] = true
+    return true
+end
+function P.RunDungeon(name)
+    if E.db and type(E.db.dungeonLater) == 'table' and name then E.db.dungeonLater[name] = nil end
 end
 local function sortOut(out, s, pace)
     local kept, left, seen, awaiting = {}, {}, {}, {}
@@ -2552,6 +2576,9 @@ function P.Apply(out, s)
     local elsewhere = questedElsewhere(s)
     if elsewhere then P.journey, P.cache, P.bagRun = nil, nil, nil end
     local bags = P.BagState()
+    -- Inside a dungeon held for later (ticket zone-rings 23): the hold is let go.
+    local inside = ns.RingPlan and E.db and type(E.db.dungeonLater) == 'table' and ns.RingPlan.Inside(s)
+    for name in pairs(inside or EMPTY) do E.db.dungeonLater[name] = nil end
     -- Obsolete quests leave the leveling steps; critical ones stay (Stage 1).
     P.left, P.awaiting = S1.sortOut(out, s, pace)
     -- Inside a dungeon its steps are no part of the plan: they go first, once the plan is made (ticket zone-rings 16).
