@@ -108,7 +108,7 @@ ns.RepeatableData = {
     [97583] = {kind="experience",side=2,level=1,minLevel=1,items={{278265,1}},turnIn={{npc=269452,name="Excitable Slime",map=1458,x=57.23,y=64.81}},xp=10}, -- WRIGGLE.
   },
   goals = {
-    {id="timbermaw",factions={576},standing="Neutral",side=0,when="always",quests={8466,8467,8469}},
+    {id="timbermaw",factions={576},standing="Unfriendly",side=0,when="always",quests={8466,8467,8469}},
     {id="centaur",factions={92,93},standing="Friendly",side=0,when="always",either=true,quests={92811,92812}},
     {id="booty-bay",factions={21},standing="Neutral",side=0,when="hostile",quests={7725,7726,9259,9266,9268}},
     {id="ratchet",factions={470},standing="Neutral",side=0,when="hostile",quests={7725,7726,9266,9267,9268}},
