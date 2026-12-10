@@ -98,6 +98,7 @@ FarmRoutes.lua
 FishingSpots.lua
 CompiledRoutes.lua
 QuestRewardData.lua
+RepeatableData.lua
 BisListData.lua
 QuestValue.lua
 BisLists.lua
