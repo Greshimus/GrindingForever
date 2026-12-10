@@ -12,7 +12,7 @@ local _, ns = ...
 local W = {}
 ns.Writs = W
 
-local floor, format, sort, concat = math.floor, string.format, table.sort, table.concat
+local floor, max, huge, format, sort = math.floor, math.max, math.huge, string.format, table.sort
 local NONE = {}
 W.OLD_DAYS = 14
 -- Tier by the catalog's pre-hotfix amount: name, new amount, lowest level.
@@ -30,9 +30,9 @@ local SIDE = {Alliance = 1, Horde = 2}
 -- gives it that title. Unknown either way: no line.
 W.SPECIAL_TITLE = 'Special Deliveries'
 W.SPECIAL_CANDIDATES = {100362, 100363}
-W.SPECIAL_REP = 4000
+W.SPECIAL_REP, W.SPECIAL_WRITS = '4,000', 3
 
-local function num(v) if type(v) == 'number' and v == v and v > -math.huge and v < math.huge then return v end end
+local function num(v) if type(v) == 'number' and v == v and v > -huge and v < huge then return v end end
 
 -- ---------------------------------------------------------------- the writs in the catalog
 local writs
@@ -112,7 +112,7 @@ function W.Section(state)
                     itemCost = p and p * w.count
                 end
                 if writCost and (craft or itemCost) then
-                    local age = math.max(writAge or 0, itemAge or 0)
+                    local age = max(writAge or 0, itemAge or 0)
                     if age > W.OLD_DAYS and (not oldest or age > oldest) then oldest = age end
                     local cost = writCost + (itemCost or 0)
                     local items = (w.count > 1 and (w.count .. ' ') or '') .. name(w.item)
@@ -137,8 +137,18 @@ function W.Section(state)
             or 'Visit the Auction House: GF has not seen any writs for sale yet. "Scan profession prices" there checks them.'
     end
     if oldest then out.old = format('Some prices are %d days old; visit the Auction House to refresh them.', floor(oldest)) end
+    if #out.rows > 0 and unpriced > 0 then
+        out.unpriced = format('%d more %s seen without a price for the crafted items; visit the Auction House.',
+            unpriced, unpriced == 1 and 'writ' or 'writs')
+    end
+    -- Writs done since the hotfix count toward Special Deliveries retroactively; writs done as dailies before it
+    -- were not flagged completed, so the done count is the hotfix-era count.
     if state.specialDone == false then
-        out.special = format('The next 3 writs you hand in also count toward Special Deliveries (+%s reputation).', '4,000')
+        local left = W.SPECIAL_WRITS - out.done
+        out.special = left > 0
+            and format('The next %d %s you hand in also count toward Special Deliveries (+%s reputation).',
+                left, left == 1 and 'writ' or 'writs', W.SPECIAL_REP)
+            or format('Your writs done already count: hand in Special Deliveries (+%s reputation).', W.SPECIAL_REP)
     end
     if out.done > 0 then
         out.doneText = format('%d %s already done on this character (each writ is once only).', out.done, out.done == 1 and 'writ' or 'writs')
@@ -157,6 +167,7 @@ function W.Lines(section, limit)
         if row.old then lines[#lines] = lines[#lines] .. ', old price' end
     end
     if section.message then lines[#lines + 1] = section.message end
+    if section.unpriced then lines[#lines + 1] = section.unpriced end
     if section.old then lines[#lines + 1] = section.old end
     if section.doneText then lines[#lines + 1] = section.doneText end
     lines[#lines + 1] = 'You choose and buy; writs are handed in as a batch (Barrens, Redridge).'
@@ -216,5 +227,8 @@ function W.Card(state)
     state = state or W.LiveState()
     if not state or not W.IsCrafter(state) then return nil end
     local section = W.Section(state)
-    return {title = section.faction and ('Writs for ' .. section.faction) or 'Writs', lines = W.Lines(section), section = section}
+    local lines = W.Lines(section)
+    -- Closed, the card shows the cheapest writ, or why there is none.
+    local summary = section.rows[1] and lines[section.special and 2 or 1] or section.message
+    return {title = section.faction and ('Writs for ' .. section.faction) or 'Writs', lines = lines, summary = summary, section = section}
 end

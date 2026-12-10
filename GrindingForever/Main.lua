@@ -11716,35 +11716,28 @@ function R.Open()
    end
    for i=#B.selected+1,#B.tray do B.tray[i]:Hide()end
    local contentTop=header
-   local fish=B.FishHere();B.fishShown=fish
-   if fish then
-    local pad,pinWidth=8*unit,110*unit
-    setFarmFont(fishTitle,13,12,unit,B.fontExpansion);setFarmFont(fishBody,12,11,unit,B.fontExpansion)
-    fishTitle:SetWidth(footerWidth-3*pad-pinWidth);fishTitle:SetText(fish.title)
-    fishBody:SetWidth(footerWidth-2*pad);fishBody:SetText(table.concat(fish.lines,"\n"))
-    local titleHeight=math.max(25*unit,fishTitle:GetStringHeight()+3*unit);local bodyHeight=fishBody:GetStringHeight()+3*unit
+   -- A card above the materials: title with a button on the right, body text under it; returns the next top.
+   local function placeCard(card,title,body,button,titleText,bodyText,top)
+    local pad,buttonWidth=8*unit,110*unit
+    setFarmFont(title,13,12,unit,B.fontExpansion);setFarmFont(body,12,11,unit,B.fontExpansion)
+    title:SetWidth(footerWidth-3*pad-buttonWidth);title:SetText(titleText)
+    body:SetWidth(footerWidth-2*pad);body:SetText(bodyText)
+    local titleHeight=math.max(25*unit,title:GetStringHeight()+3*unit);local bodyHeight=body:GetStringHeight()+3*unit
     local cardHeight=pad+titleHeight+4*unit+bodyHeight+pad
-    farmPlace(fishCard,f,inset,header,footerWidth,cardHeight)
-    farmPlace(fishTitle,fishCard,pad,pad,footerWidth-3*pad-pinWidth,titleHeight)
-    farmPlace(B.fishPin,fishCard,footerWidth-pad-pinWidth,pad,pinWidth,25*unit)
-    farmPlace(fishBody,fishCard,pad,pad+titleHeight+4*unit,footerWidth-2*pad,bodyHeight)
-    setFarmFont(B.fishPin.label,13,12,unit,B.fontExpansion)
-    fishCard:Show();contentTop=header+cardHeight+8*unit
+    farmPlace(card,f,inset,top,footerWidth,cardHeight)
+    farmPlace(title,card,pad,pad,footerWidth-3*pad-buttonWidth,titleHeight)
+    farmPlace(button,card,footerWidth-pad-buttonWidth,pad,buttonWidth,25*unit)
+    farmPlace(body,card,pad,pad+titleHeight+4*unit,footerWidth-2*pad,bodyHeight)
+    setFarmFont(button.label,13,12,unit,B.fontExpansion)
+    card:Show();return top+cardHeight+8*unit
+   end
+   local fish=B.FishHere();B.fishShown=fish
+   if fish then contentTop=placeCard(fishCard,fishTitle,fishBody,B.fishPin,fish.title,table.concat(fish.lines,"\n"),contentTop)
    else fishCard:Hide()end
    local writs=B.WritsCard()
    if writs then
-    local pad,toggleWidth=8*unit,110*unit
-    setFarmFont(writsTitle,13,12,unit,B.fontExpansion);setFarmFont(writsBody,12,11,unit,B.fontExpansion)
-    writsTitle:SetWidth(footerWidth-3*pad-toggleWidth);writsTitle:SetText(writs.title)
-    writsBody:SetWidth(footerWidth-2*pad);writsBody:SetText(B.writsOpen and table.concat(writs.lines,"\n")or writs.lines[1]or"")
-    local titleHeight=math.max(25*unit,writsTitle:GetStringHeight()+3*unit);local bodyHeight=writsBody:GetStringHeight()+3*unit
-    local cardHeight=pad+titleHeight+4*unit+bodyHeight+pad
-    farmPlace(writsCard,f,inset,contentTop,footerWidth,cardHeight)
-    farmPlace(writsTitle,writsCard,pad,pad,footerWidth-3*pad-toggleWidth,titleHeight)
-    farmPlace(B.writsToggle,writsCard,footerWidth-pad-toggleWidth,pad,toggleWidth,25*unit)
-    farmPlace(writsBody,writsCard,pad,pad+titleHeight+4*unit,footerWidth-2*pad,bodyHeight)
-    B.writsToggle.label:SetText(B.writsOpen and"Hide"or"Show");setFarmFont(B.writsToggle.label,13,12,unit,B.fontExpansion)
-    writsCard:Show();contentTop=contentTop+cardHeight+8*unit
+    B.writsToggle.label:SetText(B.writsOpen and"Hide"or"Show")
+    contentTop=placeCard(writsCard,writsTitle,writsBody,B.writsToggle,writs.title,B.writsOpen and table.concat(writs.lines,"\n")or writs.summary or"",contentTop)
    else writsCard:Hide()end
    farmPlace(resources,f,inset,contentTop,width,math.max(64*unit,selectionTop-contentTop-8*unit));resources:Show()
    reagents:SetWidth(width)
