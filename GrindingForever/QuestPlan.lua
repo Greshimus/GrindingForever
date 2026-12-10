@@ -1889,12 +1889,16 @@ function P.Build(rows, s, pace, bags)
             -- A step on a Bridge ring the character can use goes on its bridge Hub's trip (RingPlan.lua, tickets
             -- zone-rings 07 and 15). A quest on its zone's Waiting list (above the ring's Band) never joins the ring:
             -- until its bridge Hub is built it is an ordinary trip of its own in that zone (the old loops).
+            -- A step joins the trip of the ring that holds it (zone-rings 25): its zone's, the ring carrying its zone's
+            -- Petals (Alterac's on the Hillsbrad ring), or the ring listing its hand-in where the NPC stands.
             local hub = ns.RingPlan and ns.RingPlan.BridgeHub(row, loc, s)
-            local key = hub and ('bridge:' .. hub.key) or ns.RingPlan and ns.RingPlan.Waits(loc.mapID, q) and (loc.mapID .. ':waits') or loc.mapID
+            local home = ns.RingPlan and ns.RingPlan.RingOf(row, loc) or loc.mapID
+            local key = hub and ('bridge:' .. hub.key) or ns.RingPlan and ns.RingPlan.Waits(loc.mapID, q) and (loc.mapID .. ':waits') or home
             local b = byZone[key]
             if not b then
-                b = newBlock(hub and hub.mapID or loc.mapID, hub and (hub.trip or format('%s (%s)', hub.label, zoneName(loc))) or zoneName(loc))
-                b.waits = key ~= loc.mapID or nil
+                local at = key == home and home ~= loc.mapID and {mapID = home} or loc
+                b = newBlock(hub and hub.mapID or at.mapID, hub and (hub.trip or format('%s (%s)', hub.label, zoneName(loc))) or zoneName(at))
+                b.waits = key ~= home or nil
                 if hub then
                     b.bridge, b.bridgeHub, b.bridgeName = true, hub, hub.label
                     -- A town Hub's trip is a loop from the Hub; in a capital the stops are the NPCs themselves.

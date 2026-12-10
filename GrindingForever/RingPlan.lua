@@ -46,15 +46,24 @@ function R.Waits(mapID, q)
     if not ring._waits then
         ring._waits = {}
         for _, w in ipairs(ring.waiting) do if type(w) == 'table' and w[1] then ring._waits[w[1]] = true end end
+        -- Far halves of other zones' quests above this ring's Band (zone-rings 25) wait the same way.
+        for _, q in ipairs(type(ring.farWaiting) == 'table' and ring.farWaiting or {}) do ring._waits[q] = true end
     end
     return ring._waits[q] == true
+end
+-- The ring that carries a zone's Petals when the zone has no Hub for the faction (zone-rings 25, decision 2b: Horde
+-- Alterac's are Tarren Mill's, on the Hillsbrad ring), else the zone itself.
+function R.HostMap(mapID)
+    local all = rings()
+    local ring = all and mapID and all[mapID]
+    return type(ring) == 'table' and ring.host or mapID
 end
 -- The Completionist journey on a ring (ticket 09): GF's planner walks the ring of the zone the player stands in (gray
 -- quests kept, the ring left only when its quests are done); elsewhere Completionist keeps its world-wide order.
 function R.Completionist(s)
     s = s or E.state
     local pos = type(s) == 'table' and s.position
-    return E.db ~= nil and E.db.journey == 'Completionist' and not E.db.questPlanOff and type(pos) == 'table' and R.Has(pos.mapID)
+    return E.db ~= nil and E.db.journey == 'Completionist' and not E.db.questPlanOff and type(pos) == 'table' and R.Has(R.HostMap(pos.mapID))
 end
 local function yards(a, b)
     local p, q = P.World(a), P.World(b)
@@ -80,7 +89,7 @@ local function places(mapID, ring)
         list[#list + 1] = {hub = hi, loc = h._spot}
         for pi, petal in ipairs(h.petals or {}) do
             for si, st in ipairs(petal.stops or {}) do
-                st._spot = st._spot or spot(mapID, st.x, st.y)
+                st._spot = st._spot or spot(st.m or mapID, st.x, st.y)   -- m: a Stop on another zone's map (zone-rings 25)
                 list[#list + 1] = {hub = hi, petal = pi, stop = si, loc = st._spot, work = st.work}
             end
         end
@@ -432,7 +441,7 @@ function R.Within(journey, s)
     -- A Holiday's trip spans the world: its quests are the trip under way wherever they are (holiday rings ticket 05).
     local first = journey and journey.lock and journey.lock.plan and journey.lock.plan.blocks[1]
     if first and first.holiday then return true end
-    return journey ~= nil and journey.ring ~= nil and type(s) == 'table' and type(s.position) == 'table' and s.position.mapID == journey.ring
+    return journey ~= nil and journey.ring ~= nil and type(s) == 'table' and type(s.position) == 'table' and R.HostMap(s.position.mapID) == journey.ring
 end
 -- Before a plan from scratch: where on the ring to start (R.Route reads R.from). A new session in the ring's zone
 -- resumes the Petal under way; any other plan from scratch, except at a Hub, rejoins at the nearest Stop going the
@@ -478,7 +487,8 @@ function R.Current(blocks, s)
     end
     local saved = E.db and E.db.ringPlace
     local here = type(s) == 'table' and type(s.position) == 'table' and s.position.mapID or nil
-    return find(here) or find(type(saved) == 'table' and saved.map or nil)
+    -- Standing in a zone whose Petals another ring carries (Alterac, zone-rings 25) counts as that ring.
+    return find(here) or find(here and R.HostMap(here)) or find(type(saved) == 'table' and saved.map or nil)
 end
 -- Stage 2's refit on a ring: a step new to the plan (a quest picked up, a hand-in now ready) joins the Petal and Stop
 -- where its work is, in the Petal's order; the steps already listed keep their places. A hand-in at the Hub of the
@@ -489,8 +499,8 @@ function R.Place(blocks, st)
     if R.PlaceClass(blocks, st) then return true end
     if R.PlaceBridge(blocks, st, E.state) then return true end
     if R.Waits(loc.mapID, st.row.quest) then return false end
-    local model
-    for _, b in ipairs(blocks) do if b.ringData and b.mapID == loc.mapID then model = b break end end
+    local home, model = R.RingOf(st.row, loc), nil
+    for _, b in ipairs(blocks) do if b.ringData and b.mapID == home then model = b break end end
     if not model then return false end
     local ring, w = model.ringData, model.ringWalk
     local p = placeOf(st.row, loc, places(model.mapID, ring), ring)
@@ -563,12 +573,56 @@ local function questSet(mapID)
     ring._quests = set
     return set
 end
+-- The ring a step belongs to (zone-rings 25): the ring of its zone (or the ring carrying that zone's Petals) when that
+-- ring lists the quest; else the ring that lists this step's action where it is done (a hand-in to a giver filed on
+-- one zone's map who stands in the next zone, like Grazle on the Felwood border, within NEAR_YARDS; objectives within
+-- WORK_YARDS); else its zone. A quest waiting on its zone's ring stays with its zone.
+local NEAR_YARDS, WORK_YARDS = 150, 400
+local function lists(ring, p, q, action)
+    if p.stop then return stopHas(p.work, q, action) end
+    local h = ring.hubs[p.hub]
+    return action == 'pickup' and has(h.pickup, q) or action == 'turnin' and has(h.turnin, q) or not action and stopHas(h.work, q)
+end
+function R.RingOf(row, loc)
+    local map = type(loc) == 'table' and loc.mapID
+    if not map then return nil end
+    local home = R.HostMap(map)
+    local q = type(row) == 'table' and row.quest
+    if type(q) ~= 'number' or R.Waits(map, q) then return home end
+    local set = questSet(home)
+    if set and set[q] then return home end
+    local action, all, best, bestD = ACTION[row.kind], rings(), nil, nil
+    local reach = action and NEAR_YARDS or WORK_YARDS
+    for m, ring in pairs(all or {}) do
+        local other = m ~= home and questSet(m)
+        if other and other[q] then
+            for _, p in ipairs(places(m, ring)) do
+                local d = lists(ring, p, q, action) and yards(loc, p.loc)
+                if d and d <= reach and (not bestD or d < bestD or d == bestD and m < best) then best, bestD = m, d end
+            end
+        end
+    end
+    return best or home
+end
+-- Whether a ring holds a quest's pickup (at a Hub, or a Stop on its own map).
+function R.PicksUp(mapID, q)
+    local all = rings()
+    local ring = all and all[mapID]
+    if not (ring and R.Has(mapID)) then return false end
+    for _, h in ipairs(ring.hubs) do
+        if has(h.pickup, q) or stopHas(h.work, q, 'pickup') then return true end
+        for _, petal in ipairs(h.petals or {}) do
+            for _, st in ipairs(petal.stops or {}) do if not st.m and stopHas(st.work, q, 'pickup') then return true end end
+        end
+    end
+    return false
+end
 -- A quest step the ring owns (ticket zone-rings 21): its quest is picked up, handed in or worked on the ring of the zone
 -- the step is in (not its Waiting list). The ring alone orders such a step: the old "a few steps away, do it now" rules
 -- (Main.lua: localQuestPickup, localQuestTurnIn, starterTurnIn, localCampIntro) don't lift it above the ring.
 function R.Holds(row)
     local d = type(row) == 'table' and type(row.quest) == 'number' and row.destination
-    local set = type(d) == 'table' and questSet(d.mapID)
+    local set = type(d) == 'table' and questSet(R.RingOf(row, d))
     return set and set[row.quest] == true or false
 end
 -- The ring's quests have mostly gone gray: of the player's quests on the ring, more than half left the steps as
@@ -677,8 +731,23 @@ function R.BridgeHub(row, loc, s)
         b.zones[key] = b.zones[key] or {key = key, label = own.label, mapID = loc.mapID}
         return b.zones[key]
     end
-    if row.kind == 'turnin' and R.Has(loc.mapID) and not questSet(loc.mapID)[q] then
-        for _, hub in ipairs(b.list) do if not hub.capital and inTown(hub, loc) then return hub end end
+    -- Another zone's quest handed in at a bridge Hub that is also a Hub of a Zone ring (zone-rings 25, decision 3a): one
+    -- of that ring's Hub steps while the player is on that ring (or the ring lists none of it); a bridge step when the
+    -- player is elsewhere. A quest the ring picks up is never a bridge step.
+    if row.kind == 'turnin' and R.Has(R.HostMap(loc.mapID)) then
+        local home = R.RingOf(row, loc)
+        local set = questSet(home)
+        local pos = type(s) == 'table' and type(s.position) == 'table' and s.position.mapID
+        local onIt = set and set[q] and (home == (pos and R.HostMap(pos)) or P.journey and P.journey.ring == home)
+        if not (onIt or set and set[q] and R.PicksUp(home, q)) then
+            for _, hub in ipairs(b.list) do if not hub.capital and inTown(hub, loc) then return hub end end
+        end
+        return nil
+    end
+    -- A ring quest handed in inside a capital (no ring there): an errand for the next pass through that capital, its
+    -- bridge Hub (zone-rings 25).
+    if row.kind == 'turnin' then
+        for _, hub in ipairs(b.list) do if hub.capital and hub.mapID == loc.mapID then return hub end end
     end
 end
 -- Bridge quests in a town a trip already passes through go on that trip (QuestPlan's P.Build, before routing): the
