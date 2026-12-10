@@ -22,6 +22,15 @@
 -- for the next trip. The route finishes the whole goal soonest, counting the ride from the Hub and back.
 -- Behind pace (crafting plan ticket 07; owner's grilling 2026-12-08): a crafting profession behind its Profession pace
 -- calls the trip for its next path reagents too (G.BehindNeeds); reagents no route serves get one note (G.NoteRows).
+-- When and where (farm routes ticket 20; owner's decisions 2026-12-09, after a trip sent an Arathi player to Duskwood):
+-- - A trip starts only at a Hub of the ring under way, as a round wraps up there; never at another ring's Hub passed on
+--   the way (a flight path).
+-- - Its route starts within RIDE_YARDS (about two minutes mounted) of the Hub or of the round's last Stop. A supplies
+--   trip takes the most wanted items per hour counting the ride; what the route lacks waits for a later trip.
+-- - Beyond what the player tracks, it asks for about SESSION_SECONDS of farming (one Crafting session), not the whole
+--   way to pace.
+-- - A trip not taken (its route not reached) is dropped once the player is on another ring; a fresh one comes at the
+--   next break.
 local _, ns = ...
 local P, E, R = ns.QuestPlan, ns.Forever, ns.RingPlan
 if not (P and E and R) then return end
@@ -36,8 +45,13 @@ local KINDS = {Herbalism = 'herb', Mining = 'ore'}
 local ORDER = {'Herbalism', 'Mining'}
 local SHARE, MIN_NODES, MIN_GAP = 0.75, 20, 25
 local ORANGE, YELLOW, YELLOW_RATE = 25, 50, 0.5
-local SHORTLIST, ARRIVE_YARDS, BASE_CAP = 6, 150, 75
+local ARRIVE_YARDS, BASE_CAP = 150, 75
 local SKILL_LINE = {Herbalism = 182, Mining = 186}
+-- Farm-routes 20 (owner, 2026-12-09): a route starts within RIDE_YARDS of where the round ends (about two minutes
+-- mounted: from NW Arathi by Thoradin's Wall over into Hillsbrad); beyond what the player tracks, a trip asks for about
+-- SESSION_SECONDS of farming on its route.
+local RIDE_YARDS, SESSION_SECONDS = 1400, 1800
+G.RIDE_YARDS, G.SESSION_SECONDS = RIDE_YARDS, SESSION_SECONDS
 local RANK_NAME = {[150] = 'Journeyman', [225] = 'Expert', [300] = 'Artisan'}
 -- The trainers who teach Artisan (300): the Superior Herbalists and Pikkle in Gadgetzan. Junior and Apprentice trainers
 -- teach up to Journeyman (150), the others up to Expert (225).
@@ -163,8 +177,9 @@ local function simulate(route, skills, rank, goal)
     end
     return seconds, r
 end
--- Where a route's loop starts nearest `from`, from its packed geometry; nil when it can't be read.
-local function entry(route, from)
+-- Where a route's loop starts nearest one of the spots `refs`, from its packed geometry: the point, its distance and
+-- that spot; nil when it can't be read.
+local function entry(route, refs)
     local runtime = GrindingForeverRouteRuntime
     if not (runtime and runtime.ResolveRoute) then return nil end
     local was = runtime.GetActiveZoneID and runtime.GetActiveZoneID()
@@ -172,16 +187,23 @@ local function entry(route, from)
     if was and was ~= route.zone_id then pcall(runtime.ActivateZone, was)
     elseif not was and runtime.ClearActiveZone then runtime.ClearActiveZone() end
     if not (ok and type(points) == 'table' and points[1]) then return nil end
-    local best, bestD
+    local best, bestD, bestRef
     for _, p in ipairs(points) do
         local at = spot(route.zone_id, p[1], p[2])
-        local d = yards(from, at)
-        if d and (not bestD or d < bestD) then best, bestD = at, d end
+        for _, r in ipairs(refs) do
+            local d = yards(r, at)
+            if d and (not bestD or d < bestD) then best, bestD, bestRef = at, d, r end
+        end
     end
-    return best or spot(route.zone_id, points[1][1], points[1][2])
+    return best, bestD, bestRef
 end
+-- A skill trip: the most skill, then the player's tracked supplies, the other short ones, those riding along, the
+-- soonest. A supplies trip (farm-routes 20): the player's tracked supplies, then the most items per hour counting the
+-- ride, never "covers every item" (what a route lacks waits for a later trip).
 local function better(a, b)
     if a.reach ~= b.reach then return a.reach > b.reach end
+    if a.mine ~= b.mine then return a.mine > b.mine end
+    if a.rate and b.rate and a.rate ~= b.rate then return a.rate > b.rate end
     if a.tracked ~= b.tracked then return a.tracked > b.tracked end
     if a.covered ~= b.covered then return a.covered > b.covered end
     if a.seconds ~= b.seconds then return a.seconds < b.seconds end
@@ -287,7 +309,7 @@ local function wantedList(tracked, path, calling)
     for id in pairs(seen) do
         local t, p, have = tracked[id] or 0, path[id] or 0, count(id)
         if t + p > have then
-            list[#list + 1] = {item = id, tracked = t, path = p, missing = t + p - have,
+            list[#list + 1] = {item = id, tracked = t, path = p, missing = t + p - have, have = have,
                 short = t > have or (calling[id] or 0) > have}
         end
     end
@@ -502,40 +524,65 @@ function G.BehindNeeds(s)
     end
     return needs, notes
 end
--- Seconds to collect the wanted items one route gives, and what it covers: seconds, tracked items, other items, items.
+-- Seconds to collect what one route gives of the wanted items, and what it covers: seconds, short items, items the
+-- player tracks, other items, the items with the amount this trip asks of each, and those amounts in all. The trip asks
+-- what the player tracks, plus about SESSION_SECONDS of farming of the rest (farm-routes 20, owner's decision 2: a trip
+-- GF starts on its own is one Crafting session's worth, not the whole way to pace).
 local function supplyTime(route, wanted, s)
-    local items, extra, tracked, covered = {}, 0, 0, 0
+    local items, extra, tracked, mine, covered = {}, 0, 0, 0, 0
     for _, w in ipairs(wanted) do
         local y = route.yields[w.item]
         if y and y[1] > 0 and y[2] >= SUPPLY_SPAWNS and collects(s, route, w.item) then
             items[#items + 1] = w
             extra = extra + (y[3] or 0)
             if w.short then tracked = tracked + 1 else covered = covered + 1 end
+            if (w.tracked or 0) > (w.have or 0) then mine = mine + 1 end
         end
     end
     if not items[1] then return nil end
-    local cycle, worst = max(route.lap_seconds + extra, route.respawn_seconds), 0
-    for _, w in ipairs(items) do worst = max(worst, w.missing * cycle / route.yields[w.item][1]) end
-    return worst, tracked, covered, items
+    local cycle, worst, total, asked = max(route.lap_seconds + extra, route.respawn_seconds), 0, 0, {}
+    for _, w in ipairs(items) do
+        local per, t, have = route.yields[w.item][1], w.tracked or 0, w.have or 0
+        local need = min(w.missing, max(t - have, floor(per * SESSION_SECONDS / cycle), 1))
+        asked[#asked + 1] = {item = w.item, tracked = t, path = max(0, min(w.path or 0, have + need - t))}
+        worst = max(worst, need * cycle / per)
+        total = total + need
+    end
+    return worst, tracked, mine, covered, asked, total
 end
 
+-- How far the zone `zone`'s map lies from the spot `at` (0 inside it), in yards; huge on another continent.
+local function zoneGap(zone, at)
+    local lo, hi, p = P.World(spot(zone, 0, 0)), P.World(spot(zone, 100, 100)), P.World(at)
+    if not (lo and hi and p and lo[1] == p[1] and hi[1] == p[1]) then return huge end
+    local function gap(v, a, b)
+        local l, h = min(a, b), max(a, b)
+        return v < l and l - v or v > h and v - h or 0
+    end
+    local d2, d3 = gap(p[2], lo[2], hi[2]), gap(p[3], lo[3], hi[3])
+    return (d2 * d2 + d3 * d3) ^ 0.5
+end
 -- The best route for a need, from the Hub `from`: {zone, route, name, kind, start, reach, seconds, items}, or nil.
 -- `kind` (Herbalism, Mining) with rank and goal: a skill trip on that kind's routes; nil: a supplies trip on any route
--- giving a tracked supply still short. `wanted` (wantedList): the supplies that join.
+-- giving a tracked supply still short. `wanted` (wantedList): the supplies that join. Only routes whose loop starts
+-- within RIDE_YARDS of the Hub or of `around` (where the round ended) count, and the ride is from the nearer of the two
+-- (farm-routes 20, owner's decision 1: never a route far from where the round ends, Duskwood from Arathi).
 local routeMemo, routeMemoSize = {}, 0
-function G.BestRoute(kind, rank, goal, from, s, wanted)
+function G.BestRoute(kind, rank, goal, from, s, wanted, around)
     local cards, lookup = cardsData(), ns.FarmRoutes
     if not (cards and lookup and lookup.Decode and P.World(from)) then return nil end
     wanted = wanted or NONE
+    local refs = {from}
+    if type(around) == 'table' and P.World(around) then refs[2] = around end
     local level = tonumber(s.level) or 1
     local sig = {}
     for _, w in ipairs(wanted) do sig[#sig + 1] = format('%d:%d:%s', w.item, w.missing, w.short and 1 or 0) end
     for _, k in ipairs({'Herbalism', 'Mining', 'Skinning', 'Fishing'}) do sig[#sig + 1] = tostring(rankOf(s, k) or 0) end
-    local key = format('%s:%d:%d:%d:%d:%.1f:%.1f:%s:%s', tostring(kind), rank or 0, goal or 0, level, from.mapID, from.x or 0,
-        from.y or 0, tostring(P.flightStamp), table.concat(sig, ','))
+    for _, r in ipairs(refs) do sig[#sig + 1] = format('%d:%.1f:%.1f', r.mapID, r.x or 0, r.y or 0) end
+    local key = format('%s:%d:%d:%d:%s:%s', tostring(kind), rank or 0, goal or 0, level, tostring(P.flightStamp),
+        table.concat(sig, ','))
     local memo = routeMemo[key]
     if memo then return memo.value end
-    local continent = P.World(from)[1]
     local speed, faction = P.RunSpeed(s), s.faction
     local skills, want = kind and skillsOf(kind), kind and KINDS[kind]
     -- A supplies trip looks only where its tracked supplies are (FarmRouteCards' zones per item), at lines that list one.
@@ -552,10 +599,11 @@ function G.BestRoute(kind, rank, goal, from, s, wanted)
     end
     local found = {}
     for zone, text in pairs(cards.cards) do
-        local centre = spot(zone, 50, 50)
-        local w = P.World(centre)
-        if w and w[1] == continent and (not zones or zones[zone]) then
-            local ride
+        local close = false
+        if not zones or zones[zone] then
+            for _, r in ipairs(refs) do if zoneGap(zone, r) <= RIDE_YARDS then close = true break end end
+        end
+        if close then
             for line in text:gmatch('[^\n]+') do
                 local fits
                 if want then
@@ -568,32 +616,27 @@ function G.BestRoute(kind, rank, goal, from, s, wanted)
                 if route and route.min_level <= level then
                     local seconds, reach = 0, rank or 0
                     if kind then seconds, reach = simulate(route, skills, rank, goal) end
-                    local got, tracked, covered, items = supplyTime(route, wanted, s)
+                    local got, tracked, mine, covered, items, amount = supplyTime(route, wanted, s)
                     if seconds and reach >= (rank or 0) and (kind and reach > rank or not kind and tracked and tracked > 0) then
-                        ride = ride or (P.TravelSeconds(from, centre, speed, faction) or huge)
-                        local gather = max(seconds, got or 0)
-                        -- Named by place and mobs (farm-routes 19), not after the items the route was built for.
-                        found[#found + 1] = {zone = zone, route = route.route_id, name = route.trip_name or route.name,
-                            kind = route.kind,
-                            reach = reach, tracked = tracked or 0, covered = covered or 0, items = items or {},
-                            gather = gather, seconds = gather + 2 * ride, decoded = route}
+                        local start, d, ref = entry(route, refs)
+                        if start and d <= RIDE_YARDS then
+                            local ride = P.TravelSeconds(ref, start, speed, faction) or d / max(speed or 7, 1)
+                            local gather = max(seconds, got or 0)
+                            local total = gather + 2 * ride
+                            -- Named by place and mobs (farm-routes 19), not after the items the route was built for.
+                            found[#found + 1] = {zone = zone, route = route.route_id, name = route.trip_name or route.name,
+                                kind = route.kind, start = start,
+                                reach = reach, tracked = tracked or 0, mine = mine or 0, covered = covered or 0,
+                                items = items or {}, rate = not kind and (amount or 0) * 3600 / max(total, 1) or nil,
+                                gather = gather, seconds = total}
+                        end
                     end
                 end
             end
         end
     end
     sort(found, better)
-    -- The few best by the zone's middle, then each by its own nearest point of the loop.
-    local best
-    for i = 1, min(SHORTLIST, #found) do
-        local c = found[i]
-        c.start = entry(c.decoded, from)
-        if c.start then
-            c.seconds = c.gather + 2 * (P.TravelSeconds(from, c.start, speed, faction) or huge)
-            if not best or better(c, best) then best = c end
-        end
-    end
-    if best then best.decoded = nil end
+    local best = found[1]
     -- A few answers kept (a skill search and a supplies search can alternate at one Hub).
     routeMemoSize = routeMemoSize + 1
     if routeMemoSize > 8 then routeMemo, routeMemoSize = {}, 1 end
@@ -672,9 +715,25 @@ local function finish()
     P.journey, P.locked, P.cache = nil, nil, nil
     E.db.ringPlace = nil
 end
+-- The ring under way before this pass: the first ring block of the plan made last (QuestPlan's P.last); nil before any.
+local function ringUnderWay()
+    for _, b in ipairs(P.last and P.last.blocks or NONE) do if type(b) == 'table' and b.ringHub then return b end end
+end
+-- Where the round under way ends: the last Stop of its Petal, walked the way the ring goes (the ring's own data).
+local function roundEnd(b)
+    local hub = b and b.ringData and b.ringHubIndex and b.ringData.hubs and b.ringData.hubs[b.ringHubIndex]
+    local petal = hub and b.ringPetal and hub.petals and hub.petals[b.ringPetal]
+    local stops = petal and petal.stops
+    if not (stops and stops[1]) then return nil end
+    local st = (b.ringWalk and b.ringWalk.dir == -1) and stops[1] or stops[#stops]
+    return spot(b.mapID, st.x, st.y)
+end
+-- A trip starts only at a Hub of the ring under way, as a round wraps up there (farm-routes 20, owner's decision 1):
+-- never at another ring's Hub the player passes on the way (Tarren Mill's flight path, the plan on Arathi).
 local function canStart(s)
-    if R.holiday then return false end
-    return R.HubAt(s.position) ~= nil
+    if R.holiday or R.HubAt(s.position) == nil then return false end
+    local b = ringUnderWay()
+    return b == nil or b.mapID == s.position.mapID
 end
 
 -- The trip's supplies now: each {item, target}, with the tracked part following the recipes still tracked (untracking
@@ -700,16 +759,32 @@ local function newTracked(skip, recipes)
 end
 
 -- A trip saved before farm-routes 19 carries the route's own name ("Tarren Mill Lion Meat · …"): its card's trip name.
-local function tripNameOf(trip)
+-- The trip's route, decoded from its card; nil when the card is gone.
+local function tripRoute(trip)
     local cards, lookup = cardsData(), ns.FarmRoutes
     local text = cards and lookup and lookup.Decode and cards.cards[trip.zone]
     if not (text and type(trip.route) == 'number') then return nil end
     for line in text:gmatch('[^\n]+') do
-        if line:find('^' .. trip.route .. ';') then
-            local route = lookup.Decode(trip.zone, line)
-            return route and route.trip_name
-        end
+        if line:find('^' .. trip.route .. ';') then return lookup.Decode(trip.zone, line) end
     end
+end
+-- A trip saved before farm-routes 19 carries the route's own name ("Tarren Mill Lion Meat · …"): its card's trip name.
+local function tripNameOf(trip)
+    local route = tripRoute(trip)
+    return route and route.trip_name
+end
+-- Seconds of farming still ahead on the trip's route for its supplies (laps, respawn and yields from its card).
+function G.TripSeconds(trip)
+    local route = type(trip) == 'table' and tripRoute(trip)
+    if not route then return nil end
+    local list, extra = supplyTargets(trip), 0
+    for _, sp in ipairs(list) do extra = extra + ((route.yields[sp.item] or NONE)[3] or 0) end
+    local cycle, worst = max(route.lap_seconds + extra, route.respawn_seconds), 0
+    for _, sp in ipairs(list) do
+        local y = route.yields[sp.item]
+        if y and y[1] > 0 then worst = max(worst, max(0, sp.target - count(sp.item)) * cycle / y[1]) end
+    end
+    return worst
 end
 
 -- QuestPlan's P.Apply, before planning: carries the trip on, ends it, or starts one at a Hub. G.trip = the trip now.
@@ -719,6 +794,14 @@ function G.Update(s)
     if not (db and type(s) == 'table' and type(s.position) == 'table') then return end
     db.planGather = nil                                   -- the old "Gather on this trip" goal (removed with ticket 13)
     local trip = db.gatheringTrip
+    -- A trip not taken is dropped once the player is on another ring (farm-routes 20, owner's decision 3): a fresh one
+    -- is offered at the next break, from there. One under way (its route reached) carries on.
+    local here = s.position.mapID
+    if type(trip) == 'table' and not trip.arrived and here ~= trip.map and here ~= trip.zone and R.Has(here)
+        and (yards(s.position, trip.start) or huge) > ARRIVE_YARDS then
+        db.gatheringTrip, trip = nil, nil
+        marks()
+    end
     if type(trip) == 'table' then
         local rank = trip.kind and rankOf(s, trip.kind)
         local done, skip = marks()
@@ -741,7 +824,6 @@ function G.Update(s)
         return
     end
     if not canStart(s) then return end
-    local here = s.position.mapID
     local need = G.Need(s, here)
     local skip = need and db.gatheringSkip and db.gatheringSkip[need.kind]
     if type(skip) == 'table' then
@@ -769,13 +851,14 @@ function G.Update(s)
     local hubName, from = R.HubAt(s.position), nil
     for _, h in ipairs(ringHubs(here)) do if h.name == hubName then from = spot(here, h.x, h.y, h.name) end end
     from = from or spot(here, s.position.x, s.position.y)
+    local around = roundEnd(ringUnderWay())
     local route
     if need then
-        route = G.BestRoute(need.kind, need.rank, need.goal, from, s, wanted)
+        route = G.BestRoute(need.kind, need.rank, need.goal, from, s, wanted, around)
         if route and min(route.reach, need.goal) - need.rank < MIN_GAP then route = nil end
         if not route then need = nil end
     end
-    if not need and short then route = G.BestRoute(nil, nil, nil, from, s, wanted) end
+    if not need and short then route = G.BestRoute(nil, nil, nil, from, s, wanted, around) end
     if not route then return end
     local back = backHub(here, route.start)
     if not back then return end
