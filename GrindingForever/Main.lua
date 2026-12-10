@@ -5532,20 +5532,35 @@ for quest,q in pairs(D.quests)do
  for _,start in ipairs(q.starts or {})do
   if byLibrarian and start.kind=='item' and wanted[start.id] then Q.handInItems[quest]=start.id end
  end
+ -- Some books have no item starter in the data, only the librarians and the object where the book lies (ticket
+ -- zone-rings 22, A Ludite's Guide to Caring for Your Demonic Pet): a librarian's quest asking for one item, once, is
+ -- a book as well. Asking for no item or for several (Friend of the Library, A Lesson in Literacy), it stays a quest.
+ local objectives=q.objectives or {}
+ local only=#objectives==1 and objectives[1]
+ if byLibrarian and not Q.handInItems[quest] and only and only.kind=='item' and (only.n or 1)==1 and type(only.target)=='number' then
+  Q.handInItems[quest]=only.target
+ end
 end
 function Q.HandInItem(id)return Q.handInItems[id]end
 for quest,q in pairs(D.quests)do
  local direct,contacts,hasItem={},{},false
+ local book=Q.handInItems[quest]
  for _,start in ipairs(q.starts or {})do
   if start.kind=='item' and type(start.id)=='number'then
    hasItem=true
    local quests=starterItems[start.id] or {}
    starterItems[start.id]=quests
    quests[#quests+1]=quest
-  else
+  elseif not book or start.kind=='npc' and librarians[start.id] then -- a book is taken to a librarian, never to its object
    direct[#direct+1]=start
    contacts[start.kind..':'..start.id]=true
   end
+ end
+ if book and not hasItem then
+  hasItem=true
+  local quests=starterItems[book] or {}
+  starterItems[book]=quests
+  quests[#quests+1]=quest
  end
  if hasItem then itemQuestStarts[quest]={direct=direct,contacts=contacts}end
 end
