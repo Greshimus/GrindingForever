@@ -7,16 +7,17 @@
 -- - A buff already on the player hides the turn-ins that give it (Songflower Serenade, Agamaggan's buffs).
 -- - Never its own row, never a reason to leave or reorder the ring: it only reads the plan (RingPlan.Now).
 local _, ns = ...
-local E, W, D = ns.Forever, ns.WaysideNodes, ns.RepeatableData
+local E, W, D, V = ns.Forever, ns.WaysideNodes, ns.RepeatableData, ns.QuestValue
 if not (E and W and D and W.Along) then return end
 
 local floor, sqrt, format = math.floor, math.sqrt, string.format
-local pairs, ipairs, type, sort, concat = pairs, ipairs, type, table.sort, table.concat
+local pairs, ipairs, type, sort, concat, unpack = pairs, ipairs, type, table.sort, table.concat, unpack
+local setmetatable, rawget, rawset = setmetatable, rawget, rawset
 
 local T = {}
 ns.TurnInErrands = T
--- REACH: yards off the way to the Stop, as Wayside nodes. HUB_REACH: yards from the player while in a Hub, the size
--- of a Hub (RingPlan's HUB_YARDS), so a turn-in anywhere in camp counts.
+-- REACH: yards off the way to the Stop, as Wayside nodes. HUB_REACH: yards from the Hub's centre while the player is
+-- in that Hub, the size of a Hub (RingPlan's HUB_YARDS), so a turn-in anywhere in camp counts and none outside it.
 local REACH, HUB_REACH = 60, 120
 -- The kinds this errand offers now; reputation and currency need Wanted rewards first (ticket 05).
 local KINDS = {buff = true, experience = true}
@@ -69,35 +70,29 @@ local function fits(q, s)
     return true
 end
 
-local function money(copper)
-    local g, s, c = floor(copper / 10000), floor(copper / 100) % 100, copper % 100
-    local out = {}
-    if g > 0 then out[#out + 1] = g .. 'g' end
-    if s > 0 then out[#out + 1] = s .. 's' end
-    if c > 0 then out[#out + 1] = c .. 'c' end
-    return concat(out, ' ')
-end
 -- What the turn-in pays, in a few words: the buff, or the XP and money.
 local function reward(q)
     if q.kind == 'buff' then return q.buff end
     local parts = {}
     if num(q.xp) and q.xp > 0 then parts[#parts + 1] = q.xp .. ' XP' end
-    if num(q.money) and q.money > 0 then parts[#parts + 1] = money(q.money) end
+    if num(q.money) and q.money > 0 and V then parts[#parts + 1] = V.Money(q.money) end
     return concat(parts, ' and ')
 end
 
--- Where the turn-in lies from the player: its yards east and south if in reach, else nil.
-local function reach(s, to, spot, w, h)
+-- Where the turn-in lies from the player (yards east and south) when it is in reach: in the Hub the player stands in
+-- (hub = that Hub's centre), or along the way to the Stop. Nil when out of reach.
+local function offsetInReach(s, hub, to, spot, w, h)
     local pos = s.position
-    if s.hub then
-        local dx, dy = W.YardsTo(pos, spot.x, spot.y, w, h)
-        if dx * dx + dy * dy <= HUB_REACH * HUB_REACH then return dx, dy end
+    if hub then
+        local hx, hy = W.YardsTo(hub, spot.x, spot.y, w, h)
+        if hx * hx + hy * hy <= HUB_REACH * HUB_REACH then return W.YardsTo(pos, spot.x, spot.y, w, h) end
     end
     if to and to.mapID == pos.mapID and num(to.x) and num(to.y) then return W.Along(pos, to, spot.x, spot.y, w, h, REACH) end
 end
 
 -- ---------------------------------------------------------------- the errand under the current step
 -- s: the character (position {mapID, x, y} in map percent, faction, level, class, hub = the Hub's name while in one,
+-- measured from the ring's Hub (RingPlan.Now's anchor),
 -- buffs[name] = true, count(itemID) = how many are in the bags); step: the current step (id, destination); facing:
 -- radians or nil. Returns {name, mapID, x, y, yards, side, rewards = {...}, more} for the nearest turn-in, or nil.
 function T.Find(s, step, facing)
@@ -109,11 +104,15 @@ function T.Find(s, step, facing)
     if not list then return end
     local w, h = W.MapSize(pos.mapID)
     if not w then return end
+    -- The Hub counts only while the player stands in it and it is the ring's Hub on this map.
+    local anchor = ring.anchor
+    local hub = s.hub and type(anchor) == 'table' and anchor.mapID == pos.mapID and num(anchor.x) and num(anchor.y)
+        and anchor or nil
     local spots, found = {}, {}
     for _, entry in ipairs(list) do
         local spot = entry.spot
         if num(spot.x) and num(spot.y) and fits(entry.q, s) then
-            local dx, dy = reach(s, step.destination, spot, w, h)
+            local dx, dy = offsetInReach(s, hub, step.destination, spot, w, h)
             if dx then
                 local key = format('%s:%.2f:%.2f', spot.name, spot.x, spot.y)
                 local hit = spots[key]

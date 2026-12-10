@@ -136,12 +136,12 @@ function W.Find(s, step, facing, now)
     return best
 end
 
--- The line under the current step: "Peacebloom, 40 yd to your left (+2 more nearby)".
 -- "Peacebloom, 40 yd to your left": the name, the distance rounded to 5 yards, and the side.
 function W.Where(hit)
     local yards = max(5, floor(hit.yards / 5 + 0.5) * 5)
     return format('%s, %d yd%s', hit.name, yards, hit.side and (' ' .. hit.side) or '')
 end
+-- The line under the current step: "Peacebloom, 40 yd to your left (+2 more nearby)".
 function W.Text(hit)
     if not hit then return nil end
     local text = W.Where(hit)
