@@ -1,7 +1,9 @@
 -- Auction prices GF saves for itself (skillup-chance ticket 03). GF never assumes another addon: it notes the lowest
 -- unit buyout of every item the player looks at in the auction house (item searches give the stack size; the
 -- browse list's lowest price can be a whole stack's, so it is not used), and a "Scan profession prices" button on the auction house
--- searches every reagent and crafted item of every profession on every character the player has logged in with GF.
+-- searches the reagents and crafted items GF uses for the player's characters on this realm: recipes a character knows,
+-- or can learn up to its skill cap and that still give skill-ups, crafted items in the bags, and the writs (crafting
+-- plan ticket 14; it was every recipe from 1 to 300). An item with no listings is skipped for 3 days.
 -- Prices are shared by all the player's characters on the same realm and faction (account-wide save); a scan cut
 -- short by closing the auction house picks up where it stopped. While Auctionator or TradeSkillMaster is loaded,
 -- GF steps aside: no button, no saving, and GF's price readers use that addon's prices instead.
@@ -14,7 +16,7 @@ local A = {}
 ns.AuctionPrices = A
 
 -- An item nobody is selling may get no answer at all, so the wait for one is short.
-local MAX_PRICES, WAIT_SECONDS, TICK = 4000, 1.5, 0.25
+local MAX_PRICES, WAIT_SECONDS, TICK, EMPTY_DAYS = 4000, 1.5, 0.25, 3
 local account
 
 local function call(fn, ...)
@@ -42,6 +44,7 @@ function A.Account()
         account.characters = type(account.characters) == 'table' and account.characters or {}
         account.prices = type(account.prices) == 'table' and account.prices or {}
         account.scans = type(account.scans) == 'table' and account.scans or {}
+        account.empty = type(account.empty) == 'table' and account.empty or {}
     end
     return account
 end
@@ -51,6 +54,18 @@ function A.Prices()
     if type(a.prices[key]) ~= 'table' then a.prices[key] = {} end
     return a.prices[key]
 end
+
+-- Items whose last search found no listings, by realm and faction: {[itemID] = time searched}.
+local function emptyItems()
+    local a, key = A.Account(), A.Key()
+    if type(a.empty[key]) ~= 'table' then a.empty[key] = {} end
+    return a.empty[key]
+end
+function A.RecentlyEmpty(itemID)
+    local t = num(emptyItems()[itemID])
+    return t ~= nil and (call(time) or 0) - t < EMPTY_DAYS * 86400
+end
+local function noteEmpty(itemID) if num(itemID) then emptyItems()[itemID] = call(time) or 0 end end
 
 local function trim(prices)
     local count, oldest, oldestT = 0, nil, nil
@@ -66,6 +81,7 @@ function A.Record(itemID, unit)
     local prices = A.Prices()
     local fresh = prices[itemID] == nil
     prices[itemID] = {p = math.floor(unit + 0.5), t = call(time) or 0}
+    emptyItems()[itemID] = nil
     if fresh then trim(prices) end
     local plan = ns.QuestPlan
     if plan then plan.priceStamp, plan.cache, plan.road = (plan.priceStamp or 0) + 1, nil, nil end
@@ -98,41 +114,92 @@ function A.RecordCharacter()
         local skill = skills[profession]
         if type(skill) == 'table' and num(skill.rank) then professions[profession] = {rank = skill.rank, cap = skill.cap} end
     end
+    -- The recipes this character knows, so a scan on another character still covers them.
+    local known = {}
+    local isKnown = E and E.Known
+    if type(isKnown) == 'function' then
+        for id, recipe in pairs(type(E.recipes) == 'table' and E.recipes or {}) do
+            if type(recipe) == 'table' and professions[recipe.profession] and isKnown(recipe) == true then known[id] = true end
+        end
+    end
     local realms = A.Account().characters
     realms[realm()] = type(realms[realm()]) == 'table' and realms[realm()] or {}
-    realms[realm()][name] = {faction = faction(), professions = professions}
+    realms[realm()][name] = {faction = faction(), professions = professions, known = known}
 end
 
 -- ---------------------------------------------------------------- what a scan covers
--- Every reagent and crafted item of the professions any of the player's characters on this realm has, plus the
--- Craftsman's Writs once any of them has a profession.
+-- What GF uses for the player's characters on this realm (crafting plan ticket 14):
+-- * a recipe a character knows (Worth buying prices any known recipe), whatever its skill;
+-- * a recipe it can learn up to its skill cap that isn't gray at its rank (the skill-up path prices those);
+-- * a crafted item of those professions in the bags (the Auction list prices it), without its reagents;
+-- * the Craftsman's Writs once any character has a profession.
+-- A character saved before skill caps were remembered keeps every recipe of its professions.
+local function inScope(character, profession, id, required)
+    local skill = type(character.professions) == 'table' and character.professions[profession]
+    if type(skill) ~= 'table' then return false end
+    if character.live then
+        local recipe = E and type(E.recipes) == 'table' and E.recipes[id]
+        if recipe and type(E.Known) == 'function' and E.Known(recipe) == true then return true end
+    elseif type(character.known) == 'table' and character.known[id] then return true end
+    local cap, rank = num(skill.cap), num(skill.rank) or 0
+    if not cap then return true end
+    if (num(required) or 1) > cap then return false end
+    local progression = ns.ProfessionProgression
+    local threshold = progression and progression.Thresholds and call(progression.Thresholds, id)
+    local gray = type(threshold) == 'table' and num(threshold.gray)
+    return not gray or gray > rank
+end
+local function bagCount(id)
+    local count = (C_Item and C_Item.GetItemCount) or GetItemCount
+    return num(call(count, id)) or 0
+end
 function A.ScanItems()
-    local wanted = {}
-    for _, character in pairs(A.Account().characters[realm()] or {}) do
-        for profession in pairs(type(character) == 'table' and type(character.professions) == 'table' and character.professions or {}) do
-            wanted[profession] = true
+    local characters, me = {}, call(UnitName, 'player')
+    for name, character in pairs(A.Account().characters[realm()] or {}) do
+        if type(character) == 'table' and type(character.professions) == 'table' and next(character.professions) then
+            characters[#characters + 1] = {professions = character.professions, known = character.known, live = name == me}
         end
+    end
+    local function wanted(profession, id, required)
+        for _, character in ipairs(characters) do
+            if inScope(character, profession, id, required) then return true end
+        end
+        return false
+    end
+    local function anyHas(profession)
+        for _, character in ipairs(characters) do if character.professions[profession] then return true end end
+        return false
     end
     local items, seen = {}, {}
     local function add(id) id = num(id) if id and not seen[id] then seen[id] = true; items[#items + 1] = id end end
+    local inBags = {}
+    local function product(id) id = num(id) if id and inBags[id] == nil then inBags[id] = bagCount(id) > 0 end; if id and inBags[id] then add(id) end end
     local facts = ns.RecipeSourceFacts
     local ingredients = facts and facts.ingredients or {}
     for _, row in ipairs(facts and facts.recipes or {}) do
         local profession = facts.professions[row[1]]
-        if wanted[profession] then
-            add(row[6])
-            for _, entry in ipairs(ingredients[row[2]] or {}) do add(entry[1]) end
+        if profession and anyHas(profession) then
+            if wanted(profession, row[2], row[4]) then
+                add(row[6])
+                for _, entry in ipairs(ingredients[row[2]] or {}) do add(entry[1]) end
+            else
+                product(row[6])
+            end
         end
     end
     for id, recipe in pairs(E and E.recipes or {}) do
-        if type(recipe) == 'table' and wanted[recipe.profession] then
-            add(recipe.productID)
-            for item in pairs(type(recipe.reagents) == 'table' and recipe.reagents or {}) do add(item) end
-            for _, entry in ipairs(ingredients[id] or {}) do add(entry[1]) end
+        if type(recipe) == 'table' and recipe.profession and anyHas(recipe.profession) then
+            if wanted(recipe.profession, id, recipe.requiredSkill) then
+                add(recipe.productID)
+                for item in pairs(type(recipe.reagents) == 'table' and recipe.reagents or {}) do add(item) end
+                for _, entry in ipairs(ingredients[id] or {}) do add(entry[1]) end
+            else
+                product(recipe.productID)
+            end
         end
     end
     -- Craftsman's Writs and the crafted items they ask for, for the Farming tab's Writs section (repeatables 09).
-    if next(wanted) and ns.Writs and ns.Writs.ScanItems then
+    if #characters > 0 and ns.Writs and ns.Writs.ScanItems then
         for _, id in ipairs(ns.Writs.ScanItems()) do add(id) end
     end
     table.sort(items)
@@ -226,12 +293,12 @@ function A.Tick(now)
     if not scan then return end
     now = now or call(GetTime) or 0
     if scan.waiting then
-        if now - scan.sentAt > WAIT_SECONDS then advance() end
+        if now - scan.sentAt > WAIT_SECONDS then noteEmpty(scan.waiting); advance() end
         return
     end
     if not ready() then return end
     local itemID = scan.items[scan.index]
-    if itemID and A.Unsellable(itemID) then advance() return end
+    if itemID and (A.Unsellable(itemID) or A.RecentlyEmpty(itemID)) then advance() return end
     local house = C_AuctionHouse
     local key = itemID and call(house.MakeItemKey, itemID)
     if not key then advance() return end
@@ -244,7 +311,13 @@ function A.StartScan()
     A.RecordCharacter()
     local saved, scans, key = savedScan()
     if saved and type(saved.items) == 'table' and num(saved.index) and saved.index <= #saved.items then
-        scan = {items = saved.items, index = saved.index}
+        -- Resume with what is still to do and still wanted (a scan saved before ticket 14 held every recipe).
+        local todo, items = {}, {}
+        for i = saved.index, #saved.items do todo[saved.items[i]] = true end
+        for _, id in ipairs(A.ScanItems()) do if todo[id] then items[#items + 1] = id end end
+        if #items == 0 then scans[key] = nil; say('Price scan done.'); updateButton(); return false end
+        scan = {items = items, index = 1}
+        scans[key] = {items = items, index = 1}
     else
         local items = A.ScanItems()
         if #items == 0 then say('No professions to scan prices for yet.') return false end
@@ -258,7 +331,8 @@ function A.StopScan() finish(false) end
 function A.Scanning() return scan end
 
 local function onResults(itemID, unit)
-    if unit then A.Record(itemID, unit) end
+    if unit then A.Record(itemID, unit)
+    elseif scan and scan.waiting == itemID then noteEmpty(itemID) end
     if scan and scan.waiting == itemID then advance() end
 end
 
