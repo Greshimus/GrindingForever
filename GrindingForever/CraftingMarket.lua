@@ -4,8 +4,9 @@
 --   seen in the last 14 days; an unknown price never counts) or that make something really useful (a gear upgrade, a
 --   bag while a bag slot is free, leveling consumables up to about 2 levels' worth). Never for skill-ups alone.
 -- * Products: crafted items in the bags are kept (upgrades, bags for a free slot, about 2 levels' worth of
---   consumables, best first) or go on the Hub's sell errand, or on the Auction list when the auction price beats the
---   vendor. Reagents any of the character's path steps still need are never sold, even while capped.
+--   consumables, best first) or go on the Hub's sell errand, or on the Auction list when the auction price less the
+--   cut beats the vendor by at least 10% (a thinner gain isn't worth the deposit and the wait; ticket 14).
+--   Reagents any of the character's path steps still need are never sold, even while capped.
 -- Pure planning first (no game calls); the Auction House panel at the end reads the game through Main.lua's state.
 local _, ns = ...
 local M = {}
@@ -239,12 +240,12 @@ function M.Products(state)
             end
         end
     end
-    -- The rest: the auction house when its price (less the cut) beats the vendor, else the vendor.
+    -- The rest: the auction house when its price less the cut beats the vendor by 10% (ticket 14), else the vendor.
     for _, item in ipairs(items) do
         local n = left[item]
         if n and n > 0 then
             local ah, vendor = M.AuctionPrice(state, item), vendorSell(state, item)
-            if ah and ah * M.CUT > (vendor or 0) then
+            if ah and (not vendor or ah * M.CUT >= vendor * M.PROFIT) then
                 out.auction[#out.auction + 1] = {item = item, count = n, price = ah, vendor = vendor}
             elseif vendor then
                 out.sell[#out.sell + 1] = {item = item, count = n, price = vendor}
@@ -359,6 +360,8 @@ end
 local UNCOUNTED = {Cloth = true, Meat = true, Thread = true, Flux = true, Salt = true, Leather = true, Silk = true}
 local function plural(name, n)
     if n == 1 then return name end
+    local head, rest = name:match('^(.-)( of .+)$') -- Bolt of Woolen Cloth: Bolts of Woolen Cloth
+    if head and head ~= '' then return plural(head, n) .. rest end
     local last = name:match('(%a+)$') or ''
     if UNCOUNTED[last] or name:sub(-1) == 's' then return name end
     return name .. 's'
@@ -417,12 +420,12 @@ function M.Lists(state, name)
     local products = M.Products(state)
     for _, a in ipairs(products.auction) do
         auction[#auction + 1] = {item = a.item, title = format('%s \195\151%d', name(a.item), a.count),
-            price = 'about ' .. M.Coin(a.price), lines = {'each; ' .. (a.vendor and ('a vendor pays ' .. M.Coin(a.vendor)) or 'a vendor won\'t buy it')}}
+            price = 'about ' .. M.Coin(a.price), lines = {'each \194\183 ' .. (a.vendor and ('a vendor pays ' .. M.Coin(a.vendor)) or 'a vendor won\'t buy it')}}
     end
     local held
     if #products.held > 0 then
         local parts = {}
-        for _, h in ipairs(products.held) do parts[#parts + 1] = format('%d %s', h.count, name(h.item)) end
+        for _, h in ipairs(products.held) do parts[#parts + 1] = format('%d %s', h.count, plural(name(h.item), h.count)) end
         held = 'Not for sale: ' .. concat(parts, ', ') .. ' (your profession paths still need them).'
     end
     return {worth = worth, auction = auction, held = held}
@@ -432,8 +435,13 @@ end
 -- Beside the Auction House window, only while it is open. Main.lua sets M.State (a function returning the state
 -- above) and M.Name (item names). Hide closes it until the next visit; clicking a row searches for that item.
 local panel
-local W, PAD = 300, 7
-local INK, MUTED = {0.18, 0.106, 0.043}, {0.32, 0.2, 0.1}
+local W, PAD, PRICE_W, HIDE_W = 300, 7, 90, 56
+M.PANEL_WIDTH = W
+-- Dark ink on the parchment, 13 and up, so it reads at the default size (owner, ticket 14).
+local INK, MUTED = {0.16, 0.09, 0.035}, {0.26, 0.16, 0.07}
+-- BaseParchment.tga is 2048 square with the paper in its top-left 1254 pixels; its torn edges are see-through, so
+-- the panel draws the solid middle (pixels 80 to 1180) and no text sits on the game world.
+local PAPER_IN, PAPER_OUT = 80 / 2048, 1180 / 2048
 local MEDIA = 'Interface\\AddOns\\GrindingForever\\Media\\'
 local function fontString(parent, size, color)
     local f = parent:CreateFontString(nil, 'OVERLAY')
@@ -459,6 +467,7 @@ local function build()
     local paper = panel:CreateTexture(nil, 'BACKGROUND')
     paper:SetAllPoints()
     paper:SetTexture(MEDIA .. 'BaseParchment')
+    paper:SetTexCoord(PAPER_IN, PAPER_OUT, PAPER_IN, PAPER_OUT)
     panel.lines = {}
     local hide = CreateFrame('Button', nil, panel, 'UIPanelButtonTemplate')
     hide:SetSize(48, 18)
@@ -482,9 +491,11 @@ local function piece(i)
         p.band = p:CreateTexture(nil, 'ARTWORK')
         p.band:SetAllPoints()
         p.title = fontString(p, 15, INK)
-        p.price = fontString(p, 12, INK)
+        p.title:SetWordWrap(true)
+        p.price = fontString(p, 13, INK)
         p.price:SetJustifyH('RIGHT')
-        p.detail = fontString(p, 12, MUTED)
+        p.price:SetWidth(PRICE_W)
+        p.detail = fontString(p, 13, MUTED)
         p.detail:SetWidth(W - 2 * PAD)
         p.detail:SetWordWrap(true)
         p:SetScript('OnClick', function(self) if self.item then search(self.item) end end)
@@ -516,11 +527,13 @@ function M.Refresh()
         if kind == 'head' then
             p.band:SetColorTexture(0.29, 0.17, 0.08, 1)
             p.title:SetFont(MEDIA .. 'Naowh.ttf', 18, ''); p.title:SetTextColor(0.96, 0.77, 0.26)
-            p.title:SetPoint('TOPLEFT', p, 'TOPLEFT', 10, -5)
+            p.title:SetWidth(W - 2 * PAD - HIDE_W)
+            p.title:SetPoint('TOPLEFT', p, 'TOPLEFT', PAD, -5)
             h = 28
         elseif kind == 'sec' then
             p.band:SetColorTexture(0.84, 0.745, 0.57, 1)
-            p.title:SetFont(MEDIA .. 'Naowh.ttf', 13, ''); p.title:SetTextColor(INK[1], INK[2], INK[3])
+            p.title:SetFont(MEDIA .. 'Naowh.ttf', 14, ''); p.title:SetTextColor(INK[1], INK[2], INK[3])
+            p.title:SetWidth(W - 2 * PAD)
             p.title:SetPoint('TOPLEFT', p, 'TOPLEFT', PAD, -5)
             h = 24
         elseif kind == 'foot' then
@@ -531,10 +544,12 @@ function M.Refresh()
         else
             p.band:SetColorTexture(0, 0, 0, 0)
             p.title:SetFont(MEDIA .. 'Naowh.ttf', 15, ''); p.title:SetTextColor(INK[1], INK[2], INK[3])
+            -- The name wraps beside the price instead of running under it.
+            p.title:SetWidth(W - 2 * PAD - PRICE_W - 4)
             p.title:SetPoint('TOPLEFT', p, 'TOPLEFT', PAD, -4)
-            p.price:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -8, -6)
-            p.detail:SetPoint('TOPLEFT', p, 'TOPLEFT', PAD, -24)
-            h = 28 + p.detail:GetStringHeight()
+            p.price:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -PAD, -6)
+            p.detail:SetPoint('TOPLEFT', p.title, 'BOTTOMLEFT', 0, -3)
+            h = 4 + p.title:GetStringHeight() + 3 + p.detail:GetStringHeight() + 6
         end
         p:SetPoint('TOPLEFT', panel, 'TOPLEFT', 0, -y)
         p:SetSize(W, h)
