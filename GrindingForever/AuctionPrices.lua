@@ -104,7 +104,8 @@ function A.RecordCharacter()
 end
 
 -- ---------------------------------------------------------------- what a scan covers
--- Every reagent and crafted item of the professions any of the player's characters on this realm has.
+-- Every reagent and crafted item of the professions any of the player's characters on this realm has, plus the
+-- Craftsman's Writs once any of them has a profession.
 function A.ScanItems()
     local wanted = {}
     for _, character in pairs(A.Account().characters[realm()] or {}) do
@@ -129,6 +130,10 @@ function A.ScanItems()
             for item in pairs(type(recipe.reagents) == 'table' and recipe.reagents or {}) do add(item) end
             for _, entry in ipairs(ingredients[id] or {}) do add(entry[1]) end
         end
+    end
+    -- Craftsman's Writs and the crafted items they ask for, for the Farming tab's Writs section (repeatables 09).
+    if next(wanted) and ns.Writs and ns.Writs.ScanItems then
+        for _, id in ipairs(ns.Writs.ScanItems()) do add(id) end
     end
     table.sort(items)
     return items

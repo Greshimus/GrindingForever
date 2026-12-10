@@ -11136,6 +11136,22 @@ function R.Open()
   B.fishCard,B.fishTitle,B.fishBody=fishCard,fishTitle,fishBody
   B.fishPin=N.WoodButton(fishCard,"Pin on map",110,function()if B.fishShown and ns.FishingSpots then ns.FishingSpots.Pin(B.fishShown)end end)
   B.fishPin.gfFarmRole="pinFishHere"
+  -- Writs card for crafters (repeatables ticket 09): closed it shows its first line; Show lists the writs.
+  local writsCard=farmCream(f,"writsCard");writsCard:Hide()
+  local writsTitle=text(writsCard,13);writsTitle:SetJustifyH("LEFT");writsTitle:SetWordWrap(true)
+  local writsBody=text(writsCard,12);writsBody:SetJustifyH("LEFT");writsBody:SetWordWrap(true)
+  B.writsCard,B.writsTitle,B.writsBody=writsCard,writsTitle,writsBody
+  B.writsToggle=N.WoodButton(writsCard,"Show",110,function()B.writsOpen=not B.writsOpen;R.Fill()end)
+  B.writsToggle.gfFarmRole="toggleWrits"
+  -- The card's text, worked out at most every 5 seconds (the tab refills on every resize).
+  function B.WritsCard()
+   local now=read(GetTime)or 0
+   if B.writsAt and now-B.writsAt<5 then return B.writsShown end
+   local W=ns.Writs;local ok,card=false,nil
+   if W and W.Card then ok,card=pcall(W.Card)end
+   B.writsAt,B.writsShown=now,ok and type(card)=='table'and card or nil
+   return B.writsShown
+  end
   function B.FishHere(picks)
    local FS=ns.FishingSpots;if not FS then return nil end
    local skill,p=FS.FishingSkill(),read(ns.Retail.Client.PlayerPosition)
@@ -11715,6 +11731,21 @@ function R.Open()
     setFarmFont(B.fishPin.label,13,12,unit,B.fontExpansion)
     fishCard:Show();contentTop=header+cardHeight+8*unit
    else fishCard:Hide()end
+   local writs=B.WritsCard()
+   if writs then
+    local pad,toggleWidth=8*unit,110*unit
+    setFarmFont(writsTitle,13,12,unit,B.fontExpansion);setFarmFont(writsBody,12,11,unit,B.fontExpansion)
+    writsTitle:SetWidth(footerWidth-3*pad-toggleWidth);writsTitle:SetText(writs.title)
+    writsBody:SetWidth(footerWidth-2*pad);writsBody:SetText(B.writsOpen and table.concat(writs.lines,"\n")or writs.lines[1]or"")
+    local titleHeight=math.max(25*unit,writsTitle:GetStringHeight()+3*unit);local bodyHeight=writsBody:GetStringHeight()+3*unit
+    local cardHeight=pad+titleHeight+4*unit+bodyHeight+pad
+    farmPlace(writsCard,f,inset,contentTop,footerWidth,cardHeight)
+    farmPlace(writsTitle,writsCard,pad,pad,footerWidth-3*pad-toggleWidth,titleHeight)
+    farmPlace(B.writsToggle,writsCard,footerWidth-pad-toggleWidth,pad,toggleWidth,25*unit)
+    farmPlace(writsBody,writsCard,pad,pad+titleHeight+4*unit,footerWidth-2*pad,bodyHeight)
+    B.writsToggle.label:SetText(B.writsOpen and"Hide"or"Show");setFarmFont(B.writsToggle.label,13,12,unit,B.fontExpansion)
+    writsCard:Show();contentTop=contentTop+cardHeight+8*unit
+   else writsCard:Hide()end
    farmPlace(resources,f,inset,contentTop,width,math.max(64*unit,selectionTop-contentTop-8*unit));resources:Show()
    reagents:SetWidth(width)
    local current=model();local states=B.groupOpen[current.key]or{};B.groupOpen[current.key]=states

@@ -111,6 +111,7 @@ GatheringTrips.lua
 CraftingTownFacts.lua
 CraftingSession.lua
 CraftingMarket.lua
+Writs.lua
 TrainingErrands.lua
 ProfessionTrips.lua
 ProfessionSection.lua
