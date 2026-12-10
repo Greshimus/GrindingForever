@@ -99,6 +99,7 @@ FishingSpots.lua
 CompiledRoutes.lua
 QuestRewardData.lua
 RepeatableData.lua
+FactionRewardData.lua
 BisListData.lua
 QuestValue.lua
 BisLists.lua
