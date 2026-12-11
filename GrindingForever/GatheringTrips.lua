@@ -30,7 +30,8 @@
 -- - Beyond what the player tracks, it asks for about SESSION_SECONDS of farming (one Crafting session), not the whole
 --   way to pace.
 -- - A trip not taken (its route not reached) is dropped once the player is on another ring; a fresh one comes at the
---   next break.
+--   next break. So is a saved one whose route starts beyond RIDE_YARDS of its ring's zone, wherever the player stands
+--   (live-audit 12).
 local _, ns = ...
 local P, E, R = ns.QuestPlan, ns.Forever, ns.RingPlan
 if not (P and E and R) then return end
@@ -729,11 +730,14 @@ local function roundEnd(b)
     return spot(b.mapID, st.x, st.y)
 end
 -- A trip starts only at a Hub of the ring under way, as a round wraps up there (farm-routes 20, owner's decision 1):
--- never at another ring's Hub the player passes on the way (Tarren Mill's flight path, the plan on Arathi).
+-- never at another ring's Hub the player passes on the way (Tarren Mill's flight path, the plan on Arathi). With no
+-- ring under way yet (after a reload), only at a Hub of the ring of the zone the player stands in (live-audit 12).
 local function canStart(s)
     if R.holiday or R.HubAt(s.position) == nil then return false end
+    local here = s.position.mapID
     local b = ringUnderWay()
-    return b == nil or b.mapID == s.position.mapID
+    if b then return b.mapID == here end
+    return R.HostMap(here) == here
 end
 
 -- The trip's supplies now: each {item, target}, with the tracked part following the recipes still tracked (untracking
@@ -797,8 +801,11 @@ function G.Update(s)
     -- A trip not taken is dropped once the player is on another ring (farm-routes 20, owner's decision 3): a fresh one
     -- is offered at the next break, from there. One under way (its route reached) carries on.
     local here = s.position.mapID
-    if type(trip) == 'table' and not trip.arrived and here ~= trip.map and here ~= trip.zone and R.Has(here)
-        and (yards(s.position, trip.start) or huge) > ARRIVE_YARDS then
+    -- Nor is one whose route starts beyond RIDE_YARDS of its ring's zone, wherever the player stands (live-audit 12: a
+    -- Tarren Mill trip to SW Duskwood, saved before that rule, outlived the install while the player was off any ring).
+    local far = type(trip) == 'table' and type(trip.start) == 'table' and trip.map and zoneGap(trip.map, trip.start) > RIDE_YARDS
+    if type(trip) == 'table' and not trip.arrived and (far or here ~= trip.map and here ~= trip.zone and R.Has(here)
+        and (yards(s.position, trip.start) or huge) > ARRIVE_YARDS) then
         db.gatheringTrip, trip = nil, nil
         marks()
     end
