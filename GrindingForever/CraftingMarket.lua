@@ -5,6 +5,8 @@
 --   craft than buying its missing reagents costs now (ticket 18, owner 2026-12-10): what the bags and bank hold costs
 --   nothing, vendor goods at the vendor, the rest at an auction price seen in the last 14 days; the product's auction
 --   price never counts, an unknown price never counts. One row per auction house reagent, its crafts beneath it.
+--   On the Leveling journey only crafts that still give skill-ups count as a profit; Completionist counts every
+--   craft (ticket 21). Useful rows are the same on both.
 -- * Products: crafted items in the bags are kept (upgrades, bags for a free slot, about 2 levels' worth of
 --   consumables, best first) or go on the Hub's sell errand, or on the Auction list when the auction price less the
 --   cut beats the vendor by at least 10% (a thinner gain isn't worth the deposit and the wait; ticket 14). A food,
@@ -282,6 +284,16 @@ function M.Products(state)
 end
 
 -- ---------------------------------------------------------------- the Worth buying list
+-- On the Leveling journey (state.journey ~= 'Completionist') "Turns a profit" shows only crafts that still give
+-- skill-ups: orange, yellow or green by the recipe colour the profession plan uses (ProfessionProgression.Standing).
+-- Gray, capped, red or no colour known: left out. Completionist shows every profitable craft (ticket 21, owner).
+local SKILL_UP = {orange = true, yellow = true, green = true}
+local function completionist(state) return state.journey == 'Completionist' end
+local function givesSkillUp(state, r)
+    local P = ns.ProfessionProgression
+    local standing = P and P.Standing and P.Standing(r, state)
+    return type(standing) == 'table' and SKILL_UP[standing.kind] == true
+end
 -- Entries, profit first (biggest profit first), then useful ones (upgrades, bags, consumables): one per reagent the
 -- auction house sells, with how many to buy. Recipes come from state.recipes {id, product, output, reagents,
 -- profession}; vendor reagents are counted in the cost but not listed.
@@ -310,7 +322,7 @@ function M.WorthBuying(state)
     -- profitable craft it feeds beneath it, best gain first.
     local byReagent = {}
     for _, r in ipairs(recipes) do
-        local sell = vendorSell(state, r.product)
+        local sell = (completionist(state) or givesSkillUp(state, r)) and vendorSell(state, r.product)
         local value = sell and sell * (num(r.output) or 1)
         local toBuy, total = {}, value and 0
         for item, n in pairs(r.reagents) do
@@ -471,7 +483,8 @@ function M.SellRow(products, name, townKey)
         category = 'Crafting', townKey = townKey, title = format('Sell %d crafted %s', total, total == 1 and 'item' or 'items'),
         detail = detail, body = detail, craftSell = true}
 end
--- The Auction House panel's two lists as text: {worth = {{title, price, lines, item}}, auction = {...}, held = line}.
+-- The Auction House panel's two lists as text: {worth = {{title, price, lines, item}}, auction = {...}, held = line,
+-- foot = the Worth buying footnote (it says when only skill-up crafts are shown)}.
 function M.Lists(state, name)
     local worth, auction = {}, {}
     for _, e in ipairs(M.WorthBuying(state)) do
@@ -490,7 +503,9 @@ function M.Lists(state, name)
         for _, h in ipairs(products.held) do parts[#parts + 1] = format('%d %s', h.count, plural(name(h.item), h.count)) end
         held = 'Not for sale: ' .. concat(parts, ', ') .. ' (your profession paths still need them).'
     end
-    return {worth = worth, auction = auction, held = held}
+    local foot = completionist(state) and 'Prices from the last 14 days. Click a row to search for it.'
+        or 'Prices from the last 14 days. Turns a profit: only crafts that still give you skill-ups. Click a row to search for it.'
+    return {worth = worth, auction = auction, held = held, foot = foot}
 end
 
 -- ---------------------------------------------------------------- the Auction House panel
@@ -629,7 +644,7 @@ function M.Refresh()
         add('row', e.title, e.price, e.lines, e.item)
     end
     if #lists.worth == 0 then add('foot', nil, nil, {'Nothing worth buying for your recipes right now.'}) end
-    add('foot', nil, nil, {'Prices from the last 14 days. Nothing here is only for skill-ups. Click a row to search for it.'})
+    add('foot', nil, nil, {lists.foot})
     if #lists.auction > 0 or lists.held then
         y = y + 6
         add('head', 'Auction list')

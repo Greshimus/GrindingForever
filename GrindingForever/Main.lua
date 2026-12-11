@@ -13263,7 +13263,7 @@ end
 local function marketState(snapshot)
  local CM,CS,progression=ns.CraftingMarket,ns.CraftingSession,ns.ProfessionProgression
  local state={level=read(UnitLevel,'player')or 1,class=select(2,read(UnitClass,'player')),skills=snapshot.skills or{},
-  recipes={},now=read(time),bagSlots={}}
+  recipes={},now=read(time),bagSlots={},journey=E.db and E.db.journey or 'Leveling'}
  for _,r in ipairs(snapshot.recipes or{})do
   if r.id and r.product then state.recipes[#state.recipes+1]={id=r.id,product=r.product,output=r.output,reagents=r.reagents,profession=r.profession}end
  end
