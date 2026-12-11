@@ -11152,6 +11152,8 @@ function R.Open()
   B.writsCard,B.writsTitle,B.writsBody=writsCard,writsTitle,writsBody
   B.writsToggle=N.WoodButton(writsCard,"Show",110,function()B.writsOpen=not B.writsOpen;R.Fill()end)
   B.writsToggle.gfFarmRole="toggleWrits"
+  -- Behind on gold (live-audit 13, owner 2026-12-10): one line at the top of the tab, never a step in the guide.
+  B.goldNote=text(f,12);B.goldNote:SetJustifyH("LEFT");B.goldNote:SetWordWrap(true);B.goldNote:Hide()
   -- The card's text, worked out at most every 5 seconds (the tab refills on every resize).
   function B.WritsCard()
    local now=read(GetTime)or 0
@@ -11740,6 +11742,12 @@ function R.Open()
     setFarmFont(button.label,13,12,unit,B.fontExpansion)
     card:Show();return top+cardHeight+8*unit
    end
+   local QP=ns.QuestPlan;local goldNote=QP and QP.FarmGoldNote and QP.FarmGoldNote()
+   if goldNote then
+    setFarmFont(B.goldNote,12,11,unit,B.fontExpansion);B.goldNote:SetWidth(footerWidth);B.goldNote:SetText(goldNote)
+    local noteHeight=B.goldNote:GetStringHeight()+3*unit
+    farmPlace(B.goldNote,f,inset,contentTop,footerWidth,noteHeight);B.goldNote:Show();contentTop=contentTop+noteHeight+6*unit
+   else B.goldNote:Hide()end
    local fish=B.FishHere();B.fishShown=fish
    if fish then contentTop=placeCard(fishCard,fishTitle,fishBody,B.fishPin,fish.title,table.concat(fish.lines,"\n"),contentTop)
    else fishCard:Hide()end

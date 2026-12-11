@@ -2728,7 +2728,7 @@ function P.Apply(out, s)
     local inn, innSeconds
     if firstBlock and firstBlock.last then inn, innSeconds = P.StoppingPoint(firstBlock.last, s, plan.speed) end
     plan.stop = inn and innSeconds and {inn = inn, seconds = innSeconds} or nil
-    plan.farm = P.FarmPlan(s, pace, plan)
+    plan.farm = P.FarmPlan(s, pace)
     plan.weapon = P.WeaponTraining(s, plan)
     annotate(plan)
     for i, row in ipairs(insideSteps or EMPTY) do table.insert(out, i, row) end
@@ -2771,14 +2771,13 @@ function P.Apply(out, s)
             at = at + 1
         end
     end
-    -- After the current trip (or now, when no trip is planned): weapon training, writs, a farming session when behind
-    -- the savings pace. Crafting rides the Hub's Crafting session (CraftingSession.lua), not a row here.
+    -- After the current trip (or now, when no trip is planned): weapon training and writs. Behind on gold is a note in
+    -- the Farming tab, never a row (live-audit 13). Crafting rides the Hub's Crafting session (CraftingSession.lua).
     local after = {}
     if plan.weapon and not dismissed(plan.weapon.row.id) then after[#after + 1] = plan.weapon.row end
     for _, writ in ipairs(P.WritRows(s)) do
         if not dismissed(writ.id) then after[#after + 1] = writ end
     end
-    if plan.farm and not dismissed('gf-plan:farm') then after[#after + 1] = plan.farm.row end
     local abandon = S1.abandonRow(P.left)
     if abandon then after[#after + 1] = abandon end
     -- The loop under way ends back at its hub (Stage 2).
@@ -2887,14 +2886,14 @@ end
 -- ---------------------------------------------------------------- gold plan
 -- Prices: the lowest buyout per item GF saw while the player browsed the auction house (less the 5% cut), else the
 -- vendor price. Gathering: what each gathering profession brings in on a questing route, by the best material its
--- skill and the character's level allow. Farming: only when gold is behind the milestone pace, the best gold per
--- minute at the character's level as a short session after the current trip.
+-- skill and the character's level allow. Farming: only when gold is behind the milestone pace, about how long the best
+-- gold per minute at the character's level takes to catch up, as one note in the Farming tab (never a step row).
 local AUCTION_DAYS, AUCTION_CUT, MAX_PRICES = 14, 0.95, 4000
 local ROUTE_GATHERS = {Herbalism = 8, Mining = 6}       -- nodes picked up along a questing route per hour (estimate)
 local FARM_GATHERS = {Herbalism = 40, Mining = 30}      -- nodes per hour in a gathering session (estimate)
 local BEAST_SHARE, FARM_BEAST_SHARE = 0.35, 0.9          -- kills that can be skinned: questing, farming beasts (estimate)
 local FARM_MIN, FARM_MAX, FARM_BEHIND = 15, 45, 0.15     -- session minutes; suggested when this share behind the pace
-local FARM_KILL_FACTOR, MAX_SESSIONS = 0.6, 20           -- farming kills take this share of a questing kill's time
+local FARM_KILL_FACTOR = 0.6                             -- farming kills take this share of a questing kill's time
 -- Material by profession: {skill needed, item, items per gather, level where its zones start} (classic yields).
 local MATERIALS = {
     Herbalism = {{1, 765, 2.5, 1}, {50, 785, 2.5, 14}, {100, 2453, 2.5, 22}, {125, 3356, 2.5, 28}, {160, 3818, 2.5, 34},
@@ -2985,42 +2984,32 @@ local function itemName(item, fallback)
     local info = V.ItemInfo and V.ItemInfo(item)
     return info and info.name or fallback
 end
--- A farming session when savings are behind pace: the best of killing mobs at the character's level (coin, vendor
--- trash and, for skinners, leather) and each gathering profession's own session.
-function P.FarmPlan(s, pace, plan)
+-- Behind on savings (live-audit 13, owner 2026-12-10): one line for the Farming tab, never a step row. The minutes come
+-- from the best of killing mobs at the character's level (coin, vendor trash and, for skinners, leather) and each
+-- gathering profession's own session, 15 to 45 minutes rounded to 5.
+function P.FarmPlan(s, pace)
     local level = num(s.level) or 1
     if level < 10 or not pace or pace.need <= 0 or not pace.behind or pace.expected <= 0 then return nil end
     local short = pace.expected - pace.gold
     if short < pace.expected * FARM_BEHIND then return nil end
     local kill = (D.coinPerKill and curveAt(D.coinPerKill, level) or 0) + (D.vendorPerKill and curveAt(D.vendorPerKill, level) or 0)
-    local best = {copper = 3600 / (P.KillSeconds() * FARM_KILL_FACTOR) * kill, text = 'killing mobs at your level for coin and vendor trash'}
+    local killing = 3600 / (P.KillSeconds() * FARM_KILL_FACTOR) * kill
+    local best = killing
     local _, parts = P.GatherPerHour(s, level, true)
     for _, p in ipairs(parts) do
-        local copper, text = p.copper, nil
-        if p.name == 'Skinning' then
-            copper = copper + best.copper * FARM_BEAST_SHARE
-            text = format('killing beasts at your level and skinning them (%s)', itemName(p.item, 'leather'))
-        else
-            text = format('%s %s', p.name == 'Mining' and 'mining' or 'gathering', itemName(p.item, p.name == 'Mining' and 'ore' or 'herbs'))
-        end
-        if copper > best.copper then best = {copper = copper, text = text, source = p.source} end
+        best = max(best, p.name == 'Skinning' and p.copper + killing * FARM_BEAST_SHARE or p.copper)
     end
-    if best.copper <= 0 then return nil end
-    local minutes = max(FARM_MIN, min(FARM_MAX, short / (best.copper / 60)))
+    if best <= 0 then return nil end
+    local minutes = max(FARM_MIN, min(FARM_MAX, short / (best / 60)))
     minutes = floor(minutes / 5 + 0.5) * 5
-    local gain = best.copper / 60 * minutes
-    local firstBlock = plan and plan.blocks and plan.blocks[1]
-    local where = firstBlock and firstBlock.last or s.position
-    local sessions = math.ceil(short / max(1, gain))
-    local catchUp = sessions <= 1 and ''
-        or sessions <= MAX_SESSIONS and format(' About %d sessions like this would catch up.', sessions)
-        or ' Farming alone would take more than 20 sessions like this; selling materials and crafts at the auction house helps most.'
-    local text = format('Savings are behind pace (%s of about %s by now). About %d minutes of %s brings about %s%s.%s',
-        V.Money(pace.gold), V.Money(floor(pace.expected / 10000 + 0.5) * 10000), minutes, best.text, V.Money(gain),
-        best.source == 'vendor' and ' at vendor prices (browse the auction house once and GF uses its prices)' or '', catchUp)
-    return {minutes = minutes, gain = gain, text = text,
-        row = {id = 'gf-plan:farm', kind = 'information', category = 'Questing', title = format('Farm gold: about %d minutes', minutes),
-            body = text, destination = P.Spot(where, 'Farming spot'), planFarm = true, questStep = false}}
+    local target = 0
+    for _, m in ipairs(pace.items) do target = max(target, m.level) end
+    return {minutes = minutes, gain = best / 60 * minutes,
+        note = format('Behind on gold for level %d: about %d minutes of farming.', target, minutes)}
+end
+-- The note for the Farming tab from the current plan, or nil when savings are on pace.
+function P.FarmGoldNote()
+    return P.last and P.last.farm and P.last.farm.note or nil
 end
 
 -- ---------------------------------------------------------------- professions behind pace
@@ -3315,7 +3304,6 @@ function P.ReportSections()
         say('Gold', format('Gathering while questing: about %s per hour (%s)%s.', V.Money(perHour), concat(names, ', '),
             vendor and '; vendor prices until GF sees these materials at the auction house' or ''))
     end
-    if plan.farm then say('Gold', 'Gold: ' .. plan.farm.text) end
     local known = 0
     for _ in pairs(E.db and type(E.db.auctionPrices) == 'table' and E.db.auctionPrices or EMPTY) do known = known + 1 end
     if known > 0 then say('Gold', format('Auction prices: GF knows %d items from your auction house browsing.', known)) end
