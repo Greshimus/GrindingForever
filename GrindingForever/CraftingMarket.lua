@@ -284,15 +284,13 @@ function M.Products(state)
 end
 
 -- ---------------------------------------------------------------- the Worth buying list
--- On the Leveling journey (state.journey ~= 'Completionist') "Turns a profit" shows only crafts that still give
--- skill-ups: orange, yellow or green by the recipe colour the profession plan uses (ProfessionProgression.Standing).
--- Gray, capped, red or no colour known: left out. Completionist shows every profitable craft (ticket 21, owner).
+-- A leveling player won't stop to make crafts that teach nothing, so on Leveling "Turns a profit" keeps only crafts
+-- that still give skill-ups, by the colour the profession plan uses; no colour known counts as none (ticket 21, owner).
 local SKILL_UP = {orange = true, yellow = true, green = true}
 local function completionist(state) return state.journey == 'Completionist' end
-local function givesSkillUp(state, r)
-    local P = ns.ProfessionProgression
-    local standing = P and P.Standing and P.Standing(r, state)
-    return type(standing) == 'table' and SKILL_UP[standing.kind] == true
+local function givesSkillUp(standing, state, r)
+    local s = standing(r, state)
+    return type(s) == 'table' and SKILL_UP[s.kind] == true
 end
 -- Entries, profit first (biggest profit first), then useful ones (upgrades, bags, consumables): one per reagent the
 -- auction house sells, with how many to buy. Recipes come from state.recipes {id, product, output, reagents,
@@ -321,8 +319,10 @@ function M.WorthBuying(state)
     -- house). The product's auction price never counts. One entry per auction house reagent to buy, with every
     -- profitable craft it feeds beneath it, best gain first.
     local byReagent = {}
+    local P = ns.ProfessionProgression
+    local standing = not completionist(state) and P and P.Standing
     for _, r in ipairs(recipes) do
-        local sell = (completionist(state) or givesSkillUp(state, r)) and vendorSell(state, r.product)
+        local sell = (not standing or givesSkillUp(standing, state, r)) and vendorSell(state, r.product) or nil
         local value = sell and sell * (num(r.output) or 1)
         local toBuy, total = {}, value and 0
         for item, n in pairs(r.reagents) do
@@ -503,8 +503,10 @@ function M.Lists(state, name)
         for _, h in ipairs(products.held) do parts[#parts + 1] = format('%d %s', h.count, plural(name(h.item), h.count)) end
         held = 'Not for sale: ' .. concat(parts, ', ') .. ' (your profession paths still need them).'
     end
-    local foot = completionist(state) and 'Prices from the last 14 days. Click a row to search for it.'
-        or 'Prices from the last 14 days. Turns a profit: only crafts that still give you skill-ups. Click a row to search for it.'
+    local foot = 'Prices from the last 14 days. '
+        .. (completionist(state) and 'Nothing here is only for skill-ups. '
+            or 'Turns a profit lists only crafts that still give you skill-ups. ')
+        .. 'Click a row to search for it.'
     return {worth = worth, auction = auction, held = held, foot = foot}
 end
 
