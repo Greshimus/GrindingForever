@@ -386,9 +386,9 @@ function M.WorthText(e, name)
     end
     return {title = name(e.item), price = price, lines = {line}}
 end
+local KEPT_NAMES_SHOWN = 3 -- the sell row's kept line names this many items, then "+N more"
 -- The Hub's sell errand row, or nil when nothing crafted is for the vendor. The first line is the sale, as a
 -- sentence; what GF keeps goes on its own line so it can't be read as part of the sale (ticket 15).
-local KEPT_SHOWN = 3
 function M.SellRow(products, name, townKey)
     if not products or #products.sell == 0 then return nil end
     local total, worth, parts = 0, 0, {}
@@ -399,8 +399,8 @@ function M.SellRow(products, name, townKey)
     local lines = {format('Sell to a vendor: %s (about %s).', concat(parts, ', '), M.Coin(worth))}
     local kept = {}
     for i, k in ipairs(products.keep) do
-        if i > KEPT_SHOWN then
-            kept[#kept + 1] = format('+%d more', #products.keep - KEPT_SHOWN)
+        if i > KEPT_NAMES_SHOWN then
+            kept[#kept + 1] = format('+%d more', #products.keep - KEPT_NAMES_SHOWN)
             break
         end
         kept[#kept + 1] = k.why == 'upgrade' and (name(k.item) .. ' (upgrade)')
