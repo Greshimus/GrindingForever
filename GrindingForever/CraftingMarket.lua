@@ -269,7 +269,8 @@ function M.Products(state)
             local kind = consumableKind[item]
             local usable = kind and kind ~= 'ammo' and minLevel(state, item) <= level
                 and not (MANA[item] and NO_MANA[state.class])
-            if ah and (not vendor or ah * M.CUT >= vendor * M.PROFIT) and n * (ah * M.CUT - (vendor or 0)) >= M.AUCTION_MIN then
+            local gain = ah and n * (ah * M.CUT - (vendor or 0)) -- the whole stack over the vendor, after the cut
+            if ah and (not vendor or ah * M.CUT >= vendor * M.PROFIT) and gain >= M.AUCTION_MIN then
                 out.auction[#out.auction + 1] = {item = item, count = n, price = ah, vendor = vendor}
             elseif usable then
                 local entry = keptEntry[item]
