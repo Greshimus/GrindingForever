@@ -9,7 +9,8 @@
 --   craft (ticket 21). Useful rows are the same on both.
 -- * Products: crafted items in the bags are kept (upgrades, bags for a free slot, about 2 levels' worth of
 --   consumables, best first) or go on the Hub's sell errand, or on the Auction list when the auction price less the
---   cut beats the vendor by at least 10% (a thinner gain isn't worth the deposit and the wait; ticket 14). A food,
+--   cut beats the vendor by at least 10% (a thinner gain isn't worth the deposit and the wait; ticket 14) and the
+--   whole stack gains at least 50s over the vendor ("50s gain or don't bother", owner; ticket 20). A food,
 --   bandage, potion or stone the character can use now is never vendored: past about 2 levels' worth it goes on the
 --   Auction list when worth it, else stays in the bags as "extra" (ticket 16, owner 2026-12-10).
 --   Reagents any of the character's path steps still need are never sold, even while capped.
@@ -21,6 +22,7 @@ ns.CraftingMarket = M
 local floor, ceil, max, min, format, concat, sort = math.floor, math.ceil, math.max, math.min, string.format, table.concat, table.sort
 local NONE = {}
 M.FRESH_DAYS, M.CUT, M.PROFIT = 14, 0.95, 1.10
+M.AUCTION_MIN = 5000 -- copper: the least a stack must gain over the vendor to be worth posting (ticket 20)
 -- About 2 levels' worth of each leveling consumable (owner, 2026-12-08). Ammo only for hunters.
 M.KEEP = {food = 20, bandage = 20, healpotion = 6, potion = 4, stone = 4, ammo = 1000}
 local KIND_WORD = {food = 'food', bandage = 'bandages', healpotion = 'potions', potion = 'potions', stone = 'stones', ammo = 'ammo'}
@@ -255,7 +257,8 @@ function M.Products(state)
             end
         end
     end
-    -- The rest: the auction house when its price less the cut beats the vendor by 10% (ticket 14), else the vendor.
+    -- The rest: the auction house when its price less the cut beats the vendor by 10% (ticket 14) and the stack gains
+    -- at least 50s over the vendor (ticket 20), else the vendor.
     -- A consumable the character can use now is never vendored: it stays in the bags, its keep entry counting the
     -- extra (ticket 16, owner chose A: on Forever every cooked food is Well Fed buff food). Ammo keeps its own cap of
     -- 1000 (ticket 08); a class with no mana can't use mana potions.
@@ -266,7 +269,7 @@ function M.Products(state)
             local kind = consumableKind[item]
             local usable = kind and kind ~= 'ammo' and minLevel(state, item) <= level
                 and not (MANA[item] and NO_MANA[state.class])
-            if ah and (not vendor or ah * M.CUT >= vendor * M.PROFIT) then
+            if ah and (not vendor or ah * M.CUT >= vendor * M.PROFIT) and n * (ah * M.CUT - (vendor or 0)) >= M.AUCTION_MIN then
                 out.auction[#out.auction + 1] = {item = item, count = n, price = ah, vendor = vendor}
             elseif usable then
                 local entry = keptEntry[item]
