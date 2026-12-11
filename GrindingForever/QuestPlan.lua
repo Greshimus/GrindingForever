@@ -1741,6 +1741,30 @@ end
 local function newBlock(mapID, zone)
     return {mapID = mapID, zone = zone, stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0, upgrades = {}}
 end
+-- Every planned row is in the plan's order exactly once (live-audit 03): a step no trip kept (a ring step with no Stop,
+-- say) goes in the tail, so one lost step never costs the list its plan order. stopOf(row) makes a row's step.
+local function keepEvery(blocks, tail, rows, stopOf)
+    local seen = {}
+    for _, b in ipairs(blocks) do for _, st in ipairs(b.route) do seen[st.row] = true end end
+    for _, st in ipairs(tail) do seen[st.row] = true end
+    for _, row in ipairs(rows) do
+        if not seen[row] then
+            seen[row] = true
+            local st = stopOf(row)
+            st.dropped = true
+            tail[#tail + 1] = st
+        end
+    end
+end
+local function orderOf(blocks, tail)
+    local order, seen = {}, {}
+    local function add(st)
+        if not seen[st.row] then seen[st.row], order[#order + 1] = true, st end
+    end
+    for _, b in ipairs(blocks) do for _, st in ipairs(b.route) do add(st) end end
+    for _, st in ipairs(tail) do add(st) end
+    return order
+end
 local function addStop(b, st)
     if #b.stops >= MAX_STOPS then return false end
     local q, qv = st.row.quest, st.quest
@@ -1861,7 +1885,7 @@ function P.Build(rows, s, pace, bags)
     legMemo = setmetatable({}, weakKeys)
     local level = num(s.level) or 1
     local speed, faction, start = runSpeed(s), s.faction, s.position
-    local values, blocks, byZone, tail = {}, {}, {}, {}
+    local values, blocks, byZone, tail, made = {}, {}, {}, {}, {}
     local run = bagRun(rows, start, bags)
     -- A ticked, live Holiday's rows are its own trip, first (RingPlan.lua, holiday rings ticket 05).
     local holiday = ns.RingPlan and ns.RingPlan.HolidayBlock(newBlock)
@@ -1871,6 +1895,7 @@ function P.Build(rows, s, pace, bags)
         local qv = values[q]
         local st = {row = row, loc = row.destination, quest = qv, bagCost = S3.cost(row, bags),
             work = row.kind == 'objective' and P.WorkSeconds(row, s) or STOP_SECONDS}
+        made[row] = st
         local loc = st.loc
         if holiday and row._holiday == holiday.holiday then
             ns.RingPlan.TakeHoliday(holiday, st)
@@ -2023,11 +2048,9 @@ function P.Build(rows, s, pace, bags)
         if #blocks > 1 then laterTravel(blocks, start, speed, faction) end
     end
     if ns.RingPlan then blocks = ns.RingPlan.Explode(blocks) end
+    keepEvery(blocks, tail, rows, function(row) return made[row] end)
     sort(tail, function(a, b) return (a.row._priority or 0) > (b.row._priority or 0) end)
-    local order = {}
-    for _, b in ipairs(blocks) do for _, st in ipairs(b.route) do order[#order + 1] = st end end
-    for _, st in ipairs(tail) do order[#order + 1] = st end
-    return {blocks = blocks, tail = tail, order = order, pace = pace, level = level, speed = speed}
+    return {blocks = blocks, tail = tail, order = orderOf(blocks, tail), pace = pace, level = level, speed = speed}
 end
 
 local function setReason(row, lines)
@@ -2517,12 +2540,12 @@ function S2.refit(old, rows, s, pace)
             end
         end
     end
-    local order = {}
     for _, b in ipairs(blocks) do
         b.quests = {}
-        for _, st in ipairs(b.route) do b.quests[st.row.quest] = true; order[#order + 1] = st end
+        for _, st in ipairs(b.route) do b.quests[st.row.quest] = true end
     end
-    for _, st in ipairs(tail) do order[#order + 1] = st end
+    keepEvery(blocks, tail, rows, function(row) return stopFor(row, s, pace, level, values) end)
+    local order = orderOf(blocks, tail)
     local plan = {}
     for k, v in pairs(old) do plan[k] = v end
     plan.blocks, plan.tail, plan.order, plan.refitted, plan.decision = blocks, tail, order, true, nil
@@ -2660,9 +2683,19 @@ function P.Apply(out, s)
         P.cache = {sig = sig, plan = plan}
     end
     P.last = plan
-    if #slots == #plan.order then
-        for k, i in ipairs(slots) do out[i] = plan.order[k].row end
+    -- The rows the plan placed go in plan order; any it missed follow them (live-audit 03). Never the whole old order.
+    local listed, seq, used = {}, {}, {}
+    for _, row in ipairs(rows) do listed[row] = true end
+    for _, st in ipairs(plan.order) do
+        local row = st.row
+        if listed[row] and not used[row] then used[row], seq[#seq + 1] = true, row end
     end
+    local placed = #seq
+    for _, row in ipairs(rows) do
+        if not used[row] then used[row], seq[#seq + 1] = true, row end
+    end
+    for k, i in ipairs(slots) do out[i] = seq[k] end
+    if placed ~= #rows or #plan.order ~= #rows then P.lastError = format('order: %d planned, %d rows', #plan.order, #rows) end
     local firstBlock, nextBlock = plan.blocks[1], plan.blocks[2]
     P.journey = firstBlock and {first = firstBlock.mapID, second = nextBlock and nextBlock.mapID, quests = firstBlock.quests, lock = P.locked} or nil
     P.bagRun = firstBlock and firstBlock.bagRun and {quests = firstBlock.quests} or nil
@@ -2805,9 +2838,10 @@ E.Order = function(rows, s, ...)
     -- P.Apply changes the list in place; on an error GF falls back to the usual order, untouched.
     local usual = {}
     for i, row in ipairs(out) do usual[i] = row end
+    P.lastError = nil
     local ok, result = pcall(P.Apply, out, s or E.state)
     if ok and type(result) == 'table' then return holidayRingOnly(result) end
-    P.lastError = not ok and tostring(result) or nil
+    if not ok then P.lastError = tostring(result) end
     P.trips = nil
     return holidayRingOnly(usual)
 end
@@ -3323,7 +3357,9 @@ function P.ReportSections()
         for _, line in ipairs(P.RoadLines(P.RoadFor(s, plan), true)) do say('Road to 60', line) end
     end
     if E.db and E.db.planWatchOff then say('Notes', 'Objective tracker: GF is not adding watches (turn on "Track the plan\'s quests" on GF\'s options page).') end
-    if P.lastError then say('Notes', 'Note: the planner hit an error and fell back to the usual order: ' .. P.lastError) end
+    if P.lastError and P.lastError:find('^order: ') then
+        say('Notes', 'Note: the plan missed some steps; they follow the planned ones (' .. P.lastError .. ').')
+    elseif P.lastError then say('Notes', 'Note: the planner hit an error and fell back to the usual order: ' .. P.lastError) end
     return sections
 end
 -- Shows the plan as a page in GF's window; prints it only when there is no window (offline tests).
