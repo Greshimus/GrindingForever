@@ -23,6 +23,9 @@ local KIND_WORD = {food = 'food', bandage = 'bandages', healpotion = 'potions', 
 -- Healing and mana potions (Alchemy and Forever's First Aid potions).
 local HEAL_MANA = {[118] = true, [858] = true, [929] = true, [1710] = true, [3928] = true, [13446] = true,
     [2455] = true, [3385] = true, [3827] = true, [6149] = true, [13443] = true, [13444] = true}
+-- The mana potions among them (Minor to Major), and the classes with no mana to restore.
+local MANA = {[2455] = true, [3385] = true, [3827] = true, [6149] = true, [13443] = true, [13444] = true}
+local NO_MANA = {WARRIOR = true, ROGUE = true}
 -- Ordinary crafted bags and their slots (classic facts). Soul, herb, enchanting, ammo and reagent bags are not here:
 -- they can't take most items.
 M.BAGS = {[4238] = 6, [5762] = 6, [5081] = 6, [4240] = 8, [4241] = 8, [4245] = 10, [5763] = 10, [5764] = 12,
@@ -188,7 +191,7 @@ function M.Products(state)
         if makers[item] and (num(count) or 0) > 0 then items[#items + 1] = item end
     end
     sort(items)
-    local left, kinds, bags, consumable = {}, {}, {}, {}
+    local left, kinds, bags, consumableKind, keptEntry = {}, {}, {}, {}, {}
     for _, item in ipairs(items) do
         local count = state.bags[item]
         if needs[item] then
@@ -205,7 +208,7 @@ function M.Products(state)
             elseif kind == 'bag' then
                 bags[#bags + 1] = item
             elseif kind then
-                consumable[item] = kind
+                consumableKind[item] = kind
                 kinds[kind] = kinds[kind] or {}
                 local list = kinds[kind]
                 list[#list + 1] = item
@@ -238,24 +241,32 @@ function M.Products(state)
             if lv > level then kept = lv <= level + 2 and left[item] or 0
             else kept = min(left[item], room); room = room - kept end
             if kept > 0 then
-                out.keep[#out.keep + 1] = {item = item, count = kept, why = kind}
+                keptEntry[item] = {item = item, count = kept, why = kind}
+                out.keep[#out.keep + 1] = keptEntry[item]
                 left[item] = left[item] - kept
             end
         end
     end
     -- The rest: the auction house when its price less the cut beats the vendor by 10% (ticket 14), else the vendor.
-    -- A consumable the character can use now is never vendored: it stays in the bags, kept as extra (ticket 16, owner
-    -- chose A: on Forever every cooked food is Well Fed buff food). Ammo keeps its own cap of 1000 (ticket 08).
+    -- A consumable the character can use now is never vendored: it stays in the bags, its keep entry counting the
+    -- extra (ticket 16, owner chose A: on Forever every cooked food is Well Fed buff food). Ammo keeps its own cap of
+    -- 1000 (ticket 08); a class with no mana can't use mana potions.
     for _, item in ipairs(items) do
         local n = left[item]
         if n and n > 0 then
             local ah, vendor = M.AuctionPrice(state, item), vendorSell(state, item)
-            local kind = consumable[item]
-            local usable = kind and kind ~= 'ammo' and target(state, kind) > 0 and minLevel(state, item) <= level
+            local kind = consumableKind[item]
+            local usable = kind and kind ~= 'ammo' and minLevel(state, item) <= level
+                and not (MANA[item] and NO_MANA[state.class])
             if ah and (not vendor or ah * M.CUT >= vendor * M.PROFIT) then
                 out.auction[#out.auction + 1] = {item = item, count = n, price = ah, vendor = vendor}
             elseif usable then
-                out.keep[#out.keep + 1] = {item = item, count = n, why = 'extra'}
+                local entry = keptEntry[item]
+                if not entry then
+                    entry = {item = item, count = 0, why = kind}
+                    out.keep[#out.keep + 1] = entry
+                end
+                entry.count, entry.extra = entry.count + n, n
             elseif vendor then
                 out.sell[#out.sell + 1] = {item = item, count = n, price = vendor}
             end
