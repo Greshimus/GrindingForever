@@ -7,6 +7,8 @@
 -- else the easiest water on the other continent. Distances are straight lines in world yards.
 -- With none: the nearest water where the player catches and fish still get away, and "outgrown" when the nearest
 -- water of all no longer lets any get away.
+-- A card names its water as a destination and never says "here": the player is usually somewhere else (farm routes
+-- ticket 21).
 local _, ns = ...
 local floor, format, concat, sort, tinsert = math.floor, string.format, table.concat, table.sort, table.insert
 local pairs, ipairs, type, tostring = pairs, ipairs, type, tostring
@@ -94,12 +96,18 @@ local function fishList(place)
     return "Fish: " .. concat(names, ", ")
 end
 
-local function cardFor(water, lines, red)
-    local name = water.place.name == water.zone and water.zone or (water.place.name .. ", " .. water.zone)
-    local title = "Fish here · " .. name
+-- A water's name with its zone: "Southfury River, Durotar", or just "Durotar" when the water is named for its zone.
+local function placeName(place, zone)
+    return place.name == zone and zone or (place.name .. ", " .. zone)
+end
+
+local PARTIAL = "Catch list incomplete (Classic figures)."
+
+local function cardFor(water, lines, red, heading)
+    local title = heading .. " · " .. placeName(water.place, water.zone)
     local all = { format("%.1f, %.1f · %d yd away", water.x, water.y, floor(water.yards + 0.5)) }
     for _, line in ipairs(lines) do all[#all + 1] = line end
-    if water.place.partial then all[#all + 1] = "Catch list incomplete here (Classic figures)." end
+    if water.place.partial then all[#all + 1] = PARTIAL end
     return { title = red and (RED .. title .. "|r") or title, lines = all, red = red or false, zone_id = water.zone_id,
         zone = water.zone, place = water.place.name, x = water.x, y = water.y, yards = water.yards,
         catch_from = water.place.catch_from, no_getaways_from = water.place.no_getaways_from }
@@ -132,12 +140,11 @@ local function elsewhereCard(item, skill)
         end
     end
     if not best then return nil end
-    local name = best.place.name == best.zone and best.zone or (best.place.name .. ", " .. best.zone)
     local red = not (skill and best.place.catch_from <= skill)
     local lines = fishLines(item, skill, best.place)
     tinsert(lines, 1, "On the other continent.")
-    if best.place.partial then lines[#lines + 1] = "Catch list incomplete here (Classic figures)." end
-    local title = "Fish here · " .. name
+    if best.place.partial then lines[#lines + 1] = PARTIAL end
+    local title = "Fish for " .. nameOf(item) .. " · " .. placeName(best.place, best.zone)
     return { title = red and (RED .. title .. "|r") or title, lines = lines, red = red, zone_id = best.zone_id,
         zone = best.zone, place = best.place.name, catch_from = best.place.catch_from,
         no_getaways_from = best.place.no_getaways_from, item = item, elsewhere = true }
@@ -153,7 +160,7 @@ local function fishCard(item, skill, waters)
     end
     local water = bites or any
     if not water then return elsewhereCard(item, skill) end
-    local card = cardFor(water, fishLines(item, skill, water.place), not bites)
+    local card = cardFor(water, fishLines(item, skill, water.place), not bites, "Fish for " .. nameOf(item))
     card.item = item
     return card
 end
@@ -169,18 +176,20 @@ local function skillUpCard(skill, waters)
     local outgrown = skill >= nearest.place.no_getaways_from and nearest ~= target
     if outgrown then
         lines[#lines + 1] = "Outgrown: nothing gets away at " .. nearest.place.name .. " from Fishing "
-            .. nearest.place.no_getaways_from .. "." .. (target and " Next: this water." or "")
+            .. nearest.place.no_getaways_from .. "."
+            .. (target and (" Next: " .. placeName(target.place, target.zone) .. ".") or "")
     end
     local water = target or nearest
     if target then
-        lines[#lines + 1] = "You catch here; fish still get away until Fishing " .. water.place.no_getaways_from .. "."
+        lines[#lines + 1] = "Your Fishing catches fish there; some still get away until Fishing "
+            .. water.place.no_getaways_from .. ". Every bite counts toward a skill-up."
     elseif skill < water.place.catch_from then
         lines[#lines + 1] = needsLine(water.place, skill)
     else
         lines[#lines + 1] = "You've outgrown every water GF knows on this continent; every bite still counts toward a skill-up."
     end
     lines[#lines + 1] = fishList(water.place)
-    return cardFor(water, lines, skill < water.place.catch_from)
+    return cardFor(water, lines, skill < water.place.catch_from, "Fishing skill-ups")
 end
 
 -- The card for a picked fish (item) or, with item nil, for skill-ups; skill is Fishing with boosts. Nil when no water
