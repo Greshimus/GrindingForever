@@ -38,6 +38,8 @@ S.SUPPLY = SUPPLY
 -- Moonberry Juice, Morning Glory Dew, Rhapsody Malt, Stormwind Seasoning Herbs.
 S.VENDOR_GOODS = {[159] = true, [1179] = true, [1205] = true, [1708] = true, [1645] = true, [8766] = true,
     [2894] = true, [2665] = true}
+-- True when a vendor sells the item: a crafting supply or one of the vendor goods.
+function S.VendorSells(item) return SUPPLY[item] ~= nil or S.VENDOR_GOODS[item] == true end
 -- First Aid recipes are not in RecipeSourceFacts: bandage reagents and names (classic facts, GF's own list).
 local FIRST_AID = {
     [3275] = {'Linen Bandage', {[2589] = 1}}, [3276] = {'Heavy Linen Bandage', {[2589] = 2}},

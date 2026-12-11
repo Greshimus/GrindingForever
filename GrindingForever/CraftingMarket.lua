@@ -332,8 +332,8 @@ function M.WorthBuying(state)
                     byReagent[item] = e
                     profit[#profit + 1] = e
                 end
-                e.crafts[#e.crafts + 1] = {recipe = r.id, product = r.product, perCraft = r.reagents[item], value = value,
-                    cost = total, gain = value - total}
+                e.crafts[#e.crafts + 1] = {recipe = r.id, product = r.product, buy = r.reagents[item] - owned(state, item),
+                    value = value, cost = total, gain = value - total}
                 e.gain = max(e.gain, value - total)
             end
         end
@@ -341,19 +341,19 @@ function M.WorthBuying(state)
     for _, e in ipairs(profit) do
         sort(e.crafts, function(a, b)
             if a.gain ~= b.gain then return a.gain > b.gain end
-            return a.recipe < b.recipe
+            return (a.recipe or 0) < (b.recipe or 0)
         end)
     end
     sort(profit, function(a, b)
         if a.gain ~= b.gain then return a.gain > b.gain end
         return a.item < b.item
     end)
-    -- Useful: how many crafts each recipe is worth, then the reagents beyond what the bags hold.
+    -- Useful: how many crafts each recipe is worth, then the reagents beyond what the bags and bank hold.
     local function addUseful(r, crafts, why, extra)
         if crafts <= 0 then return end
         local _, ah = cost(r)
         for _, item in ipairs(ah) do
-            local need = crafts * (r.reagents[item] or 0) - (num(bags[item]) or 0)
+            local need = crafts * (r.reagents[item] or 0) - owned(state, item)
             if need > 0 then
                 local e = {reason = why, item = item, count = need, price = M.AuctionPrice(state, item), recipe = r.id,
                     product = r.product, crafts = crafts}
@@ -427,7 +427,7 @@ function M.WorthText(e, name)
     if e.reason == 'profit' then
         local lines = {}
         for _, c in ipairs(e.crafts) do
-            lines[#lines + 1] = format('%d per %s: vendor pays %s, buying costs %s \194\183 %s gain', c.perCraft, name(c.product),
+            lines[#lines + 1] = format('%d for %s: vendor pays %s, buying costs %s: %s gain', c.buy, name(c.product),
                 M.Coin(c.value), M.Coin(c.cost), M.Coin(c.gain))
         end
         return {title = name(e.item), price = price, lines = lines}
