@@ -5956,13 +5956,19 @@ function Q.PlanLeads(s)
  return ns.QuestPlan and E.db and not E.db.questPlanOff and(E.db.journey~='Completionist'or ns.RingPlan and ns.RingPlan.Completionist(s))and true or false
 end
 -- The old safer quest hub (from before Zone rings): its pickups are marked, and rankQuestWork lifts the hub's own quest
--- (the lead) with "Head to this hub for safer questing." With GF's plan leading, the pickups stay plain steps and the
--- plan places them (a ring's quest with its ring), so no fixed score moves them as the player walks (zone-rings 20).
+-- (the lead) with "Head to this hub for safer questing." With GF's plan leading there is no safer hub at all (Q.SaferHub
+-- below, live-audit 09): the ring places every pickup, so no fixed score moves one as the player walks (zone-rings 20).
 function Q.MarkSaferHub(out,hub,s)
  if Q.PlanLeads(s)then return end
  for _,row in ipairs(out)do
   if row.kind=='accept' and hub.members[row.quest] then row.safeQuestHub=row.quest==hub.id and 'lead' or 'member' end
  end
+end
+-- The safer-hub search, whose pickups Q.Build adds as steps. With GF's plan leading there is none: the ring places
+-- every pickup, and no hub elsewhere adds its own (live-audit 09).
+function Q.SaferHub(candidates,s,...)
+ if Q.PlanLeads(s)then return nil end
+ return Q.FindNearbyQuestHub(candidates,s,...)
 end
 function Q.FindNearbyQuestHub(candidates,s,canSuggestPickup,greenRange,minimum)
  local position=s.position
@@ -6348,7 +6354,7 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
     return not manual[key] and (not deferred[key] or deferred[key]<=now)
      and not hasActiveAtGiver(q) and canSuggestPickup(id,q)
    end
-   local hub=Q.FindNearbyQuestHub(emitted,s,canStart,greenRange,closest and 2 or 1)
+   local hub=Q.SaferHub(emitted,s,canStart,greenRange,closest and 2 or 1)
    if hub then
     hubMembers=hub.members
     local ordered={}
@@ -6564,6 +6570,9 @@ local function rankQuestWork(rows,s)
    end
   end
  end
+ -- With GF's plan leading the ring alone orders the steps (live-audit 09, zr21): only the risk is kept (the plan reads
+ -- row._questRisk); no clusters, no penalties, no rewritten destinations or reason lines.
+ if Q.PlanLeads(s) then return end
  clusterObjectives(rows,s)
  for _,row in ipairs(rows)do
   local risk=row._questRisk

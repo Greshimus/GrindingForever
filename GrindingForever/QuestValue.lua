@@ -837,11 +837,14 @@ function V.Score(quest, s)
     return result
 end
 
--- Step order: a bounded bonus for quest steps below the urgent tiers (1100+ stays untouched).
+-- Step order: a bounded bonus for quest steps below the urgent tiers (1100+ stays untouched). With GF's plan leading
+-- the ring alone orders the steps: no bonus and no reason line (live-audit 09; V.Score still feeds rewards and gear).
 local basePriority = E.Priority
 if type(basePriority) == 'function' then
     E.Priority = function(row, s, ...)
         local value = basePriority(row, s, ...)
+        local planner = ns.ForeverQuestPlanner
+        if planner and planner.PlanLeads and planner.PlanLeads(s or E.state) then return value end
         if type(value) == 'number' and value < 1100 and type(row) == 'table' and type(row.quest) == 'number' then
             local ok, qv = pcall(V.Score, row.quest, s or E.state)
             if ok and type(qv) == 'table' and qv.bonus > 0 then
