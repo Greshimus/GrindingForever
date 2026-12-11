@@ -791,6 +791,16 @@ function G.TripSeconds(trip)
     return worst
 end
 
+-- A saved trip whose route starts beyond RIDE_YARDS of its ring's zone, or on another continent (decision 1). A spot
+-- that can't be placed on the world map counts as near: never drop a trip on a measure that failed.
+local function beyondRide(trip)
+    local start = type(trip.start) == 'table' and trip.start
+    if not (start and trip.map and P.World(start) and P.World(spot(trip.map, 0, 0)) and P.World(spot(trip.map, 100, 100))) then
+        return false
+    end
+    return zoneGap(trip.map, start) > RIDE_YARDS
+end
+
 -- QuestPlan's P.Apply, before planning: carries the trip on, ends it, or starts one at a Hub. G.trip = the trip now.
 function G.Update(s)
     G.trip = nil
@@ -801,11 +811,10 @@ function G.Update(s)
     -- A trip not taken is dropped once the player is on another ring (farm-routes 20, owner's decision 3): a fresh one
     -- is offered at the next break, from there. One under way (its route reached) carries on.
     local here = s.position.mapID
-    -- Nor is one whose route starts beyond RIDE_YARDS of its ring's zone, wherever the player stands (live-audit 12: a
-    -- Tarren Mill trip to SW Duskwood, saved before that rule, outlived the install while the player was off any ring).
-    local far = type(trip) == 'table' and type(trip.start) == 'table' and trip.map and zoneGap(trip.map, trip.start) > RIDE_YARDS
-    if type(trip) == 'table' and not trip.arrived and (far or here ~= trip.map and here ~= trip.zone and R.Has(here)
-        and (yards(s.position, trip.start) or huge) > ARRIVE_YARDS) then
+    -- Nor is one whose route starts beyond RIDE_YARDS of its ring's zone, wherever the player stands, a capital or the
+    -- continent map included (live-audit 12).
+    if type(trip) == 'table' and not trip.arrived and (beyondRide(trip)
+        or (here ~= trip.map and here ~= trip.zone and R.Has(here) and (yards(s.position, trip.start) or huge) > ARRIVE_YARDS)) then
         db.gatheringTrip, trip = nil, nil
         marks()
     end
