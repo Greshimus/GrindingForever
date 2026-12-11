@@ -5,7 +5,9 @@
 --   bag while a bag slot is free, leveling consumables up to about 2 levels' worth). Never for skill-ups alone.
 -- * Products: crafted items in the bags are kept (upgrades, bags for a free slot, about 2 levels' worth of
 --   consumables, best first) or go on the Hub's sell errand, or on the Auction list when the auction price less the
---   cut beats the vendor by at least 10% (a thinner gain isn't worth the deposit and the wait; ticket 14).
+--   cut beats the vendor by at least 10% (a thinner gain isn't worth the deposit and the wait; ticket 14). A food,
+--   bandage, potion or stone the character can use now is never vendored: past about 2 levels' worth it goes on the
+--   Auction list when worth it, else stays in the bags as "extra" (ticket 16, owner 2026-12-10).
 --   Reagents any of the character's path steps still need are never sold, even while capped.
 -- Pure planning first (no game calls); the Auction House panel at the end reads the game through Main.lua's state.
 local _, ns = ...
@@ -186,7 +188,7 @@ function M.Products(state)
         if makers[item] and (num(count) or 0) > 0 then items[#items + 1] = item end
     end
     sort(items)
-    local left, kinds, bags = {}, {}, {}
+    local left, kinds, bags, consumable = {}, {}, {}, {}
     for _, item in ipairs(items) do
         local count = state.bags[item]
         if needs[item] then
@@ -203,6 +205,7 @@ function M.Products(state)
             elseif kind == 'bag' then
                 bags[#bags + 1] = item
             elseif kind then
+                consumable[item] = kind
                 kinds[kind] = kinds[kind] or {}
                 local list = kinds[kind]
                 list[#list + 1] = item
@@ -241,12 +244,18 @@ function M.Products(state)
         end
     end
     -- The rest: the auction house when its price less the cut beats the vendor by 10% (ticket 14), else the vendor.
+    -- A consumable the character can use now is never vendored: it stays in the bags, kept as extra (ticket 16, owner
+    -- chose A: on Forever every cooked food is Well Fed buff food). Ammo keeps its own cap of 1000 (ticket 08).
     for _, item in ipairs(items) do
         local n = left[item]
         if n and n > 0 then
             local ah, vendor = M.AuctionPrice(state, item), vendorSell(state, item)
+            local kind = consumable[item]
+            local usable = kind and kind ~= 'ammo' and target(state, kind) > 0 and minLevel(state, item) <= level
             if ah and (not vendor or ah * M.CUT >= vendor * M.PROFIT) then
                 out.auction[#out.auction + 1] = {item = item, count = n, price = ah, vendor = vendor}
+            elseif usable then
+                out.keep[#out.keep + 1] = {item = item, count = n, why = 'extra'}
             elseif vendor then
                 out.sell[#out.sell + 1] = {item = item, count = n, price = vendor}
             end
