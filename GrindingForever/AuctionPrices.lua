@@ -198,12 +198,18 @@ function A.ScanItems()
             end
         end
     end
-    -- Craftsman's Writs and the crafted items they ask for, for the Farming tab's Writs section (repeatables 09).
-    if #characters > 0 and ns.Writs and ns.Writs.ScanItems then
-        for _, id in ipairs(ns.Writs.ScanItems()) do add(id) end
+    -- Craftsman's Writs for the Farming tab's Writs section (repeatables 09): the writs this character can still hand
+    -- in; a writ's crafted item is a follow-up, searched only once the writ turns out to be listed (crafting-plan 17).
+    local follow = {}
+    local writs = ns.Writs
+    if #characters > 0 and writs and writs.ScanItems then
+        local ok, state = pcall(writs.LiveState or function() end)
+        local writItems, writFollow = writs.ScanItems(ok and state or nil)
+        for _, id in ipairs(writItems or {}) do add(id) end
+        for writ, item in pairs(writFollow or {}) do if not seen[item] then follow[writ] = item end end
     end
     table.sort(items)
-    return items
+    return items, follow
 end
 
 -- ---------------------------------------------------------------- reading results
@@ -270,8 +276,24 @@ local function finish(done)
     scan = nil
     updateButton()
 end
+-- Skipped without a search: never on the auction house (bind on pickup, quest items), or no listings lately.
+local function skip(itemID) return A.Unsellable(itemID) or A.RecentlyEmpty(itemID) end
+-- A writ's crafted item is searched right after the writ, once the writ has a price seen in the last 14 days (the
+-- Writs card's "old price" line): one just found in this scan, or one saved earlier (crafting-plan 17).
+local function followWrit()
+    local writ = scan.items[scan.index]
+    local item = scan.follow and scan.follow[writ]
+    if not item or scan.queued[item] or skip(item) then return end
+    local seen = A.Prices()[writ]
+    local days = ns.Writs and ns.Writs.OLD_DAYS or 14
+    if seen and (call(time) or 0) - (num(seen.t) or 0) < days * 86400 then
+        scan.queued[item] = true
+        table.insert(scan.items, scan.index + 1, item)
+    end
+end
 local function advance()
     if not scan then return end
+    followWrit()
     scan.index, scan.waiting = scan.index + 1, nil
     local _, scans, key = savedScan()
     scans[key] = {items = scan.items, index = scan.index}
@@ -298,7 +320,7 @@ function A.Tick(now)
     end
     if not ready() then return end
     local itemID = scan.items[scan.index]
-    if itemID and (A.Unsellable(itemID) or A.RecentlyEmpty(itemID)) then advance() return end
+    if itemID and skip(itemID) then advance() return end
     local house = C_AuctionHouse
     local key = itemID and call(house.MakeItemKey, itemID)
     if not key then advance() return end
@@ -310,18 +332,36 @@ function A.StartScan()
     if scan or A.StepAside() then return false end
     A.RecordCharacter()
     local saved, scans, key = savedScan()
+    local wanted, follow = A.ScanItems()
+    -- Every item in the list is a real search: ones the scan would skip at once are left out of its count.
+    local queued = {}
+    local function searches(list)
+        local out = {}
+        for _, id in ipairs(list) do if not skip(id) then out[#out + 1] = id; queued[id] = true end end
+        return out
+    end
     if saved and type(saved.items) == 'table' and num(saved.index) and saved.index <= #saved.items then
-        -- Resume with what is still to do and still wanted (a scan saved before ticket 14 held every recipe).
-        local todo, items = {}, {}
-        for i = saved.index, #saved.items do todo[saved.items[i]] = true end
-        for _, id in ipairs(A.ScanItems()) do if todo[id] then items[#items + 1] = id end end
+        -- Resume with what is still to do and still wanted (a scan saved before ticket 14 held every recipe), writs'
+        -- crafted items already queued included.
+        local stillWanted = {}
+        for _, id in ipairs(wanted) do stillWanted[id] = true end
+        for _, item in pairs(follow) do stillWanted[item] = true end
+        local items, kept = {}, {}
+        for i = saved.index, #saved.items do
+            local id = saved.items[i]
+            if stillWanted[id] and not kept[id] then kept[id] = true; items[#items + 1] = id end
+        end
+        items = searches(items)
         if #items == 0 then scans[key] = nil; say('Price scan done.'); updateButton(); return false end
-        scan = {items = items, index = 1}
+        scan = {items = items, index = 1, follow = follow, queued = queued}
         scans[key] = {items = items, index = 1}
     else
-        local items = A.ScanItems()
-        if #items == 0 then say('No professions to scan prices for yet.') return false end
-        scan = {items = items, index = 1}
+        local items = searches(wanted)
+        if #items == 0 then
+            say(#wanted == 0 and 'No professions to scan prices for yet.' or 'Price scan done: no items need a search today.')
+            return false
+        end
+        scan = {items = items, index = 1, follow = follow, queued = queued}
         scans[key] = {items = items, index = 1}
     end
     updateButton()

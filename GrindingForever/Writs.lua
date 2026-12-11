@@ -61,11 +61,23 @@ function W.All()
     writs = list
     return list
 end
--- Every writ item and the crafted item each asks for, for GF's own price scan.
-function W.ScanItems()
-    local out = {}
-    for _, w in ipairs(W.All()) do out[#out + 1] = w.writ; out[#out + 1] = w.item end
-    return out
+-- What GF's own price scan searches for the writs (crafting-plan 17): the writ items this character can still hand in
+-- (not done, its faction's), and follow = {[writ item] = crafted item}, searched only after that writ turns out to
+-- be listed. A writ whose crafted item the character makes has no follow-up: the section prices it by the writ alone.
+-- state as W.Section's; nil (no character known) gives every writ, each with its crafted item to follow.
+function W.ScanItems(state)
+    local side = state and SIDE[state.faction]
+    local done = state and state.done or function() return false end
+    local CM = ns.CraftingMarket
+    local makes = state and CM and CM.Producers and CM.Producers(state) or NONE
+    local items, follow = {}, {}
+    for _, w in ipairs(W.All()) do
+        if (not side or w.side == 0 or w.side == side) and not done(w.quest) then
+            items[#items + 1] = w.writ
+            if makes[w.item] == nil then follow[w.writ] = w.item end
+        end
+    end
+    return items, follow
 end
 
 -- ---------------------------------------------------------------- prices
