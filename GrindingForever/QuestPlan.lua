@@ -116,11 +116,17 @@ local function itemLabel(m)
     local short = m.key == 'dualspec' and 'dual spec' or m.label
     return short .. ' ' .. V.Money(m.copper)
 end
+-- The level the savings are for: the latest milestone still due (40, or 60 from level 40).
+local function paceTarget(pace)
+    local target = 0
+    for _, m in ipairs(pace.items) do target = max(target, m.level) end
+    return target
+end
 function P.PaceText(pace, long)
     if not pace or pace.need <= 0 or (pace.level < 10 and not long) then return nil end
     local labels = {}
-    local target = 0
-    for _, m in ipairs(pace.items) do labels[#labels + 1] = itemLabel(m); target = max(target, m.level) end
+    local target = paceTarget(pace)
+    for _, m in ipairs(pace.items) do labels[#labels + 1] = itemLabel(m) end
     local text = format('Savings: %s of %s for level %d (%s).', V.Money(pace.gold), V.Money(pace.need), target, concat(labels, ', '))
     if pace.behind then
         local expected = pace.expected >= 10000 and floor(pace.expected / 10000 + 0.5) * 10000 or pace.expected
@@ -3002,10 +3008,7 @@ function P.FarmPlan(s, pace)
     if best <= 0 then return nil end
     local minutes = max(FARM_MIN, min(FARM_MAX, short / (best / 60)))
     minutes = floor(minutes / 5 + 0.5) * 5
-    local target = 0
-    for _, m in ipairs(pace.items) do target = max(target, m.level) end
-    return {minutes = minutes, gain = best / 60 * minutes,
-        note = format('Behind on gold for level %d: about %d minutes of farming.', target, minutes)}
+    return {minutes = minutes, note = format('Behind on gold for level %d: about %d minutes of farming.', paceTarget(pace), minutes)}
 end
 -- The note for the Farming tab from the current plan, or nil when savings are on pace.
 function P.FarmGoldNote()
