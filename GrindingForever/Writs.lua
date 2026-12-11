@@ -33,6 +33,8 @@ W.SPECIAL_CANDIDATES = {100362, 100363}
 W.SPECIAL_REP, W.SPECIAL_WRITS = '4,000', 3
 
 local function num(v) if type(v) == 'number' and v == v and v > -huge and v < huge then return v end end
+-- A writ this side can take: faction-neutral, or the side's own (side: 1 Alliance, 2 Horde).
+local function onSide(w, side) return w.side == 0 or w.side == side end
 
 -- ---------------------------------------------------------------- the writs in the catalog
 local writs
@@ -72,7 +74,7 @@ function W.ScanItems(state)
     local makes = state and CM and CM.Producers and CM.Producers(state) or NONE
     local items, follow = {}, {}
     for _, w in ipairs(W.All()) do
-        if (not side or w.side == 0 or w.side == side) and not done(w.quest) then
+        if (not side or onSide(w, side)) and not done(w.quest) then
             items[#items + 1] = w.writ
             if makes[w.item] == nil then follow[w.writ] = w.item end
         end
@@ -112,7 +114,7 @@ function W.Section(state)
     local out = {title = 'Writs', faction = factionID and W.FACTION_NAMES[factionID], rows = {}, done = 0}
     local unpriced, oldest = 0, nil
     for _, w in ipairs(W.All()) do
-        if side and (w.side == 0 or w.side == side) then
+        if side and onSide(w, side) then
             if done(w.quest) then out.done = out.done + 1
             elseif level >= w.tier.level then
                 local writCost, writAge = price(state, w.writ)
