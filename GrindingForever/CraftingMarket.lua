@@ -386,21 +386,27 @@ function M.WorthText(e, name)
     end
     return {title = name(e.item), price = price, lines = {line}}
 end
--- The Hub's sell errand row, or nil when nothing crafted is for the vendor.
+-- The Hub's sell errand row, or nil when nothing crafted is for the vendor. The first line is the sale, as a
+-- sentence; what GF keeps goes on its own line so it can't be read as part of the sale (ticket 15).
+local KEPT_SHOWN = 3
 function M.SellRow(products, name, townKey)
     if not products or #products.sell == 0 then return nil end
     local total, worth, parts = 0, 0, {}
     for _, s in ipairs(products.sell) do
         total, worth = total + s.count, worth + s.count * s.price
-        parts[#parts + 1] = format('%s %d', name(s.item), s.count)
+        parts[#parts + 1] = format('%d %s', s.count, plural(name(s.item), s.count))
     end
-    local lines = {concat(parts, ', ') .. ' \194\183 about ' .. M.Coin(worth)}
+    local lines = {format('Sell to a vendor: %s (about %s).', concat(parts, ', '), M.Coin(worth))}
     local kept = {}
-    for _, k in ipairs(products.keep) do
+    for i, k in ipairs(products.keep) do
+        if i > KEPT_SHOWN then
+            kept[#kept + 1] = format('+%d more', #products.keep - KEPT_SHOWN)
+            break
+        end
         kept[#kept + 1] = k.why == 'upgrade' and (name(k.item) .. ' (upgrade)')
             or k.count == 1 and name(k.item) or format('%d %s', k.count, plural(name(k.item), k.count))
     end
-    if #kept > 0 then lines[#lines + 1] = 'Kept: ' .. concat(kept, ', ') end
+    if #kept > 0 then lines[#lines + 1] = 'Keeping (not for sale): ' .. concat(kept, ', ') end
     local posted = {}
     for _, a in ipairs(products.auction) do posted[#posted + 1] = format('%d %s', a.count, name(a.item)) end
     if #posted > 0 then lines[#lines + 1] = 'For the Auction House: ' .. concat(posted, ', ') end
