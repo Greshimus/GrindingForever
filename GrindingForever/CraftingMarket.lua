@@ -1,8 +1,10 @@
 -- Worth buying list, Auction list and the products to keep (crafting plan ticket 08, owner 2026-12-08).
 -- * Worth buying (shown only while the Auction House is open): reagents for recipes the character knows whose craft
---   turns at least 10% profit (product value = auction price less the 5% cut, or the vendor price if higher; prices
---   seen in the last 14 days; an unknown price never counts) or that make something really useful (a gear upgrade, a
---   bag while a bag slot is free, leveling consumables up to about 2 levels' worth). Never for skill-ups alone.
+--   turns a profit or that make something really useful (a gear upgrade, a bag while a bag slot is free, leveling
+--   consumables up to about 2 levels' worth). Never for skill-ups alone. A profit means a vendor pays more for one
+--   craft than buying its missing reagents costs now (ticket 18, owner 2026-12-10): what the bags and bank hold costs
+--   nothing, vendor goods at the vendor, the rest at an auction price seen in the last 14 days; the product's auction
+--   price never counts, an unknown price never counts. One row per auction house reagent, its crafts beneath it.
 -- * Products: crafted items in the bags are kept (upgrades, bags for a free slot, about 2 levels' worth of
 --   consumables, best first) or go on the Hub's sell errand, or on the Auction list when the auction price less the
 --   cut beats the vendor by at least 10% (a thinner gain isn't worth the deposit and the wait; ticket 14). A food,
@@ -66,18 +68,22 @@ local function vendorSell(state, item)
     local v = state.vendorSell and num(state.vendorSell(item))
     return v and v > 0 and v or nil
 end
--- What a crafted item fetches: the auction price less the cut, or the vendor price if that is higher. Unknown: nil.
-function M.Value(state, item)
-    local ah, vendor = M.AuctionPrice(state, item), vendorSell(state, item)
-    local cut = ah and ah * M.CUT
-    if cut and (not vendor or cut >= vendor) then return cut, 'auction' end
-    if vendor then return vendor, 'vendor' end
-end
--- A reagent's unit cost: the vendor price when a vendor sells it, else the fresh auction price. Unknown: nil.
+-- A reagent's unit cost and whether a vendor sells it: the vendor price when a vendor sells it (state.vendorBuy
+-- returns the price, and true for an item vendors sell even when its price is unknown), else the fresh auction price.
+-- Unknown: nil. A vendor good with no known price stays a vendor buy: it is never priced at the auction house.
 local function unitCost(state, item)
-    local v = state.vendorBuy and num(state.vendorBuy(item))
+    local v, vendorGood
+    if state.vendorBuy then v, vendorGood = state.vendorBuy(item) end
+    v = num(v)
     if v and v > 0 then return v, true end
+    if vendorGood then return nil, true end
     return M.AuctionPrice(state, item), false
+end
+-- How many the bags and bank hold: state.owned(item) when given (bags and bank), else state.bags.
+local function owned(state, item)
+    local n = state.owned and num(state.owned(item))
+    if n then return n end
+    return num((state.bags or NONE)[item]) or 0
 end
 
 -- ---------------------------------------------------------------- facts about items
@@ -298,22 +304,48 @@ function M.WorthBuying(state)
         if r.product and type(r.reagents) == 'table' and next(r.reagents) then recipes[#recipes + 1] = r end
     end
     sort(recipes, function(a, b) return (a.id or 0) < (b.id or 0) end)
-    -- Profit.
+    -- Profit (ticket 18, owner 2026-12-10): only when a vendor pays more for one craft than the player must pay now.
+    -- What the bags and bank hold costs nothing; the rest is bought (vendor supplies at the vendor, else the auction
+    -- house). The product's auction price never counts. One entry per auction house reagent to buy, with every
+    -- profitable craft it feeds beneath it, best gain first.
+    local byReagent = {}
     for _, r in ipairs(recipes) do
-        local total, ah = cost(r)
-        local value = M.Value(state, r.product)
-        local output = num(r.output) or 1
-        if total and total > 0 and value and #ah > 0 and value * output >= total * M.PROFIT then
-            local pct = floor((value * output / total - 1) * 100 + 1e-6)
-            for _, item in ipairs(ah) do
-                profit[#profit + 1] = {reason = 'profit', item = item, price = M.AuctionPrice(state, item), recipe = r.id,
-                    product = r.product, perCraft = r.reagents[item], value = value * output, cost = total, percent = pct}
+        local sell = vendorSell(state, r.product)
+        local value = sell and sell * (num(r.output) or 1)
+        local toBuy, total = {}, value and 0
+        for item, n in pairs(r.reagents) do
+            local need = n - owned(state, item)
+            if need > 0 and total then
+                local unit, vendor = unitCost(state, item)
+                if not unit then total = nil
+                else
+                    total = total + unit * need
+                    if not vendor then toBuy[#toBuy + 1] = item end
+                end
+            end
+        end
+        if total and #toBuy > 0 and value > total then
+            for _, item in ipairs(toBuy) do
+                local e = byReagent[item]
+                if not e then
+                    e = {reason = 'profit', item = item, price = M.AuctionPrice(state, item), crafts = {}, gain = 0}
+                    byReagent[item] = e
+                    profit[#profit + 1] = e
+                end
+                e.crafts[#e.crafts + 1] = {recipe = r.id, product = r.product, perCraft = r.reagents[item], value = value,
+                    cost = total, gain = value - total}
+                e.gain = max(e.gain, value - total)
             end
         end
     end
+    for _, e in ipairs(profit) do
+        sort(e.crafts, function(a, b)
+            if a.gain ~= b.gain then return a.gain > b.gain end
+            return a.recipe < b.recipe
+        end)
+    end
     sort(profit, function(a, b)
-        if a.percent ~= b.percent then return a.percent > b.percent end
-        if a.recipe ~= b.recipe then return a.recipe < b.recipe end
+        if a.gain ~= b.gain then return a.gain > b.gain end
         return a.item < b.item
     end)
     -- Useful: how many crafts each recipe is worth, then the reagents beyond what the bags hold.
@@ -389,12 +421,16 @@ end
 M.Plural = plural
 -- One Worth buying entry as the panel shows it: {title, price, lines}.
 function M.WorthText(e, name)
-    local product = name(e.product)
+    local product = e.product and name(e.product)
     local price = e.price and (M.Coin(e.price) .. ' each') or 'no recent price'
     local line
     if e.reason == 'profit' then
-        line = format('%d per %s: sells for %s, costs %s \194\183 %d%% profit', e.perCraft, product, M.Coin(e.value),
-            M.Coin(e.cost), e.percent)
+        local lines = {}
+        for _, c in ipairs(e.crafts) do
+            lines[#lines + 1] = format('%d per %s: vendor pays %s, buying costs %s \194\183 %s gain', c.perCraft, name(c.product),
+                M.Coin(c.value), M.Coin(c.cost), M.Coin(c.gain))
+        end
+        return {title = name(e.item), price = price, lines = lines}
     elseif e.reason == 'upgrade' then
         line = format('%d for %s: upgrade', e.count, product)
             .. (e.gain and format(', +%d%% over what you wear', floor(e.gain * 100 + 0.5)) or '')

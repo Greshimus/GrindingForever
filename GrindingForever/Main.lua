@@ -13281,7 +13281,13 @@ local function marketState(snapshot)
  end
  state.info=item
  state.vendorSell=function(id)local i=item(id);return i and i.sell end
- state.vendorBuy=function(id)return CS and CS.SUPPLY[id]and progression and read(progression.UnitPrice,id,snapshot)or nil end
+ -- A vendor-sold reagent's price, and true for one vendors sell even when GF knows no price (crafting-plan 18).
+ state.vendorBuy=function(id)
+  if not(CS and(CS.SUPPLY[id]or CS.VENDOR_GOODS and CS.VENDOR_GOODS[id]))then return nil end
+  return progression and read(progression.UnitPrice,id,snapshot)or nil,true
+ end
+ -- Bags and bank (the bank as last seen), for what a profitable craft costs to buy (crafting-plan 18).
+ state.owned=function(id)return read(C_Item and C_Item.GetItemCount or GetItemCount,id,true)end
  state.auction=function(id)
   local api=Auctionator and Auctionator.API and Auctionator.API.v1
   if api then return read(api.GetAuctionPriceByItemID,'GrindingForever',id),read(api.GetAuctionAgeByItemID,'GrindingForever',id)end

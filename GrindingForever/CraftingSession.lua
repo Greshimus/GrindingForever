@@ -33,6 +33,11 @@ local SUPPLY = {
 -- Thread and dyes are leatherworking supplies too; coal is sold to miners as well.
 local ALSO = {Leatherworking = {Tailoring = true}, Mining = {Blacksmithing = true}, Engineering = {Blacksmithing = true}}
 S.SUPPLY = SUPPLY
+-- Other goods that food, drink and general vendors sell and recipes use (classic facts): priced as vendor buys, never
+-- as auction house buys (crafting-plan 18). Refreshing Spring Water, Ice Cold Milk, Melon Juice, Sweet Nectar,
+-- Moonberry Juice, Morning Glory Dew, Rhapsody Malt, Stormwind Seasoning Herbs.
+S.VENDOR_GOODS = {[159] = true, [1179] = true, [1205] = true, [1708] = true, [1645] = true, [8766] = true,
+    [2894] = true, [2665] = true}
 -- First Aid recipes are not in RecipeSourceFacts: bandage reagents and names (classic facts, GF's own list).
 local FIRST_AID = {
     [3275] = {'Linen Bandage', {[2589] = 1}}, [3276] = {'Heavy Linen Bandage', {[2589] = 2}},
