@@ -75,6 +75,7 @@ function R.HubSpot(h, mapID)
     h._spot = h._spot or spot(h.m or mapID, h.x, h.y, h.name)
     return h._spot
 end
+local function questFacts(q) local data = ns.ForeverQuestData return data and data.quests and data.quests[q] end
 local function has(list, q)
     for _, v in ipairs(list or {}) do if v == q then return true end end
     return false
@@ -529,62 +530,6 @@ function R.Current(blocks, s)
     -- counts as that ring.
     return find(here) or find(here and R.HostMap(here)) or find(type(saved) == 'table' and saved.map or nil)
 end
--- The next ring when the player is on none (live-audit 05; the Band, ADR 0006): a Branch the player holds (a quest in
--- the log that a ring lists as opening it), otherwise the nearest ring with quests at their level (a step not gray),
--- otherwise the ring first in questing order (the lowest quest level among the player's steps there). Nearest is by
--- travel time from `start` to where the ring's walk begins. No score decides. Returns an index in `blocks`, or nil
--- when no block is a ring's.
-local function questLevel(q)
-    local data = ns.ForeverQuestData
-    local f = data and data.quests and data.quests[q]
-    return f and tonumber(f.level or f.min_level)
-end
-function R.Next(blocks, s, start, speed, faction)
-    local all = rings()
-    local held = {}
-    for q, l in pairs(type(s) == 'table' and s.quests or {}) do
-        if type(l) == 'table' and (l.inLog == true or l.inLog == 1) then held[q] = true end
-    end
-    local branch, atLevel, lowest = {}, {}, {}
-    for i, b in ipairs(blocks or {}) do
-        local ring = b.ring and not b.bagRun and all and all[b.mapID]
-        if ring then
-            for _, br in ipairs(ring.branches or {}) do if held[br[1]] then branch[#branch + 1] = i break end end
-            local low
-            for _, st in ipairs(b.stops or {}) do
-                local row = st.row
-                if row and row._questRisk ~= 'gray' then atLevel[i] = true end
-                local lv = row and type(row.quest) == 'number' and questLevel(row.quest)
-                if lv and (not low or lv < low) then low = lv end
-            end
-            lowest[#lowest + 1] = {i = i, level = low or huge}
-        end
-    end
-    local function travel(i)
-        local b = blocks[i]
-        local to = b.route and b.route[1] and b.route[1].loc or b.stops[1] and b.stops[1].loc
-        return start and to and (P.TravelSeconds(start, to, speed, faction) or yards(start, to)) or huge
-    end
-    local function nearest(list)
-        local best, bestT
-        for _, i in ipairs(list) do
-            local t = travel(i)
-            if not bestT or t < bestT then best, bestT = i, t end
-        end
-        return best
-    end
-    if branch[1] then return nearest(branch) end
-    local level = {}
-    for i in pairs(atLevel) do level[#level + 1] = i end
-    sort(level)
-    if level[1] then return nearest(level) end
-    sort(lowest, function(a, b) if a.level ~= b.level then return a.level < b.level end return travel(a.i) < travel(b.i) end)
-    if lowest[1] then return lowest[1].i end
-    -- No ring has work for the player: the nearest trip (a zone with no ring).
-    local any = {}
-    for i in ipairs(blocks or {}) do any[i] = i end
-    return nearest(any)
-end
 -- Stage 2's refit on a ring: a step new to the plan (a quest picked up, a hand-in now ready) joins the Petal and Stop
 -- where its work is, in the Petal's order; the steps already listed keep their places. A hand-in at the Hub of the
 -- Petal under way waits at its end (back at the Hub). Returns false when the step is not on a ring of the plan.
@@ -829,6 +774,47 @@ function R.Track(s, rows, moved)
     if best and not (lock and not lock.done and lock.key == best.key) then
         E.db.petalLock, R.relock = best, true
     end
+end
+-- The next ring when the player is on none (live-audit 05; the Band, ADR 0006): a Branch the player holds (a quest in
+-- the log that a ring lists as opening it), otherwise the nearest ring with quests at their level (a step not gray),
+-- otherwise the ring first in questing order (the lowest quest level among the player's steps there; a gray ring is
+-- still ring work). Nearest is by travel time from `start` to where the ring's walk begins. No score decides. Returns
+-- an index in `blocks`; with no ring's block at all, the nearest trip.
+function R.Next(blocks, s, start, speed, faction)
+    local all, held = rings(), inLog(s)
+    local function travel(b)
+        local to = b.route and b.route[1] and b.route[1].loc or b.stops[1] and b.stops[1].loc
+        return start and to and (P.TravelSeconds(start, to, speed, faction) or yards(start, to)) or huge
+    end
+    local function nearest(list)
+        local best
+        for _, c in ipairs(list) do if not best or c.t < best.t then best = c end end
+        return best and best.i
+    end
+    local branch, atLevel, ringed, any = {}, {}, {}, {}
+    for i, b in ipairs(blocks or NONE) do
+        local c = {i = i, t = travel(b), level = huge}
+        any[#any + 1] = c
+        local ring = b.ring and not b.bagRun and all and all[b.mapID]
+        if ring then
+            ringed[#ringed + 1] = c
+            for _, br in ipairs(ring.branches or NONE) do if held[br[1]] then branch[#branch + 1] = c break end end
+            local fit = false
+            for _, st in ipairs(b.stops or NONE) do
+                local row = st.row
+                if row and row._questRisk ~= 'gray' then fit = true end
+                local f = row and type(row.quest) == 'number' and questFacts(row.quest)
+                local lv = f and tonumber(f.level or f.min_level)
+                if lv and lv < c.level then c.level = lv end
+            end
+            if fit then atLevel[#atLevel + 1] = c end
+        end
+    end
+    if branch[1] then return nearest(branch) end
+    if atLevel[1] then return nearest(atLevel) end
+    sort(ringed, function(a, b) if a.level ~= b.level then return a.level < b.level end return a.t < b.t end)
+    if ringed[1] then return ringed[1].i end
+    return nearest(any)
 end
 -- In a town: within this of a step's spot (a capital: anywhere on its map).
 local TOWN_YARDS = 250
@@ -1371,7 +1357,6 @@ end
 -- then objectives), each with its How line; a quest started by an item that drops there is picked up first. Questing
 -- inside never lets go of the order under way (R.Within). The outside steps of a dungeon's series stay where they are.
 local NEAR_ENTRANCE, EMPTY = 300, {}
-local function questFacts(q) local data = ns.ForeverQuestData return data and data.quests and data.quests[q] end
 local function nameKey(name)
     if type(name) ~= 'string' then return nil end
     return (name:lower():gsub('^the ', ''):gsub('[^%w]', ''))
