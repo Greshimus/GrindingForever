@@ -2,7 +2,8 @@
 -- * Worth buying (shown only while the Auction House is open): reagents for recipes the character knows whose craft
 --   turns a profit or that make something really useful: a gear upgrade first, a bag bigger than one worn, then
 --   leveling consumables up to about 2 levels' worth from the best recipe known: stat buffs (food, potions and
---   weapon oils whose Use line gives a stat, health, HP5 or a resistance), healing and mana potions, bandages only for a class that can't heal itself; no armor
+--   weapon oils whose Use line gives a stat, health, HP5, a resistance or a Protection potion's absorb; no oils for
+--   warriors and rogues, ticket 22), healing and mana potions, bandages only for a class that can't heal itself; no armor
 --   kits or weapon stones (ticket 19, owner 2026-12-10). Never for skill-ups alone. A profit means a vendor pays more for one
 --   craft than buying its missing reagents costs now (ticket 18, owner 2026-12-10): what the bags and bank hold costs
 --   nothing, vendor goods at the vendor, the rest at an auction price seen in the last 14 days; the product's auction
@@ -39,12 +40,16 @@ local SELF_HEAL = {DRUID = true, PALADIN = true, SHAMAN = true, PRIEST = true}
 local STAT_WORDS = {'strength', 'agility', 'stamina', 'intellect', 'spirit', 'armor', 'attack power', 'spell damage',
     'damage done', 'healing done', 'critical', 'mana every 5', 'mana per 5', 'maximum health', 'health every 5',
     'health per 5', 'resistance'}
+-- Wordings that need a pattern: a mana oil's "restores 8 mana to the caster every 5 seconds", and a Protection
+-- potion's "Absorbs 675 to 1125 fire damage" (owner, 2026-12-12: "yes prot pots"; ticket 22).
+local STAT_PATTERNS = {'mana[%a ]* every 5', 'absorbs %d[%d to]* %a+ damage'}
 local STAT_BUFF_KIND = {food = true, potion = true, oil = true}
 local function statBuff(state, item)
     local text = state.useText and state.useText(item)
     if type(text) ~= 'string' then return false end
     text = text:lower()
     for _, word in ipairs(STAT_WORDS) do if text:find(word, 1, true) then return true end end
+    for _, pattern in ipairs(STAT_PATTERNS) do if text:find(pattern) then return true end end
     return false
 end
 -- Healing and mana potions (Alchemy and Forever's First Aid potions).
@@ -190,6 +195,9 @@ end
 local function target(state, kind)
     if kind == 'ammo' and state.class ~= 'HUNTER' then return 0 end
     if kind == 'bandage' and SELF_HEAL[state.class] then return 0 end
+    -- Wizard and mana oils feed spells and mana: none for a class without mana, even with Enchanting (owner,
+    -- 2026-12-12; ticket 22). Their oils in the bags are sold like a warrior's mana potions.
+    if kind == 'oil' and NO_MANA[state.class] then return 0 end
     return M.KEEP[kind] or 0
 end
 -- The character can use an item of this kind now: its level, a class with mana for mana potions, no bandages for a
