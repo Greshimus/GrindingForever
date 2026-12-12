@@ -1,7 +1,9 @@
 -- Worth buying list, Auction list and the products to keep (crafting plan ticket 08, owner 2026-12-08).
 -- * Worth buying (shown only while the Auction House is open): reagents for recipes the character knows whose craft
---   turns a profit or that make something really useful (a gear upgrade, a bag while a bag slot is free, leveling
---   consumables up to about 2 levels' worth). Never for skill-ups alone. A profit means a vendor pays more for one
+--   turns a profit or that make something really useful: a gear upgrade first, a bag bigger than one worn, then
+--   leveling consumables up to about 2 levels' worth from the best recipe known: stat buffs (food and potions whose
+--   Use line gives a stat), healing and mana potions, bandages only for a class that can't heal itself; no armor
+--   kits or weapon stones (ticket 19, owner 2026-12-10). Never for skill-ups alone. A profit means a vendor pays more for one
 --   craft than buying its missing reagents costs now (ticket 18, owner 2026-12-10): what the bags and bank hold costs
 --   nothing, vendor goods at the vendor, the rest at an auction price seen in the last 14 days; the product's auction
 --   price never counts, an unknown price never counts. One row per auction house reagent, its crafts beneath it.
@@ -11,8 +13,9 @@
 --   consumables, best first) or go on the Hub's sell errand, or on the Auction list when the auction price less the
 --   cut beats the vendor by at least 10% (a thinner gain isn't worth the deposit and the wait; ticket 14) and the
 --   whole stack gains at least 50s over the vendor ("50s gain or don't bother", owner; ticket 20). A food,
---   bandage, potion or stone the character can use now is never vendored: past about 2 levels' worth it goes on the
---   Auction list when worth it, else stays in the bags as "extra" (ticket 16, owner 2026-12-10).
+--   bandage or potion the character can use now is never vendored: past about 2 levels' worth it goes on the
+--   Auction list when worth it, else stays in the bags as "extra" (ticket 16, owner 2026-12-10). The one exception:
+--   a class that heals itself sells its bandages (ticket 19).
 --   Reagents any of the character's path steps still need are never sold, even while capped.
 -- Pure planning first (no game calls); the Auction House panel at the end reads the game through Main.lua's state.
 local _, ns = ...
@@ -24,8 +27,23 @@ local NONE = {}
 M.FRESH_DAYS, M.CUT, M.PROFIT = 14, 0.95, 1.10
 M.AUCTION_MIN = 5000 -- copper: the least a stack must gain over the vendor to be worth posting (ticket 20)
 -- About 2 levels' worth of each leveling consumable (owner, 2026-12-08). Ammo only for hunters.
-M.KEEP = {food = 20, bandage = 20, healpotion = 6, potion = 4, stone = 4, ammo = 1000}
-local KIND_WORD = {food = 'food', bandage = 'bandages', healpotion = 'potions', potion = 'potions', stone = 'stones', ammo = 'ammo'}
+M.KEEP = {food = 20, bandage = 20, healpotion = 6, potion = 4, ammo = 1000}
+local KIND_WORD = {food = 'food', bandage = 'bandages', healpotion = 'potions', potion = 'potions', ammo = 'ammo'}
+-- Classes that heal themselves: bandages are pointless to them (owner, 2026-12-10; ticket 19). They buy none, and
+-- the ones in their bags are sold.
+local SELF_HEAL = {DRUID = true, PALADIN = true, SHAMAN = true, PRIEST = true}
+-- "Useful to me boils down to statistical buffs" (owner, ticket 19): a food or other potion is suggested only when
+-- its Use line (state.useText, the game's tooltip) gives a stat. No line read yet: not a stat buff.
+local STAT_WORDS = {'strength', 'agility', 'stamina', 'intellect', 'spirit', 'armor', 'attack power', 'spell damage',
+    'damage done', 'healing done', 'critical', 'mana every 5', 'mana per 5'}
+local STAT_BUFF_KIND = {food = true, potion = true}
+local function statBuff(state, item)
+    local text = state.useText and state.useText(item)
+    if type(text) ~= 'string' then return false end
+    text = text:lower()
+    for _, word in ipairs(STAT_WORDS) do if text:find(word, 1, true) then return true end end
+    return false
+end
 -- Healing and mana potions (Alchemy and Forever's First Aid potions).
 local HEAL_MANA = {[118] = true, [858] = true, [929] = true, [1710] = true, [3928] = true, [13446] = true,
     [2455] = true, [3385] = true, [3827] = true, [6149] = true, [13443] = true, [13444] = true}
@@ -152,7 +170,6 @@ function M.Kind(state, item, profession)
         if profession == 'Cooking' then return 'food' end
         if profession == 'First Aid' then return 'bandage' end
         if profession == 'Alchemy' then return 'potion' end
-        if profession == 'Blacksmithing' or profession == 'Enchanting' or profession == 'Leatherworking' then return 'stone' end
     end
     return nil
 end
@@ -160,8 +177,15 @@ local function minLevel(state, item)
     local info = state.info and state.info(item) or NONE
     return num(info.minLevel) or 0
 end
+-- The skill a recipe is learned at (its orange band in GF's colour data), 0 when unknown.
+local function recipeSkill(r)
+    local P = ns.ProfessionProgression
+    local bands = P and P.Thresholds and P.Thresholds(r)
+    return type(bands) == 'table' and num(bands.orange) or 0
+end
 local function target(state, kind)
     if kind == 'ammo' and state.class ~= 'HUNTER' then return 0 end
+    if kind == 'bandage' and SELF_HEAL[state.class] then return 0 end
     return M.KEEP[kind] or 0
 end
 -- Upgrade check: state.upgrade(item) returns false/nil, true, or the gain as a fraction (0.18 = +18%).
@@ -268,7 +292,7 @@ function M.Products(state)
             local ah, vendor = M.AuctionPrice(state, item), vendorSell(state, item)
             local kind = consumableKind[item]
             local usable = kind and kind ~= 'ammo' and minLevel(state, item) <= level
-                and not (MANA[item] and NO_MANA[state.class])
+                and not (MANA[item] and NO_MANA[state.class]) and not (kind == 'bandage' and SELF_HEAL[state.class])
             local gain = ah and n * (ah * M.CUT - (vendor or 0)) -- the whole stack over the vendor, after the cut
             if ah and (not vendor or ah * M.CUT >= vendor * M.PROFIT) and gain >= M.AUCTION_MIN then
                 out.auction[#out.auction + 1] = {item = item, count = n, price = ah, vendor = vendor}
@@ -395,11 +419,16 @@ function M.WorthBuying(state)
         elseif kind == 'bag' then
             local free = slotsBeaten(state, M.BAGS[r.product], taken)
             if free > 0 then addUseful(r, free, 'bag', {free = free}) end
-        elseif kind and target(state, kind) > 0 and minLevel(state, r.product) <= level then
+        elseif kind and target(state, kind) > 0 and minLevel(state, r.product) <= level
+            and (not STAT_BUFF_KIND[kind] or statBuff(state, r.product))
+            and not (MANA[r.product] and NO_MANA[state.class]) then
+            -- The best known recipe for the character's level: the highest required level, then the most skill to
+            -- learn (bandages have no required level: Heavy Wool before Linen), then the cheapest.
             local b = best[kind]
-            local lv = minLevel(state, r.product)
-            if not b or lv > b.level or lv == b.level and (cost(r) or math.huge) < (cost(b.r) or math.huge) then
-                best[kind] = {r = r, level = lv}
+            local lv, sk = minLevel(state, r.product), recipeSkill(r)
+            if not b or lv > b.level or lv == b.level and (sk > b.skill
+                or sk == b.skill and (cost(r) or math.huge) < (cost(b.r) or math.huge)) then
+                best[kind] = {r = r, level = lv, skill = sk}
             end
         end
     end
