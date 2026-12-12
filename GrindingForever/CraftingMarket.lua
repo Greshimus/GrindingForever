@@ -38,11 +38,11 @@ local SELF_HEAL = {DRUID = true, PALADIN = true, SHAMAN = true, PRIEST = true}
 -- resistances and weapon oils (owner, 2026-12-11); a food's "Restores 552 health over 21 sec" is healing, not a
 -- buff. No line read yet: not a stat buff.
 local STAT_WORDS = {'strength', 'agility', 'stamina', 'intellect', 'spirit', 'armor', 'attack power', 'spell damage',
-    'damage done', 'healing done', 'critical', 'mana every 5', 'mana per 5', 'maximum health', 'health every 5',
+    'damage done', 'healing done', 'critical', 'mana per 5', 'maximum health', 'health every 5',
     'health per 5', 'resistance'}
 -- Wordings that need a pattern: a mana oil's "restores 8 mana to the caster every 5 seconds", and a Protection
 -- potion's "Absorbs 675 to 1125 fire damage" (owner, 2026-12-12: "yes prot pots"; ticket 22).
-local STAT_PATTERNS = {'mana[%a ]* every 5', 'absorbs %d[%d to]* %a+ damage'}
+local STAT_PATTERNS = {'mana[%a ]* every 5', 'absorbs [%d,]+ to [%d,]+ %a+ damage', 'absorbs [%d,]+ %a+ damage'}
 local STAT_BUFF_KIND = {food = true, potion = true, oil = true}
 local function statBuff(state, item)
     local text = state.useText and state.useText(item)
@@ -202,8 +202,11 @@ local function target(state, kind)
 end
 -- The character can use an item of this kind now: its level, a class with mana for mana potions, no bandages for a
 -- self-healer (ticket 19).
+local function classCan(state, item, kind)
+    return target(state, kind) > 0 and not (MANA[item] and NO_MANA[state.class])
+end
 local function usable(state, item, kind, level)
-    return target(state, kind) > 0 and minLevel(state, item) <= level and not (MANA[item] and NO_MANA[state.class])
+    return classCan(state, item, kind) and minLevel(state, item) <= level
 end
 -- What Worth buying keeps a stock of: usable, and food or other potions only when they give a stat (ticket 19).
 local function worthStocking(state, item, kind, level)
@@ -297,7 +300,9 @@ function M.Products(state)
         for _, item in ipairs(list) do
             local lv = minLevel(state, item)
             local kept
-            if lv > level then kept = lv <= level + 2 and left[item] or 0
+            -- Kept for later only when this class can ever use it (ticket 22 review: a warrior's oil or mana potion
+            -- 1-2 levels up is sold, not kept).
+            if lv > level then kept = lv <= level + 2 and classCan(state, item, kind) and left[item] or 0
             else kept = min(left[item], room); room = room - kept end
             if kept > 0 then
                 keptEntry[item] = {item = item, count = kept, why = kind}
