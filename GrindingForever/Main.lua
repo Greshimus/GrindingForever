@@ -13291,6 +13291,7 @@ local function marketState(snapshot)
  state.owned=function(id)return read(itemCount,id,true)end
  -- The item's "Use:" line from the game's tooltip, to tell stat buffs (crafting-plan 19); nil until the item is cached.
  local tooltipItem=C_TooltipInfo and C_TooltipInfo.GetItemByID
+ local itemCached=C_Item and C_Item.IsItemDataCachedByID
  local useLines={}
  state.useText=function(id)
   if useLines[id]==nil then
@@ -13300,7 +13301,8 @@ local function marketState(snapshot)
     local text=type(line)=='table'and line.leftText
     if type(text)=='string'and text:find('^Use:')then found=text;break end
    end
-   if found or type(data)=='table'then useLines[id]=found or false end
+   -- "No Use line" is remembered only once the item's data has loaded: until then the tooltip holds placeholder lines.
+   if found or type(data)=='table'and read(itemCached,id)then useLines[id]=found or false end
    return found
   end
   return useLines[id]or nil

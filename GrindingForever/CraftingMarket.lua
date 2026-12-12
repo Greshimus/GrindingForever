@@ -156,7 +156,7 @@ local function producers(state)
     return out
 end
 M.Producers = producers
--- An item's kind: food, bandage, healpotion, potion, stone, ammo, bag, gear, or nil. state.info(item) gives
+-- An item's kind: food, bandage, healpotion, potion, ammo, bag, gear, or nil. state.info(item) gives
 -- {class = item class ID, minLevel}; `profession` is who makes it.
 function M.Kind(state, item, profession)
     if NOT_KEPT[item] then return nil end
@@ -187,6 +187,19 @@ local function target(state, kind)
     if kind == 'ammo' and state.class ~= 'HUNTER' then return 0 end
     if kind == 'bandage' and SELF_HEAL[state.class] then return 0 end
     return M.KEEP[kind] or 0
+end
+-- The character can use an item of this kind now: its level, a class with mana for mana potions, no bandages for a
+-- self-healer (ticket 19).
+local function usable(state, item, kind, level)
+    return target(state, kind) > 0 and minLevel(state, item) <= level and not (MANA[item] and NO_MANA[state.class])
+end
+-- What Worth buying keeps a stock of: usable, and food or other potions only when they give a stat (ticket 19).
+local function worthStocking(state, item, kind, level)
+    return usable(state, item, kind, level) and (not STAT_BUFF_KIND[kind] or statBuff(state, item))
+end
+-- Healing and mana potions share a kind and a keep of 6 but are stocked apart: a caster wants both (ticket 19 Q1).
+local function shelf(kind, item)
+    return kind == 'healpotion' and MANA[item] and 'manapotion' or kind
 end
 -- Upgrade check: state.upgrade(item) returns false/nil, true, or the gain as a fraction (0.18 = +18%).
 local function upgrade(state, item)
@@ -291,12 +304,11 @@ function M.Products(state)
         if n and n > 0 then
             local ah, vendor = M.AuctionPrice(state, item), vendorSell(state, item)
             local kind = consumableKind[item]
-            local usable = kind and kind ~= 'ammo' and minLevel(state, item) <= level
-                and not (MANA[item] and NO_MANA[state.class]) and not (kind == 'bandage' and SELF_HEAL[state.class])
+            local canUse = kind and kind ~= 'ammo' and usable(state, item, kind, level)
             local gain = ah and n * (ah * M.CUT - (vendor or 0)) -- the whole stack over the vendor, after the cut
             if ah and (not vendor or ah * M.CUT >= vendor * M.PROFIT) and gain >= M.AUCTION_MIN then
                 out.auction[#out.auction + 1] = {item = item, count = n, price = ah, vendor = vendor}
-            elseif usable then
+            elseif canUse then
                 local entry = keptEntry[item]
                 if not entry then
                     entry = {item = item, count = 0, why = kind}
@@ -419,30 +431,32 @@ function M.WorthBuying(state)
         elseif kind == 'bag' then
             local free = slotsBeaten(state, M.BAGS[r.product], taken)
             if free > 0 then addUseful(r, free, 'bag', {free = free}) end
-        elseif kind and target(state, kind) > 0 and minLevel(state, r.product) <= level
-            and (not STAT_BUFF_KIND[kind] or statBuff(state, r.product))
-            and not (MANA[r.product] and NO_MANA[state.class]) then
+        elseif kind and worthStocking(state, r.product, kind, level) then
             -- The best known recipe for the character's level: the highest required level, then the most skill to
             -- learn (bandages have no required level: Heavy Wool before Linen), then the cheapest.
-            local b = best[kind]
+            local key = shelf(kind, r.product)
+            local b = best[key]
             local lv, sk = minLevel(state, r.product), recipeSkill(r)
             if not b or lv > b.level or lv == b.level and (sk > b.skill
                 or sk == b.skill and (cost(r) or math.huge) < (cost(b.r) or math.huge)) then
-                best[kind] = {r = r, level = lv, skill = sk}
+                best[key] = {r = r, kind = kind, level = lv, skill = sk}
             end
         end
     end
-    local kindNames = {}
-    for kind in pairs(best) do kindNames[#kindNames + 1] = kind end
-    sort(kindNames)
-    for _, kind in ipairs(kindNames) do
+    local shelves = {}
+    for key in pairs(best) do shelves[#shelves + 1] = key end
+    sort(shelves)
+    for _, key in ipairs(shelves) do
+        local kind, r = best[key].kind, best[key].r
+        -- "You have N" counts what the character would stock: plain food is not stat food, a warrior's mana potions
+        -- are not healing potions.
         local have = 0
         for item, n in pairs(bags) do
             local profession = makers[item] ~= true and makers[item] or nil
-            if M.Kind(state, item, profession) == kind and minLevel(state, item) <= level then have = have + (num(n) or 0) end
+            local k = M.Kind(state, item, profession)
+            if k and shelf(k, item) == key and worthStocking(state, item, k, level) then have = have + (num(n) or 0) end
         end
         local want = target(state, kind) - have
-        local r = best[kind].r
         if want > 0 then
             addUseful(r, ceil(want / (num(r.output) or 1)), 'consumable', {kind = kind, keep = target(state, kind), have = have})
         end
