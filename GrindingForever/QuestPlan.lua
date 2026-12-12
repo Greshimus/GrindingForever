@@ -2200,12 +2200,17 @@ local function progressOf(live)
 end
 local function questedElsewhere(s)
     local before, now, trip, elsewhere = P.progress, {}, P.journey and P.journey.quests, false
+    -- P.moved: the quests with progress this pass, for the Petal lock (RingPlan.lua R.Track, zone-rings 26).
+    P.moved = {}
     for id, live in pairs(s.quests or EMPTY) do
         if type(live) == 'table' and (live.inLog == true or live.inLog == 1) then
             local done = progressOf(live)
             now[id] = done
-            -- On a Zone ring, work anywhere on the ring is the ring under way (ticket zone-rings 05, the Gresh Skyfury case).
-            if before and before[id] and done > before[id] and not (trip and trip[id]) and not (ns.RingPlan and ns.RingPlan.Within(P.journey, s)) then elsewhere = true end
+            if before and before[id] and done > before[id] then
+                P.moved[id] = true
+                -- On a Zone ring, work anywhere on the ring is the ring under way (ticket zone-rings 05, the Gresh Skyfury case).
+                if not (trip and trip[id]) and not (ns.RingPlan and ns.RingPlan.Within(P.journey, s)) then elsewhere = true end
+            end
         end
     end
     P.progress = now
@@ -2672,7 +2677,7 @@ function P.Apply(out, s)
         for i, row in ipairs(rest) do out[#top + i] = row end
     end
     -- The Petal lock (zone-rings 26) reads this pass's progress before Stage 2 decides.
-    if ns.RingPlan then ns.RingPlan.Track(s, out) end
+    if ns.RingPlan then ns.RingPlan.Track(s, out, P.moved) end
     local slots, rows = {}, {}
     for i, row in ipairs(out) do
         if reorderable(row) and #rows < MAX_PLANNED then slots[#slots + 1], rows[#rows + 1] = i, row end

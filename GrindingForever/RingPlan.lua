@@ -433,6 +433,12 @@ function R.Decide(lock, rows, s)
     local first = lock and lock.plan and lock.plan.blocks[1]
     if not (first and first.ringHub) then return nil end
     if (P.clears or 0) ~= lock.clears then return 'dungeon' end
+    -- The Petal lock moved this pass (zone-rings 26): the new Petal leads at once, wherever the player is.
+    if R.relock then
+        R.relock = nil
+        local l = R.CurrentLock()
+        if l and not (first.mapID == l.map and first.ringHubIndex == l.hub and first.ringPetal == l.petal) then return 'lock' end
+    end
     local leave = R.Leave(lock, rows)
     if leave then return leave end
     local r = lock.ring or {}
@@ -471,10 +477,11 @@ function R.Prepare(why, s)
         return
     end
     local saved = E.db and E.db.ringPlace
-    -- Locked into a Petal (zone-rings 26): a plan from anywhere but a Hub of its ring resumes it; with the Petal
-    -- finished, it rejoins that ring at the nearest Stop with work.
-    local lock = E.db and E.db.petalLock
-    if type(lock) == 'table' and lock.map and why ~= 'hub' then
+    -- Locked into a Petal (zone-rings 26): every plan resumes it, a Hub return mid-Petal (bags, gear) included. With the
+    -- Petal finished: back at a Hub the ring is planned from there as before, anywhere else it rejoins that ring at
+    -- the nearest Stop with work.
+    local lock = R.CurrentLock()
+    if lock and not (lock.done and why == 'hub') then
         local dir = type(saved) == 'table' and saved.map == lock.map and saved.dir or 1
         if lock.done then R.from = {mode = 'rejoin', map = lock.map, dir = dir}
         else R.from = {mode = 'resume', map = lock.map, hub = lock.hub, petal = lock.petal, dir = dir} end
@@ -496,11 +503,13 @@ function R.Hold(plan)
     if E.db then E.db.ringPlace = {map = b.mapID, hub = b.ringHubIndex, petal = b.ringPetal, dir = b.ringWalk.dir} end
     if P.journey then P.journey.ring = b.mapID end
 end
--- The ring the player is on, for a plan from scratch (QuestPlan's P.Build; zone-rings 24): the index in `blocks` of the
--- Zone ring of the zone the player stands in, else of the ring of the saved place (E.db.ringPlace, kept after every
--- plan); never a bag run. A ring with no Petal for the player at their level has no block at all (zone-rings 27: rings
--- never finish, Petals do). nil: on no ring, and the next place is chosen by score. Questing in a zone off the plan ('elsewhere') keeps its own rule: GF follows that zone when
--- it's worth it (by score), otherwise points back; a short detour doesn't make another ring the one the player is on.
+-- The ring the player is on, for a plan from scratch (QuestPlan's P.Build): the index in `blocks` of the ring of the
+-- Petal locked into, or of the last one finished (zone-rings 26), wherever the player stands or quests: questing
+-- elsewhere then points back to it. With no lock yet (zone-rings 24): the Zone ring of the zone the player stands in,
+-- else the ring of the saved place (E.db.ringPlace, kept after every plan), and questing in a zone off the plan
+-- ('elsewhere') follows that zone when it's worth it (by score). Never a bag run. A ring with no Petal for the player
+-- at their level has no block at all (zone-rings 27: rings never finish, Petals do). nil: on no ring, and the next
+-- place is chosen by score.
 function R.Current(blocks, s)
     local function find(map)
         if not map then return nil end
@@ -510,8 +519,8 @@ function R.Current(blocks, s)
     end
     -- The Petal lock decides first (zone-rings 26): the ring of the Petal locked into, or of the last one finished,
     -- wherever the player stands or quests. The finder below is the fallback for a character with no lock yet.
-    local lock = E.db and E.db.petalLock
-    local locked = type(lock) == 'table' and find(lock.map)
+    local lock = R.CurrentLock()
+    local locked = lock and find(lock.map)
     if locked then return locked end
     if R.why == 'elsewhere' then return nil end
     local saved = E.db and E.db.ringPlace
@@ -672,82 +681,98 @@ end
 -- ring the player is on is the ring of that Petal, or of the last Petal they finished (E.db.petalLock, done = true).
 -- Handing in at another ring's Hub, flights, Trips, reloads and Capital visits leave it as it is; locking into
 -- another Petal moves it (owner: GF reads intent, no button).
+local NONE = {}
 local function petalQuests(petal)
     if petal._quests then return petal._quests end
     local set = {}
-    for _, st in ipairs(petal.stops or {}) do
-        for _, w in ipairs(st.work or {}) do
+    for _, st in ipairs(petal.stops or NONE) do
+        for _, w in ipairs(st.work or NONE) do
             if w[2] ~= 'pickup' and w[2] ~= 'turnin' and not R.ClassQuest(w[1]) then set[w[1]] = true end
         end
     end
     petal._quests = set
     return set
 end
-local function lockedPetal(lock)
+-- A Petal's identity across ring rebuilds (an addon update renumbers Hubs and Petals): its Hub and first Stop.
+local function petalKey(h, petal)
+    local st = petal.stops and petal.stops[1]
+    return format('%s|%s,%s', tostring(h.name), tostring(st and st.x), tostring(st and st.y))
+end
+-- The lock saved, or nil: {map, hub, petal, key, done}. A lock whose Petal can't be found again is dropped (the
+-- zone-rings 24 finder takes over until the next lock).
+local function currentLock()
+    local lock = E.db and E.db.petalLock
+    if type(lock) ~= 'table' or not lock.map then return nil end
     local all = rings()
     local ring = all and all[lock.map]
-    local h = type(ring) == 'table' and ring.hubs and ring.hubs[lock.hub]
-    return h and h.petals and h.petals[lock.petal]
+    for hi, h in ipairs(type(ring) == 'table' and ring.hubs or NONE) do
+        for pi, petal in ipairs(h.petals or NONE) do
+            if petalKey(h, petal) == lock.key then lock.hub, lock.petal, lock._petal = hi, pi, petal return lock end
+        end
+    end
+    E.db.petalLock = nil
 end
+R.CurrentLock = currentLock
 local function nearStop(pos, map, petal)
-    for _, st in ipairs(petal.stops or {}) do
+    for _, st in ipairs(petal.stops or NONE) do
         st._spot = st._spot or spot(st.m or map, st.x, st.y)
         local d = yards(pos, st._spot)
         if d and d <= WORK_YARDS then return d end
     end
 end
-local function counted(l)
-    local n = (l.ready == true or l.ready == 1) and 100000 or 0
-    for _, o in ipairs(type(l.objectives) == 'table' and l.objectives or {}) do
-        if type(o) == 'table' then n = n + (tonumber(o.numFulfilled) or 0) + ((o.finished == true or o.finished == 1) and 1000 or 0) end
+local function inLog(s)
+    local set = {}
+    for q, l in pairs(s.quests or NONE) do
+        if type(l) == 'table' and (l.inLog == true or l.inLog == 1) then set[q] = true end
     end
-    return n
+    return set
 end
--- Each plan pass (QuestPlan.lua, before Stage 2 decides): `rows` are every step, the pickups offered included.
-function R.Track(s, rows)
-    if type(s) ~= 'table' or not E.db then return end
-    local before, now, moved = R.seen, {}, nil
-    for q, l in pairs(s.quests or {}) do
-        if type(l) == 'table' and (l.inLog == true or l.inLog == 1) then
-            now[q] = counted(l)
-            if before and before[q] and now[q] > before[q] then moved = moved or {} moved[q] = true end
-        end
-    end
-    R.seen = now
-    local lock = E.db.petalLock
-    if type(lock) == 'table' and not lock.done then
-        local petal = lockedPetal(lock)
-        local any = false
-        for q in pairs(petal and petalQuests(petal) or {}) do if now[q] then any = true break end end
-        if not any then lock.done = true end
-    end
+-- The Petal the player shows intent for: a quest that moved is worked at one of its Stops near the player, and half
+-- or more of its available quests are held. Several: the most held, then the nearest.
+local function intent(s, rows, moved, held)
     local all, pos = rings(), s.position
-    if not (moved and all and type(pos) == 'table') then return end
+    if not (all and type(pos) == 'table') then return nil end
     local offered = {}
-    for _, row in ipairs(rows or {}) do
+    for _, row in ipairs(rows or NONE) do
         if type(row) == 'table' and row.kind == 'accept' and type(row.quest) == 'number' then offered[row.quest] = true end
     end
     local best, bestShare, bestD
     for map, ring in pairs(all) do
-        for hi, h in ipairs(R.Has(map) and ring.hubs or {}) do
-            for pi, petal in ipairs(h.petals or {}) do
+        for hi, h in ipairs(R.Has(map) and ring.hubs or NONE) do
+            for pi, petal in ipairs(h.petals or NONE) do
                 local set, hit = petalQuests(petal), false
                 for q in pairs(moved) do if set[q] then hit = true break end end
                 local d = hit and nearStop(pos, map, petal)
                 if d then
                     local have, avail = 0, 0
                     for q in pairs(set) do
-                        if now[q] then have, avail = have + 1, avail + 1 elseif offered[q] then avail = avail + 1 end
+                        if held[q] then have, avail = have + 1, avail + 1 elseif offered[q] then avail = avail + 1 end
                     end
                     local share = avail > 0 and have / avail or 0
                     if share >= 0.5 and (not bestShare or share > bestShare or share == bestShare and d < bestD) then
-                        best, bestShare, bestD = {map = map, hub = hi, petal = pi}, share, d
+                        best, bestShare, bestD = {map = map, hub = hi, petal = pi, key = petalKey(h, petal)}, share, d
                     end
                 end
             end
         end
     end
-    if best then E.db.petalLock = best end
+    return best
+end
+-- Each plan pass (QuestPlan.lua, before Stage 2 decides): `rows` are every step, the pickups offered included;
+-- `moved` the quests with progress this pass. A lock that moves sets R.relock, so the order held is planned afresh.
+function R.Track(s, rows, moved)
+    if type(s) ~= 'table' or not E.db then return end
+    local held, lock = inLog(s), currentLock()
+    if lock and not lock.done then
+        local any = false
+        for q in pairs(petalQuests(lock._petal)) do if held[q] then any = true break end end
+        if not any then lock.done = true end
+    end
+    if not next(moved or NONE) then return end
+    local best = intent(s, rows, moved, held)
+    if best and not (lock and not lock.done and lock.key == best.key) then
+        E.db.petalLock, R.relock = best, true
+    end
 end
 -- In a town: within this of a step's spot (a capital: anywhere on its map).
 local TOWN_YARDS = 250
