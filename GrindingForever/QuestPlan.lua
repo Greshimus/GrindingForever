@@ -1634,7 +1634,6 @@ local function reorderable(row)
     if type(row) ~= 'table' or type(row.quest) ~= 'number' or not (row.questStep or row.groupObjectives) then return false end
     if row.kind ~= 'accept' and row.kind ~= 'objective' and row.kind ~= 'turnin' then return false end
     if mustDo(row) then return false end
-    if (row._priority or 0) >= 1100 and not row.localQuestPickup and not (ns.RingPlan and ns.RingPlan.Holds(row)) then return false end
     if row.overworldTravel then
         local leg = E.db and E.db.questTravelLeg
         if type(leg) == 'table' and leg.explicit then return false end
@@ -1772,7 +1771,8 @@ local function orderOf(blocks, tail)
     return order
 end
 local function addStop(b, st)
-    if #b.stops >= MAX_STOPS then return false end
+    -- A zone whose ring holds it keeps every step (live-audit 02): the ring cuts it into Petals; other trips keep the cap.
+    if #b.stops >= MAX_STOPS and not (not b.bagRun and ns.RingPlan and ns.RingPlan.Has(b.mapID)) then return false end
     local q, qv = st.row.quest, st.quest
     b.stops[#b.stops + 1] = st
     b.work = b.work + st.work
@@ -1887,6 +1887,24 @@ function P.GrayItems()
     return n, value
 end
 
+-- The steps set aside under Later keep a fixed order (live-audit 08: never Main.lua's distance score, which reshuffled
+-- them as the player walked): zone name, quest level, quest ID, then step kind (hand in, pick up, objectives).
+local TAIL_KIND = {turnin = 1, accept = 2, objective = 3}
+function S1.sortTail(tail)
+    local function keyOf(st)
+        local row = st.row
+        local loc = type(row.destination) == 'table' and row.destination
+        local facts = type(row.quest) == 'number' and questFacts(row.quest)
+        return loc and loc.mapID and zoneName(loc) or '', facts and (num(facts.level) or num(facts.min_level)) or 0,
+            num(row.quest) or 0, TAIL_KIND[row.kind] or 4, tostring(row.id or '')
+    end
+    for _, st in ipairs(tail) do st._tailKey = {keyOf(st)} end
+    sort(tail, function(a, b)
+        local x, y = a._tailKey, b._tailKey
+        for i = 1, 5 do if x[i] ~= y[i] then return x[i] < y[i] end end
+        return false
+    end)
+end
 function P.Build(rows, s, pace, bags)
     legMemo = setmetatable({}, weakKeys)
     local level = num(s.level) or 1
@@ -1914,28 +1932,20 @@ function P.Build(rows, s, pace, bags)
             st.holds = true
             tail[#tail + 1] = st
         elseif type(loc) ~= 'table' or not loc.mapID or not world(loc) or row._questRisk
-            or (qv.value < S1.WORTHLESS and not row._critical and not row._classChain and not (E.db and E.db.journey == 'Completionist')) then
+            or (qv.value < S1.WORTHLESS and not row._critical and not row._classChain and not (E.db and E.db.journey == 'Completionist')
+                and not (ns.RingPlan and ns.RingPlan.Holds(row))) then
             tail[#tail + 1] = st
         else
-            -- A step on a Bridge ring the character can use goes on its bridge Hub's trip (RingPlan.lua, tickets
-            -- zone-rings 07 and 15). A quest on its zone's Waiting list (above the ring's Band) never joins the ring:
-            -- until its bridge Hub is built it is an ordinary trip of its own in that zone (the old loops).
-            -- A step joins the trip of the ring that holds it (zone-rings 25): its zone's, the ring carrying its zone's
-            -- Petals (Alterac's on the Hillsbrad ring), or the ring listing its hand-in where the NPC stands.
-            local hub = ns.RingPlan and ns.RingPlan.BridgeHub(row, loc, s)
+            -- A step joins the trip of the ring that holds it (zone-rings 25 and 27): its zone's, the ring carrying its
+            -- zone's Petals (Alterac's on the Hillsbrad ring) or Capital Hub (Orgrimmar's on the Durotar ring), or the
+            -- ring listing its hand-in where the NPC stands. A ring holds its zone at every level: no Waiting list, no
+            -- Bridge rings.
             local home = ns.RingPlan and ns.RingPlan.RingOf(row, loc) or loc.mapID
-            local key = hub and ('bridge:' .. hub.key) or ns.RingPlan and ns.RingPlan.Waits(loc.mapID, q) and (loc.mapID .. ':waits') or home
-            local b = byZone[key]
+            local b = byZone[home]
             if not b then
-                local at = key == home and home ~= loc.mapID and {mapID = home} or loc
-                b = newBlock(hub and hub.mapID or at.mapID, hub and (hub.trip or format('%s (%s)', hub.label, zoneName(loc))) or zoneName(at))
-                b.waits = key ~= home or nil
-                if hub then
-                    b.bridge, b.bridgeHub, b.bridgeName = true, hub, hub.label
-                    -- A town Hub's trip is a loop from the Hub; in a capital the stops are the NPCs themselves.
-                    b.hubHint = not hub.capital and hub.spot or nil
-                end
-                byZone[key] = b
+                local at = home ~= loc.mapID and {mapID = home} or loc
+                b = newBlock(at.mapID, zoneName(at))
+                byZone[home] = b
                 blocks[#blocks + 1] = b
             end
             if not addStop(b, st) then tail[#tail + 1] = st end
@@ -1945,15 +1955,13 @@ function P.Build(rows, s, pace, bags)
     local split = {}
     for _, b in ipairs(blocks) do
         -- A zone with a Zone ring is one block, routed round the ring (RingPlan.lua) and cut into Petals at the end.
-        b.ring = not b.bagRun and not b.waits and ns.RingPlan and ns.RingPlan.Has(b.mapID) or nil
-        for i, part in ipairs((b.ring or b.bridge) and {b} or S2.split(b, newBlock, addStop)) do
+        b.ring = not b.bagRun and ns.RingPlan and ns.RingPlan.Has(b.mapID) or nil
+        for i, part in ipairs(b.ring and {b} or S2.split(b, newBlock, addStop)) do
             split[#split + 1] = part
-            if i == 1 and not b.waits then byZone[b.mapID] = part end
+            if i == 1 then byZone[b.mapID] = part end
         end
     end
     blocks = split
-    -- Bridge quests in a town a trip already passes through go on that trip (RingPlan.lua, ticket zone-rings 15).
-    if ns.RingPlan then blocks = ns.RingPlan.Bundle(blocks, newBlock, addStop) end
     local here, home = start and start.mapID, start and world(start)
     local committed = committedTrip(byZone)
     local homeMap = committed or here
@@ -1965,9 +1973,8 @@ function P.Build(rows, s, pace, bags)
         -- A Holiday starting at a Hub: the ring's walk from here is the Return point (holiday rings ticket 06).
         if b.ring and ns.RingPlan then ns.RingPlan.SaveReturn(b) end
         b.score = b.value / max(1, b.minutes)
-        -- A ring whose quests have mostly gone gray loses its pull (ticket zone-rings 07): the best place wins.
-        b.leaving = b.ring and ns.RingPlan.MostlyGray(b.mapID, b.quests) or nil
-        if b.mapID == homeMap and not b.leaving then b.score = b.score * HOME_ZONE end
+        -- A ring never finishes (zone-rings 27): its block exists while it has a Petal for the player at their level.
+        if b.mapID == homeMap then b.score = b.score * HOME_ZONE end
         -- The first trip, like later ones, finishes this continent unless the other side is clearly (CROSS_SEA times) better.
         local w = world(b.stops[1].loc)
         if home and w and w[1] == home[1] then b.score = b.score * CROSS_SEA end
@@ -1983,21 +1990,19 @@ function P.Build(rows, s, pace, bags)
     -- Keep the trip under way unless another one is clearly better (with the home bonus above, about 60% better).
     elseif committed and blocks[1] and blocks[1].mapID ~= committed then
         for i, b in ipairs(blocks) do
-            if b.mapID == committed and not b.leaving and b.score * KEEP_BLOCK >= blocks[1].score then
+            if b.mapID == committed and b.score * KEEP_BLOCK >= blocks[1].score then
                 table.remove(blocks, i)
                 table.insert(blocks, 1, b)
                 break
             end
         end
     end
-    -- The usable Bridge rings, scored like a zone (RingPlan.lua, ticket zone-rings 07).
-    -- A Bridge ring is a ring too: it never outscores the ring the player is on.
-    if ns.RingPlan and blocks[1] and not current then ns.RingPlan.Weigh(blocks, s, KEEP_BLOCK, committed) end
-    -- Completionist: the ring of the zone the player is in goes first, and is left only when its quests are done
-    -- (ticket zone-rings 09); nothing else outscores it.
-    if here and E.db and E.db.journey == 'Completionist' then
+    -- Completionist: the ring of the zone the player is in goes first (ticket zone-rings 09), while it has a Petal for
+    -- them, like any ring (zone-rings 27); nothing else outscores it.
+    local hereRing = here and ns.RingPlan and ns.RingPlan.HostMap(here) or here
+    if hereRing and E.db and E.db.journey == 'Completionist' then
         for i, b in ipairs(blocks) do
-            if b.ring and b.mapID == here then table.insert(blocks, 1, table.remove(blocks, i)) break end
+            if b.ring and b.mapID == hereRing then table.insert(blocks, 1, table.remove(blocks, i)) break end
         end
     end
     -- The dungeon trips go first (ticket zone-rings 08).
@@ -2046,16 +2051,11 @@ function P.Build(rows, s, pace, bags)
             laterTravel(blocks, start, speed, faction)
         end
     end
-    -- On a bridge the trips go Hub to Hub (RingPlan.lua, ticket zone-rings 15).
     -- A Holiday just over: its Return point's ring goes first, after a bag trip (holiday rings ticket 06).
     if ns.RingPlan then ns.RingPlan.ReturnFirst(blocks) end
-    if ns.RingPlan and ns.RingPlan.WalkBridge(blocks, start, speed, faction) then
-        routeBlock(blocks[1], start, speed, faction, P.firstRow)
-        if #blocks > 1 then laterTravel(blocks, start, speed, faction) end
-    end
     if ns.RingPlan then blocks = ns.RingPlan.Explode(blocks) end
     keepEvery(blocks, tail, rows, function(row) return made[row] end)
-    sort(tail, function(a, b) return (a.row._priority or 0) > (b.row._priority or 0) end)
+    S1.sortTail(tail)
     return {blocks = blocks, tail = tail, order = orderOf(blocks, tail), pace = pace, level = level, speed = speed}
 end
 
@@ -2288,7 +2288,7 @@ local criticalLine, questTitle = S1.criticalLine, S1.title
 -- to run it (Prepare in GF's Dungeons tab: those steps are GF's dungeon preparation and stay) or is inside an instance.
 -- Objectives GF places out in the world, away from the entrance, stay steps. Outleveled and gray, the quest goes to
 -- Completionist as before. Hand-ins and pickups inside a dungeon wait for the run too (ticket zone-rings 16,
--- RingPlan.lua's R.StepDungeon): they belong to the dungeon's trip, never a ring or bridge.
+-- RingPlan.lua's R.StepDungeon): they belong to the dungeon's trip, never a ring.
 function S1.awaits(row)
     if type(row.quest) ~= 'number' or not (row.questStep or row.groupObjectives) or row.dungeonPrep or row.dungeonPrerequisite
         or call(IsInInstance) or not ns.RingPlan then return nil end
@@ -2318,13 +2318,23 @@ end
 function P.RunDungeon(name)
     if E.db and type(E.db.dungeonLater) == 'table' and name then E.db.dungeonLater[name] = nil end
 end
+-- A pickup the player can't take yet (its required level above theirs): skipped for now, back once in range. A ring
+-- holds its zone's quests at every level (zone-rings 27); the planner, not the ring, keeps the level order.
+function S1.aboveLevel(row, s)
+    if type(row) ~= 'table' or row.kind ~= 'accept' or type(row.quest) ~= 'number' then return false end
+    local live = s.quests and s.quests[row.quest]
+    if type(live) == 'table' and (live.inLog == true or live.inLog == 1) then return false end
+    local facts = questFacts(row.quest)
+    local need = num(row.minLevel) or facts and num(facts.min_level)
+    return need ~= nil and need > (num(s.level) or 1)
+end
 local function sortOut(out, s, pace)
     local kept, left, seen, awaiting = {}, {}, {}, {}
     for _, row in ipairs(out) do
         local q = type(row) == 'table' and type(row.quest) == 'number' and (row.questStep or row.groupObjectives)
             and (row.kind == 'accept' or row.kind == 'objective') and not row.dungeonPrep and not row.dungeonPrerequisite and row.quest
-        local drop = false
-        if q then
+        local drop = S1.aboveLevel(row, s)
+        if q and not drop then
             local critical = P.Critical(q, s)
             row._critical = critical
             if critical then
@@ -2337,6 +2347,8 @@ local function sortOut(out, s, pace)
             else
                 -- Completionist drops nothing as gray (ticket zone-rings 09).
                 local why = not (E.db and E.db.journey == 'Completionist') and P.Obsolete(q, s, row._questRisk == 'gray', pace)
+                -- A quest its ring holds stays a Stop whatever its value; only gray ones leave (live-audit 08).
+                if why == 'worth almost nothing' and ns.RingPlan and ns.RingPlan.Holds(row) then why = nil end
                 -- A gray quest kept for its chain (a gear upgrade, or a quest still worth doing) is planned like any other.
                 if why == nil and row._questRisk == 'gray' then row._questRisk = nil end
                 if why then
@@ -2644,11 +2656,17 @@ function P.Apply(out, s)
     for _, row in ipairs(out) do
         local away = row.localQuestPickup and not mustDo(row)
         demoted = demoted or away
-        -- A step the ring owns stays with the ring's steps, whatever its old score (ticket zone-rings 21).
-        local ringOwns = ns.RingPlan and ns.RingPlan.Holds(row)
-        if (row._priority or 0) >= 1100 and not away and not ringOwns then top[#top + 1] = row else rest[#rest + 1] = row end
+        -- A quest step leads only for a must-do flag, never for its old distance score (live-audit 01: class and race
+        -- quests sit on their ring); other rows (training, repairs...) keep their place by Main.lua's order as before.
+        local questRow = type(row.quest) == 'number' and (row.questStep or row.groupObjectives)
+        local pinned = questRow and mustDo(row) or not questRow and (row._priority or 0) >= 1100
+        if pinned and not away then top[#top + 1] = row else rest[#rest + 1] = row end
     end
-    if demoted or promoted then
+    -- A must-do row below a quest step Main.lua scored higher (a class quest at 1150 above dungeon prep at 1140) moves
+    -- up too: once that quest is planned, its slot goes to the plan's first step (live-audit 01).
+    local below = false
+    for i, row in ipairs(top) do if out[i] ~= row then below = true end end
+    if demoted or promoted or below then
         for i, row in ipairs(top) do out[i] = row end
         for i, row in ipairs(rest) do out[#top + i] = row end
     end

@@ -686,7 +686,7 @@ end
 local function backHub(map, start)
     local best, bestD
     for _, h in ipairs(ringHubs(map)) do
-        local at = spot(map, h.x, h.y, h.name)
+        local at = spot(h.m or map, h.x, h.y, h.name)   -- m: a Capital Hub, on its own map (zone-rings 27)
         local d = yards(at, start) or huge
         if not bestD or d < bestD then best, bestD = at, d end
     end
@@ -811,10 +811,13 @@ function G.Update(s)
     -- A trip not taken is dropped once the player is on another ring (farm-routes 20, owner's decision 3): a fresh one
     -- is offered at the next break, from there. One under way (its route reached) carries on.
     local here = s.position.mapID
+    -- The ring is the one carrying where the player stands: Alterac is on the Hillsbrad ring, a Capital on its Host
+    -- Zone's (live-audit 10, zone-rings 27).
+    local ring = R.HostMap(here)
     -- Nor is one whose route starts beyond RIDE_YARDS of its ring's zone, wherever the player stands, a capital or the
     -- continent map included (live-audit 12).
     if type(trip) == 'table' and not trip.arrived and (beyondRide(trip)
-        or (here ~= trip.map and here ~= trip.zone and R.Has(here) and (yards(s.position, trip.start) or huge) > ARRIVE_YARDS)) then
+        or (ring ~= R.HostMap(trip.map) and here ~= trip.zone and R.Has(ring) and (yards(s.position, trip.start) or huge) > ARRIVE_YARDS)) then
         db.gatheringTrip, trip = nil, nil
         marks()
     end
@@ -843,7 +846,7 @@ function G.Update(s)
     local need = G.Need(s, here)
     local skip = need and db.gatheringSkip and db.gatheringSkip[need.kind]
     if type(skip) == 'table' then
-        if skip.map ~= here then db.gatheringSkip[need.kind] = nil
+        if R.HostMap(skip.map) ~= ring then db.gatheringSkip[need.kind] = nil
         elseif not (need.urgent and not skip.urgent) then need = nil end
     end
     -- Crafting needs: the player's tracked recipes still short of a routed supply call a trip, and so does a crafting
@@ -856,7 +859,7 @@ function G.Update(s)
     for id, n in pairs(behind) do if count(id) < n then short = true end end
     local supplySkip = db.gatheringSkip and db.gatheringSkip.supplies
     if short and type(supplySkip) == 'table' then
-        if supplySkip.map ~= here then db.gatheringSkip.supplies = nil
+        if R.HostMap(supplySkip.map) ~= ring then db.gatheringSkip.supplies = nil
         elseif not newTracked(supplySkip, recipes) then short = false end
     end
     if not need and not short then return end

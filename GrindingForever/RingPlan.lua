@@ -36,30 +36,21 @@ function R.Has(mapID)
     local ring = all and mapID and all[mapID]
     return type(ring) == 'table' and type(ring.hubs) == 'table' and ring.hubs[1] ~= nil
 end
--- A quest on a ring's Waiting list (above its Band, no level or no place): never a Stop on that ring (ticket 09). Nor
--- is a Class trip's quest (ticket 19): it belongs to its class chain.
-function R.Waits(mapID, q)
-    if R.ClassQuest(q) then return true end
-    local all = rings()
-    local ring = all and mapID and all[mapID]
-    if type(ring) ~= 'table' or type(ring.waiting) ~= 'table' or not q then return false end
-    if not ring._waits then
-        ring._waits = {}
-        for _, w in ipairs(ring.waiting) do if type(w) == 'table' and w[1] then ring._waits[w[1]] = true end end
-        -- Far halves of other zones' quests above this ring's Band (zone-rings 25) wait the same way.
-        for _, q in ipairs(type(ring.farWaiting) == 'table' and ring.farWaiting or {}) do ring._waits[q] = true end
-    end
-    return ring._waits[q] == true
-end
+-- A ring holds every quest of its zone at every level (zone-rings 27: no Waiting list, no Bridge rings); the planner
+-- skips steps above the player's level until they come in range. Only a Class trip's quest (ticket 19) is never a Stop
+-- on its zone's ring: it belongs to its class chain.
+local function offRing(q) return R.ClassQuest(q) end
 -- The ring that carries a zone's Petals when the zone has no Hub for the faction (zone-rings 25, decision 2b: Horde
--- Alterac's are Tarren Mill's, on the Hillsbrad ring), else the zone itself.
+-- Alterac's are Tarren Mill's, on the Hillsbrad ring), or the ring a Capital is a Hub of (zone-rings 27: Orgrimmar on
+-- the Durotar ring), else the zone itself.
 function R.HostMap(mapID)
     local all = rings()
     local ring = all and mapID and all[mapID]
     return type(ring) == 'table' and ring.host or mapID
 end
 -- The Completionist journey on a ring (ticket 09): GF's planner walks the ring of the zone the player stands in (gray
--- quests kept, the ring left only when its quests are done); elsewhere Completionist keeps its world-wide order.
+-- quests kept); like any ring it is left when it has no Petal for the player at their level (zone-rings 27); elsewhere
+-- Completionist keeps its world-wide order.
 function R.Completionist(s)
     s = s or E.state
     local pos = type(s) == 'table' and s.position
@@ -85,7 +76,7 @@ end
 local function places(mapID, ring)
     local list = {}
     for hi, h in ipairs(ring.hubs) do
-        h._spot = h._spot or spot(mapID, h.x, h.y, h.name)
+        h._spot = h._spot or spot(h.m or mapID, h.x, h.y, h.name)   -- m: a Capital Hub, on its own map (zone-rings 27)
         list[#list + 1] = {hub = hi, loc = h._spot}
         for pi, petal in ipairs(h.petals or {}) do
             for si, st in ipairs(petal.stops or {}) do
@@ -117,6 +108,10 @@ local function byKind(list)
     sort(list, function(a, b)
         local ka, kb = KIND_ORDER[a.row.kind] or 4, KIND_ORDER[b.row.kind] or 4
         if ka ~= kb then return ka < kb end
+        -- Steps sharing a Spot keep one order wherever the player stands (zone-rings 27: a hunting ground holds many
+        -- quests); Main.lua's order (a.index) depends on the player's position, so it only breaks ties within a quest.
+        local qa, qb = tonumber(a.row.quest) or 0, tonumber(b.row.quest) or 0
+        if qa ~= qb then return qa < qb end
         return a.index < b.index
     end)
     local out = {}
@@ -281,6 +276,12 @@ function R.Route(block, start, speed, faction)
     return true
 end
 
+-- A ring trip's name: "Durotar ring", or at a Capital Hub "Orgrimmar · Durotar ring" (zone-rings 27), so the player
+-- sees where the quest comes from.
+function R.TripName(h, ringName)
+    if type(h) == 'table' and h.capital and h.name then return format('%s \194\183 %s', h.name, ringName) end
+    return ringName
+end
 -- Each ring block becomes one trip per Petal (in ring order, back to back), so the step list's "Now" is the current
 -- Petal, its last step the return to the Hub, and the plan's order holds Petal by Petal.
 function R.Explode(blocks)
@@ -290,7 +291,7 @@ function R.Explode(blocks)
             local marker = {}
             for _, part in ipairs(b.ringParts) do
                 local h = b.ringData.hubs[part.hub]
-                local nb = {mapID = b.mapID, zone = b.ringName, stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0,
+                local nb = {mapID = b.mapID, zone = R.TripName(h, b.ringName), stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0,
                     upgrades = {}, route = part.route, hub = h._spot, last = h._spot, ringHub = h.name, ringPetal = part.petal,
                     siblingOf = marker, returns = {}, ringHubIndex = part.hub, ringData = b.ringData, ringWalk = b.ringWalk,
                     ringName = b.ringName, ringRank = rank(b.ringData, b.ringWalk, part.hub, part.petal)}
@@ -365,13 +366,19 @@ end
 
 -- ---------------------------------------------------------------- the Hub rules (ticket 05)
 -- The Hub of the ring the player stands in, or nil.
+-- A Capital Hub (zone-rings 27) is anywhere on the capital's own map.
 function R.HubAt(pos)
     local all = rings()
-    local ring = all and type(pos) == 'table' and pos.mapID and all[pos.mapID]
-    if not (ring and R.Has(pos.mapID)) then return nil end
+    local map = type(pos) == 'table' and pos.mapID and R.HostMap(pos.mapID)
+    local ring = all and map and all[map]
+    if not (ring and R.Has(map)) then return nil end
     for _, h in ipairs(ring.hubs) do
-        local d = yards(pos, spot(pos.mapID, h.x, h.y))
-        if d and d <= HUB_YARDS then return h.name end
+        if h.m then
+            if h.m == pos.mapID then return h.name end
+        else
+            local d = map == pos.mapID and yards(pos, spot(map, h.x, h.y))
+            if d and d <= HUB_YARDS then return h.name end
+        end
     end
 end
 local function gearLow()
@@ -402,14 +409,9 @@ function R.Lock(plan, rows, s)
     local b = plan and plan.blocks and plan.blocks[1]
     if not (b and b.ringHub) then return nil end
     local here, old = R.HubAt(s and s.position), P.locked and P.locked.ring
-    -- Whether the ring was already mostly gray when planned (ticket 07): then only a new leave condition moves on.
-    local present = {}
-    for _, row in ipairs(rows) do if type(row.quest) == 'number' then present[row.quest] = true end end
-    local gray = plan.refitted and old and old.gray
-    if gray == nil then gray = R.MostlyGray(b.mapID, present) end
     -- The due Critical quests already weighed (ticket 08); a refit keeps the plan's own set.
     local due = plan.refitted and old and old.due or not plan.refitted and R.DueSet(rows, s) or {}
-    return {hub = (not plan.refitted or old and old.hub == here) and here or nil, key = key(rows), gray = gray, due = due}
+    return {hub = (not plan.refitted or old and old.hub == here) and here or nil, key = key(rows), due = due}
 end
 -- Stage 2's decision on a ring (QuestPlan.lua, S2.decision): nil when the order held is not a ring's, 'dungeon' after a
 -- dungeon run, 'hub' to plan afresh in a Hub (back with the Petal done or sent home; or, still in the Hub the plan was
@@ -424,7 +426,7 @@ function R.Decide(lock, rows, s)
     lock.ring = r
     if R.Home(s, first) then r.home = true end
     local hub = R.HubAt(s and s.position)
-    if not hub or s.position.mapID ~= first.mapID then return false end
+    if not hub or R.HostMap(s.position.mapID) ~= first.mapID then return false end
     -- A Critical quest elsewhere came due: leave the ring here (ticket 08).
     if R.DueElsewhere(lock, rows, s, r.due) then return 'hub' end
     local now = key(rows)
@@ -474,20 +476,21 @@ function R.Hold(plan)
 end
 -- The ring the player is on, for a plan from scratch (QuestPlan's P.Build; zone-rings 24): the index in `blocks` of the
 -- Zone ring of the zone the player stands in, else of the ring of the saved place (E.db.ringPlace, kept after every
--- plan); never a ring a leave condition let go (mostly gray: b.leaving), nor a bag run. nil: on no ring, and the next
--- place is chosen by score. Questing in a zone off the plan ('elsewhere') keeps its own rule: GF follows that zone when
+-- plan); never a bag run. A ring with no Petal for the player at their level has no block at all (zone-rings 27: rings
+-- never finish, Petals do). nil: on no ring, and the next place is chosen by score. Questing in a zone off the plan ('elsewhere') keeps its own rule: GF follows that zone when
 -- it's worth it (by score), otherwise points back; a short detour doesn't make another ring the one the player is on.
 function R.Current(blocks, s)
     if R.why == 'elsewhere' then return nil end
     local function find(map)
         if not map then return nil end
         for i, b in ipairs(blocks or {}) do
-            if b.ring and b.mapID == map and not b.leaving and not b.bagRun and not b.bridge then return i end
+            if b.ring and b.mapID == map and not b.bagRun then return i end
         end
     end
     local saved = E.db and E.db.ringPlace
     local here = type(s) == 'table' and type(s.position) == 'table' and s.position.mapID or nil
-    -- Standing in a zone whose Petals another ring carries (Alterac, zone-rings 25) counts as that ring.
+    -- Standing in a zone whose Petals another ring carries (Alterac, zone-rings 25), or in a Capital (zone-rings 27),
+    -- counts as that ring.
     return find(here) or find(here and R.HostMap(here)) or find(type(saved) == 'table' and saved.map or nil)
 end
 -- Stage 2's refit on a ring: a step new to the plan (a quest picked up, a hand-in now ready) joins the Petal and Stop
@@ -497,8 +500,7 @@ function R.Place(blocks, st)
     local loc = st.loc
     if R.PlaceHoliday(blocks, st) then return true end
     if R.PlaceClass(blocks, st) then return true end
-    if R.PlaceBridge(blocks, st, E.state) then return true end
-    if R.Waits(loc.mapID, st.row.quest) then return false end
+    if offRing(st.row.quest) then return false end
     local home, model = R.RingOf(st.row, loc), nil
     for _, b in ipairs(blocks) do if b.ringData and b.mapID == home then model = b break end end
     if not model then return false end
@@ -514,7 +516,7 @@ function R.Place(blocks, st)
     end
     local h = ring.hubs[p.hub]
     if not target then
-        target = {mapID = model.mapID, zone = model.zone, stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0, upgrades = {},
+        target = {mapID = model.mapID, zone = R.TripName(h, model.ringName), stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0, upgrades = {},
             route = {}, hub = h._spot, last = h._spot, ringHub = h.name, ringPetal = p.petal, siblingOf = model.siblingOf, returns = {},
             ringHubIndex = p.hub, ringData = ring, ringWalk = w, ringName = model.ringName, ringRank = rank(ring, w, p.hub, p.petal), minutes = 0}
         -- In ring order among the trips after the one under way; a Petal already passed waits for the ring to come round.
@@ -557,7 +559,7 @@ function R.Place(blocks, st)
     return true
 end
 -- ---------------------------------------------------------------- leaving the ring (ticket 07)
--- Every quest a ring holds (picked up, handed in or worked at its Hubs and Stops), not its Waiting list.
+-- Every quest a ring holds (picked up, handed in or worked at its Hubs, a Capital Hub included, and Stops).
 local function questSet(mapID)
     local all = rings()
     local ring = all and mapID and all[mapID]
@@ -569,14 +571,14 @@ local function questSet(mapID)
         add(h.pickup) add(h.turnin) add(h.work)
         for _, petal in ipairs(h.petals or {}) do for _, st in ipairs(petal.stops or {}) do add(st.work) end end
     end
-    for q in pairs(set) do if R.Waits(mapID, q) then set[q] = nil end end
+    for q in pairs(set) do if offRing(q) then set[q] = nil end end
     ring._quests = set
     return set
 end
 -- The ring a step belongs to (zone-rings 25): the ring of its zone (or the ring carrying that zone's Petals) when that
 -- ring lists the quest; else the ring that lists this step's action where it is done (a hand-in to a giver filed on
 -- one zone's map who stands in the next zone, like Grazle on the Felwood border, within NEAR_YARDS; objectives within
--- WORK_YARDS); else its zone. A quest waiting on its zone's ring stays with its zone.
+-- WORK_YARDS); else its zone. A Class trip's quest stays with its zone.
 local NEAR_YARDS, WORK_YARDS = 150, 400
 local function lists(ring, p, q, action)
     if p.stop then return stopHas(p.work, q, action) end
@@ -588,7 +590,7 @@ function R.RingOf(row, loc)
     if not map then return nil end
     local home = R.HostMap(map)
     local q = type(row) == 'table' and row.quest
-    if type(q) ~= 'number' or R.Waits(map, q) then return home end
+    if type(q) ~= 'number' or offRing(q) then return home end
     local set = questSet(home)
     if set and set[q] then return home end
     local action, all, best, bestD = ACTION[row.kind], rings(), nil, nil
@@ -618,282 +620,40 @@ function R.PicksUp(mapID, q)
     return false
 end
 -- A quest step the ring owns (ticket zone-rings 21): its quest is picked up, handed in or worked on the ring of the zone
--- the step is in (not its Waiting list). The ring alone orders such a step: the old "a few steps away, do it now" rules
+-- the step is in. The ring alone orders such a step: the old "a few steps away, do it now" rules
 -- (Main.lua: localQuestPickup, localQuestTurnIn, starterTurnIn, localCampIntro) don't lift it above the ring.
 function R.Holds(row)
     local d = type(row) == 'table' and type(row.quest) == 'number' and row.destination
     local set = type(d) == 'table' and questSet(R.RingOf(row, d))
     return set and set[row.quest] == true or false
 end
--- The ring's quests have mostly gone gray: of the player's quests on the ring, more than half left the steps as
--- outleveled (P.left; the kept gray quests, Critical or worth it for their chain, are not among them). `present` =
--- the quests still planned (a set). Completionist drops nothing as gray, so its ring never goes gray.
-function R.MostlyGray(mapID, present)
-    local set = questSet(mapID)
-    if not set then return false end
-    local gray, left = 0, 0
-    for q in pairs(present or {}) do if set[q] then left = left + 1 end end
-    for _, e in ipairs(P.left or {}) do if e.why == 'outleveled' and set[e.quest] and not (present and present[e.quest]) then gray = gray + 1 end end
-    return gray > left
-end
--- The leave conditions, before the Hub rules (R.Decide): 'loop' when none of the player's steps is on the ring any
--- more (its quests done or dropped), 'gray' when a level-up has just turned most of its quests gray (mid-Petal too).
+-- Leaving the ring (zone-rings 27, owner 2026-12-11: rings never finish, Petals do): one question, does this ring still
+-- have a Petal for the player at their level right now? The steps planned are the player's own (their quests, and
+-- the pickups they can take at their level: Main.lua leaves out those above it), so 'loop' when none of them is on the
+-- ring. Completionist the same.
 function R.Leave(lock, rows)
     local first = lock.plan.blocks[1]
-    local onRing, present = {}, {}
-    for _, b in ipairs(lock.plan.blocks) do
-        if b.ringData == first.ringData then for q in pairs(b.quests or {}) do onRing[q] = true end end
-    end
-    local any = false
+    local set = questSet(first.mapID)
     for _, row in ipairs(rows) do
-        if type(row.quest) == 'number' then
-            present[row.quest] = true
-            if onRing[row.quest] then any = true end
-        end
+        if type(row.quest) == 'number' and (set and set[row.quest] or first.quests and first.quests[row.quest]) then return nil end
     end
-    if not any then return 'loop' end
-    if not (lock.ring and lock.ring.gray) and R.MostlyGray(first.mapID, present) then return 'gray' end
+    return 'loop'
 end
--- ---------------------------------------------------------------- walking a bridge (ticket 15)
--- The Bridge rings a character can use: its level's bridge and the ones below it (their quests that aren't gray are
--- still worth doing; gray ones leave the steps as usual), never a higher one (those quests wait). A Hub shared by two
--- bridges is one Hub, named by the higher bridge. index[q] = the Hub where quest q is picked up.
+-- In a town: within this of a step's spot (a capital: anywhere on its map).
 local TOWN_YARDS = 250
-local bridgeMemo = {}
-local function bridgeHubs(s)
-    local level, faction = type(s) == 'table' and tonumber(s.level), type(s) == 'table' and s.faction
-    if not (level and faction) or type(ns.BridgeRings) ~= 'table' then return nil end
-    local memoKey = faction .. ':' .. level
-    local memo = bridgeMemo[memoKey]
-    if memo and memo.data == ns.BridgeRings then return memo end
-    local usable = {}
-    for _, br in ipairs(ns.BridgeRings) do
-        if br.faction == faction and type(br.band) == 'table' and br.band[1] <= level then usable[#usable + 1] = br end
-    end
-    sort(usable, function(a, b) return a.band[1] > b.band[1] end)
-    local list, byKey, index = {}, {}, {}
-    for _, br in ipairs(usable) do
-        local label = format('Bridge %d-%d', br.band[1], br.band[2])
-        for _, leg in ipairs(br.legs or {}) do
-            for _, h in ipairs(leg.hubs or {}) do
-                if h.mapID and h.x and h.y then
-                    local k = h.mapID .. ':' .. tostring(h.name)
-                    local hub = byKey[k]
-                    if not hub then
-                        hub = {key = k, name = h.name, mapID = h.mapID, capital = h.kind == 'capital', label = label,
-                            trip = format('%s (%s)', label, tostring(h.name)), spot = spot(h.mapID, h.x, h.y, h.name)}
-                        byKey[k], list[#list + 1] = hub, hub
-                    end
-                    for _, q in ipairs(h.pickup or {}) do index[q] = index[q] or hub end
-                end
-            end
-        end
-    end
-    memo = {data = ns.BridgeRings, list = list, index = index, zones = {}}
-    bridgeMemo[memoKey] = memo
-    return memo
-end
--- In a bridge Hub's town: anywhere in a capital (its stops are NPCs, no terrain), else within TOWN_YARDS of the Hub.
-local function inTown(hub, loc)
-    if type(loc) ~= 'table' then return false end
-    if hub.capital then return loc.mapID == hub.mapID end
-    local d = yards(hub.spot, loc)
-    return d ~= nil and d <= TOWN_YARDS
-end
-local function nearestBridgeHub(list, loc)
-    local best, bestD
-    for _, hub in ipairs(list) do
-        local d = hub.capital and loc.mapID == hub.mapID and 0 or yards(hub.spot, loc)
-        if d and (not bestD or d < bestD) then best, bestD = hub, d end
-    end
-    return best
-end
--- A quest on a Bridge ring the character can use.
-function R.OnBridge(q, s)
-    local b = bridgeHubs(s)
-    return b ~= nil and b.index[q] ~= nil
-end
--- The bridge Hub a step belongs to, or nil (then it is planned as before: its zone's ring, or the old loops for a
--- waiting quest whose bridge Hub isn't built yet). A bridge quest's pickup goes to the Hub that gives it, its other
--- steps to a bridge Hub when they are in its town; elsewhere they are a bridge trip in their own zone (no spot: the
--- trip is named by QuestPlan, "Bridge 30-39 (Stranglethorn Vale)"). Another zone's quest handed in at a bridge Hub on
--- a Zone ring (1839, from the Barrens, handed in at Sen'jin) is a bridge step too, never a Stop on that ring.
-function R.BridgeHub(row, loc, s)
-    local b = bridgeHubs(s)
-    local q = type(row) == 'table' and row.quest
-    if not (b and q and type(loc) == 'table') then return nil end
-    local own = b.index[q]
-    if own then
-        if row.kind == 'accept' then return own end
-        local hub = nearestBridgeHub(b.list, loc)
-        if hub and inTown(hub, loc) then return hub end
-        local key = format('zone:%s:%s', tostring(loc.mapID), own.label)
-        b.zones[key] = b.zones[key] or {key = key, label = own.label, mapID = loc.mapID}
-        return b.zones[key]
-    end
-    -- Another zone's quest handed in at a bridge Hub that is also a Hub of a Zone ring (zone-rings 25, decision 3a): one
-    -- of that ring's Hub steps while the player is on that ring (or the ring lists none of it); a bridge step when the
-    -- player is elsewhere. A quest the ring picks up is never a bridge step.
-    if row.kind == 'turnin' and R.Has(R.HostMap(loc.mapID)) then
-        local home = R.RingOf(row, loc)
-        local set = questSet(home)
-        local pos = type(s) == 'table' and type(s.position) == 'table' and s.position.mapID
-        local onIt = set and set[q] and (home == (pos and R.HostMap(pos)) or P.journey and P.journey.ring == home)
-        if not (onIt or set and set[q] and R.PicksUp(home, q)) then
-            for _, hub in ipairs(b.list) do if not hub.capital and inTown(hub, loc) then return hub end end
-        end
-        return nil
-    end
-    -- A ring quest handed in inside a capital (no ring there): an errand for the next pass through that capital, its
-    -- bridge Hub (zone-rings 25).
-    if row.kind == 'turnin' then
-        for _, hub in ipairs(b.list) do if hub.capital and hub.mapID == loc.mapID then return hub end end
-    end
-end
--- Bridge quests in a town a trip already passes through go on that trip (QuestPlan's P.Build, before routing): the
--- town's pickups and hand-ins, never objectives. A trip passes through a town when it has a step there. A Zone ring's
--- trips never take them: a waiting quest is never on its zone's ring (ticket 09), and step 2 of a chain on a bridge is
--- never pulled onto the ring where step 1 finished. `make` and `add` build blocks.
-local function passes(o, hub)
-    if o.bridge or o.bagRun or o.ring then return false end
-    for _, st in ipairs(o.stops) do if inTown(hub, st.loc) then return true end end
-    return false
-end
-function R.Bundle(blocks, make, add)
-    local out = {}
-    for _, b in ipairs(blocks) do
-        local hub, into = b.bridge and b.bridgeHub and b.bridgeHub.spot and b.bridgeHub, nil
-        if hub then for _, o in ipairs(blocks) do if not into and passes(o, hub) then into = o end end end
-        if into then
-            local rest = make(b.mapID, b.zone)
-            rest.bridge, rest.waits, rest.bridgeHub, rest.bridgeName, rest.hubHint = true, true, hub, b.bridgeName, b.hubHint
-            for _, st in ipairs(b.stops) do
-                if st.row.kind == 'objective' or not inTown(hub, st.loc) or not add(into, st) then add(rest, st) end
-            end
-            if rest.stops[1] then out[#out + 1] = rest end
-        else
-            out[#out + 1] = b
-        end
-    end
-    return out
-end
--- Where next (QuestPlan's P.Build, after its trips are scored): the usable bridges are scored like a zone, their trips
--- together (value per minute over all of them). When they beat the best trip (by the keep margin when that trip is the
--- one under way), or one of their trips already does, the bridge's trips go first; they always run back to back.
-function R.Weigh(blocks, s, keep, committed)
-    local value, minutes, list, top = 0, 0, {}, nil
-    for _, b in ipairs(blocks) do
-        if b.bridge then
-            list[#list + 1] = b
-            value, minutes = value + (b.value or 0), minutes + (b.minutes or 0)
-        elseif not top then top = b end
-    end
-    if not list[1] then return end
-    local marker = {}
-    for _, b in ipairs(list) do b.siblingOf = marker end
-    local score = value / math.max(1, minutes)
-    if top and not blocks[1].bridge and score <= top.score * (top.mapID == committed and keep or 1) then return end
-    sort(list, function(a, b) return (a.score or 0) > (b.score or 0) end)
-    local kept = {}
-    for _, b in ipairs(blocks) do if not b.bridge then kept[#kept + 1] = b end end
-    for i, b in ipairs(list) do blocks[i] = b end
-    for i, b in ipairs(kept) do blocks[#list + i] = b end
-end
--- Walking the bridge (QuestPlan's P.Build, once the trips are in order): its trips go Hub to Hub, each time to the
--- Hub soonest reached on this continent (by a known flight path when that's quicker, else walking or riding), the
--- other continent's Hubs after, and end at a Hub shared
--- with the Zone ring that comes next, so the player steps onto that ring there. Each trip says how its leg is made.
--- Returns true when the order changed (the trips are then routed again).
-local NO_FLIGHTS = {}
-function R.WalkBridge(blocks, start, speed, faction)
-    local i0
-    for i, b in ipairs(blocks) do if b.bridge and b.bridgeHub then i0 = i break end end
-    if not i0 then return false end
-    local run, i1 = {}, i0
-    while blocks[i1] and blocks[i1].bridge and blocks[i1].bridgeHub and blocks[i1].siblingOf == blocks[i0].siblingOf do
-        run[#run + 1], i1 = blocks[i1], i1 + 1
-    end
-    local from0 = i0 > 1 and blocks[i0 - 1].last or start
-    local function anchor(b) return b.bridgeHub.spot or b.last or b.stops[1] and b.stops[1].loc end
-    local order, from = {}, from0
-    while #run > 0 do
-        -- This continent's Hubs first; the sea is crossed once they are done.
-        local bestI, bestT, bestHere
-        for i, b in ipairs(run) do
-            local here = not from or yards(from, anchor(b)) ~= nil
-            local t = from and P.TravelSeconds(from, anchor(b), speed, faction) or 0
-            if t and (not bestT or here and not bestHere or here == bestHere and t < bestT) then bestI, bestT, bestHere = i, t, here end
-        end
-        local b = table.remove(run, bestI or 1)
-        order[#order + 1], from = b, anchor(b)
-    end
-    -- The Zone ring next: end the walk at a Hub it shares (unless that Hub's trip is the one under way).
-    local nextUp = blocks[i1]
-    local ring = nextUp and (nextUp.ring or nextUp.ringData) and rings()[nextUp.mapID]
-    if ring and #order > 1 then
-        for k = #order, 1, -1 do
-            local shared = false
-            for _, h in ipairs(ring.hubs) do
-                if order[k].bridgeHub.spot and inTown(order[k].bridgeHub, spot(nextUp.mapID, h.x, h.y)) then shared = true end
-            end
-            if shared and not (k == 1 and i0 == 1) then
-                table.insert(order, table.remove(order, k))
-                break
-            end
-        end
-    end
-    local changed = false
-    from = from0
-    for k, b in ipairs(order) do
-        if blocks[i0 + k - 1] ~= b then changed = true end
-        blocks[i0 + k - 1] = b
-        local to, name = anchor(b), b.bridgeHub.name
-        b.legBy, b.legLine = nil, nil
-        if from and to and b.bridgeHub.spot and not inTown(b.bridgeHub, from) then
-            local by = P.TravelSeconds(from, to, speed, faction)
-            local walk = P.TravelSeconds(from, to, speed, faction, NO_FLIGHTS)
-            if not yards(from, to) then b.legBy = 'sea'
-            elseif by and walk and by < walk - 1 then b.legBy = 'fly'
-            else b.legBy = 'walk' end
-            b.legLine = b.legBy == 'fly' and format('Fly to %s: you have the flight path, and it\'s quicker.', name)
-                or b.legBy == 'walk' and format('Walk or ride to %s.', name)
-                or format('Take the boat or zeppelin toward %s.', name)
-        end
-        from = to
-    end
-    return changed
-end
-
--- Stage 2's refit (R.Place): a bridge step new to the plan joins its Hub's bridge trip, else a new bridge trip after
--- the others, never a Zone ring (step 2 of a chain, on a bridge, isn't pulled onto the ring where step 1 finished).
-function R.PlaceBridge(blocks, st, s)
-    local hub = R.BridgeHub(st.row, st.loc, s)
-    if not hub then return false end
-    local target, lastAt, marker
-    for bi, b in ipairs(blocks) do
-        if b.bridge then
-            lastAt, marker = bi, marker or b.siblingOf
-            if not target and b.bridgeHub and b.bridgeHub.key == hub.key then target = b end
-        end
-    end
-    if not target then
-        target = {mapID = hub.mapID, zone = hub.trip, stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0, upgrades = {},
-            route = {}, minutes = 0, bridge = true, waits = true, bridgeHub = hub, bridgeName = hub.label, siblingOf = marker or {},
-            hubHint = not hub.capital and hub.spot or nil, last = st.loc}
-        table.insert(blocks, lastAt and lastAt + 1 or #blocks + 1, target)
-    end
-    target.route[#target.route + 1], target.stops[#target.stops + 1] = st, st
-    target.quests[st.row.quest] = true
-    target.minutes = (target.minutes or 0) + (st.work or 0) / 60
-    return true
+-- A spot in a Capital (a Capital Hub's map, zone-rings 27).
+local function inCapital(loc)
+    local all = rings()
+    local r = all and type(loc) == 'table' and loc.mapID and all[loc.mapID]
+    return type(r) == 'table' and r.capital == true
 end
 
 -- ---------------------------------------------------------------- Critical quests off the ring (ticket 08)
 -- A Critical quest (a dungeon breadcrumb or a step of a dungeon's quest series, QuestPlan's P.Critical) is due once
 -- the character is within about DUE_LEVELS of its dungeon's lowest level (and hasn't outleveled it). On the ring under
 -- way it just keeps its Stop (never dropped as gray). Elsewhere it is a reason to leave that ring at the next Hub: a
--- trip of its own goes first, taking along the other errands in the same town (other quests' steps, a bridge's pickups
--- and hand-ins, a class training line when the trainer is there). Further from its dungeon it waits, like any quest,
+-- trip of its own goes first, taking along the other errands in the same town (other quests' steps, another ring's
+-- pickups and hand-ins, a class training line when the trainer is there). Further from its dungeon it waits, like any quest,
 -- for a trip that goes there. Completionist stays on its ring (ticket 09). Steps inside the dungeon: ticket 16.
 local DUE_LEVELS = 3
 local CAPITAL = {[1453] = true, [1454] = true, [1455] = true, [1456] = true, [1457] = true, [1458] = true}
@@ -943,7 +703,7 @@ local function professionLine(spots, zone)
 end
 -- QuestPlan's P.Build, before routing: the due Critical quests' steps away from the ring under way (`homeMap`'s ring)
 -- become one trip per zone (`make`/`add` build blocks), and the errands in their towns move onto it: every step of an
--- ordinary trip, only pickups and hand-ins from a bridge's or another Zone ring's trip. Mid-ring (a plan from scratch
+-- ordinary trip, only pickups and hand-ins from another Zone ring's trip. Mid-ring (a plan from scratch
 -- away from a Hub) nothing moves: the Petal finishes first and the next Hub plans the trip (R.Decide).
 local TRIP_KEYS = {stops = true, work = true, value = true, quests = true, xp = true, gold = true, upgrades = true, estimated = true, chainEnds = true}
 -- Moves every step that `tripFor(st, block)` gives a trip onto that trip's block; the rest stay on their block (a copy
@@ -979,8 +739,8 @@ end
 -- included: the steps of the quest under way, or the chain's next pickup wherever its giver stands (the trainer's letter
 -- first when the chain was never started), with the errands in each town it stops in. Class travel the character knows
 -- (Teleport: Moonglade, a mage's teleports) is used when quicker. Ahead of dungeon trips, after the bag trip. A chain
--- quest abandoned drops that trip until Fresh Steps. Completionist the same. A Class trip's quests are on no Zone ring,
--- Waiting list or Bridge (the ring builder leaves them out). Training stays a line: when the trip stops in the class
+-- quest abandoned drops that trip until Fresh Steps. Completionist the same. A Class trip's quests are on no Zone ring
+-- (the ring builder leaves them out). Training stays a line: when the trip stops in the class
 -- trainer's town with training due but too dear, "Plan: you need 2g 40s more to train at Grezz Ragefist; grind some
 -- gold first."
 local NONE = {}
@@ -1277,7 +1037,7 @@ local function classTrips(blocks, s, make, add, current)
     end
     local function tripFor(st, from)
         for _, t in ipairs(trips) do if t.due[st] then return t end end
-        if from == current or from.bridge or from.ring or from.critical then if from == current or st.row.kind == 'objective' then return nil end end
+        if from == current or from.ring or from.critical then if from == current or st.row.kind == 'objective' then return nil end end
         for _, t in ipairs(trips) do if inTownOf(st.loc, t.spots) then return t end end
     end
     local out = carve(blocks, function(b) return b.bagRun end, tripFor, make, add)
@@ -1317,7 +1077,7 @@ function R.Critical(blocks, s, make, add, homeMap)
     end
     local current
     for _, b in ipairs(blocks) do if b.ring and b.mapID == homeMap then current = b end end
-    if current and R.from and R.from.map == homeMap and not R.MostlyGray(current.mapID, current.quests) then
+    if current and R.from and R.from.map == homeMap then
         R.held = true
         return blocks
     end
@@ -1326,11 +1086,15 @@ function R.Critical(blocks, s, make, add, homeMap)
     if completionist() then return blocks end
     current = nil
     for _, b in ipairs(blocks) do if b.ring and b.mapID == homeMap then current = b end end
-    local trips, zones = {}, {}
+    local trips, zones, capitalSteps = {}, {}, false
     for _, b in ipairs(blocks) do
-        if b ~= current and not b.bagRun and not b.classTrip then
+        if not b.bagRun and not b.classTrip then
             for _, st in ipairs(b.stops) do
-                local d = type(st.loc) == 'table' and R.Due(st.row.quest, s)
+                -- The ring under way keeps its own steps; its Capital Hub's (Orgrimmar on the Durotar ring, zone-rings
+                -- 27) are a town the trip stops in, as when the capital had no ring.
+                local mine = b == current and not inCapital(st.loc)
+                local d = not mine and type(st.loc) == 'table' and R.Due(st.row.quest, s)
+                if d and b == current then capitalSteps = true end
                 if d then
                     local t = trips[st.loc.mapID]
                     if not t then
@@ -1346,11 +1110,13 @@ function R.Critical(blocks, s, make, add, homeMap)
     local function tripFor(st, from)
         local t = trips[type(st.loc) == 'table' and st.loc.mapID]
         if t and t.due[st] then return t end
-        if from.bridge or from.ring or from.critical then if st.row.kind == 'objective' then return nil end end
+        if from.ring or from.critical then if st.row.kind == 'objective' then return nil end end
+        -- On the ring under way only its Capital Hub's steps can go (the town the trip stops in).
+        if from == current and not inCapital(st.loc) then return nil end
         for _, k in ipairs(zones) do if inTownOf(st.loc, trips[k].spots) then return trips[k] end end
     end
     local marker = {}
-    local out = carve(blocks, function(b) return b == current or b.bagRun or b.classTrip end, tripFor, make, add)
+    local out = carve(blocks, function(b) return (b == current and not capitalSteps) or b.bagRun or b.classTrip end, tripFor, make, add)
     for _, k in ipairs(zones) do
         local t, b = trips[k], trips[k].block
         local d, data = t.dungeon, ns.ForeverQuestData
@@ -1367,7 +1133,7 @@ function R.Critical(blocks, s, make, add, homeMap)
     end
     return out
 end
--- QuestPlan's P.Build, once the trips are scored and the bridge weighed: the Class trips go first (ticket 19), then the
+-- QuestPlan's P.Build, once the trips are scored: the Class trips go first (ticket 19), then the
 -- dungeon trips, best first, then the Profession trips (crafting plan ticket 10: after a Critical quest).
 function R.CriticalFirst(blocks)
     local class, list, prof, kept = {}, {}, {}, {}
@@ -1409,7 +1175,7 @@ end
 
 -- ---------------------------------------------------------------- dungeon steps, inside and ahead (ticket 16)
 -- A quest step picked up or handed in inside a dungeon or raid, and a dungeon quest's objective there, belongs to that
--- dungeon's trip, never a ring or bridge. Outside it waits for the run (QuestPlan's S1.awaits): one line under Later,
+-- dungeon's trip, never a ring. Outside it waits for the run (QuestPlan's S1.awaits): one line under Later,
 -- and the dungeon trip's first stop lists it ahead of time. Inside, the dungeon's steps go first (hand-ins, pickups,
 -- then objectives), each with its How line; a quest started by an item that drops there is picked up first. Questing
 -- inside never lets go of the order under way (R.Within). The outside steps of a dungeon's series stay where they are.
@@ -1829,13 +1595,15 @@ local function takeHolidayRows(out, s)
         -- Following a ring (or about to resume one in its zone), it waits for a Hub; off a ring it starts at once.
         local pos = type(s.position) == 'table' and s.position
         local first = P.locked and P.locked.plan and P.locked.plan.blocks[1]
-        local onRing = first and first.ringHub or not first and pos and R.Has(pos.mapID)
+        -- Alterac (on the Hillsbrad ring via Tarren Mill) and a Capital (on its Host Zone's ring) count as on a ring
+        -- (live-audit 10, zone-rings 27).
+        local onRing = first and first.ringHub or not first and pos and R.Has(R.HostMap(pos.mapID))
         if onRing and not R.HubAt(pos) then return end
         if E.db then
             E.db.holidayUnderway = h.name
             -- Started at a Hub of the ring followed: the plan made now saves the Return point (ticket 06).
             local hub = R.HubAt(pos)
-            if hub and not E.db.holidayReturn then R.holidayStart = {map = pos.mapID, hub = hub} end
+            if hub and not E.db.holidayReturn then R.holidayStart = {map = R.HostMap(pos.mapID), hub = hub} end
         end
     end
     R.holiday = h
@@ -1946,6 +1714,7 @@ local function flightName(p)
     return p.npc and P.ZoneName(p) or p.name or 'the flight master'
 end
 -- The two flight paths to use between `pos` and `to`, when flying is quicker than riding; nil otherwise.
+local NO_FLIGHTS = {}     -- TravelSeconds with no flight points: riding only
 local function quickerFlight(pos, to, s)
     local a, b = {E.World(pos.mapID, pos.x, pos.y)}, {E.World(to.mapID, to.x, to.y)}
     if not (a[1] and a[1] == b[1]) then return nil end
@@ -1968,7 +1737,7 @@ function R.ReturnFlight(plan, s)
         E.db.holidayBack = nil
         return nil
     end
-    local from, land = quickerFlight(pos, spot(back.map, h.x, h.y, h.name), s)
+    local from, land = quickerFlight(pos, spot(h.m or back.map, h.x, h.y, h.name), s)
     if not from then return nil end
     return {id = 'gf-plan:holiday-back-flight', kind = 'information', category = 'Questing', title = 'Fly to ' .. flightName(land),
         body = format('Fly from %s to %s, then go to %s: it\'s quicker than riding. GF takes you back to the ring where you left it.',
