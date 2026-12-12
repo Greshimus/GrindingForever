@@ -2671,6 +2671,8 @@ function P.Apply(out, s)
         for i, row in ipairs(top) do out[i] = row end
         for i, row in ipairs(rest) do out[#top + i] = row end
     end
+    -- The Petal lock (zone-rings 26) reads this pass's progress before Stage 2 decides.
+    if ns.RingPlan then ns.RingPlan.Track(s, out) end
     local slots, rows = {}, {}
     for i, row in ipairs(out) do
         if reorderable(row) and #rows < MAX_PLANNED then slots[#slots + 1], rows[#rows + 1] = i, row end
