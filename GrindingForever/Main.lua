@@ -4945,6 +4945,8 @@ local function initialize()
  if interface~=16001 or type(version)~='string'or not version:match('^1%.60%.')then ns.Print('This package is for the Forever 1.60 client. It is inactive on this client.');return end
  GrindingForeverLiveCharacterDB=type(GrindingForeverLiveCharacterDB)=='table'and GrindingForeverLiveCharacterDB or{}
  local d=GrindingForeverLiveCharacterDB;d.version=1;d.manual=d.manual or{};d.deferred={};d.recipeDeferred=d.recipeDeferred or{};d.farmFlags=d.farmFlags or{};d.journey=d.journey=='Completionist'and'Completionist'or'Leveling';d.pace=d.pace=='Relaxed'and'Relaxed'or'Grinding';d.collect=false;d.focusFishingPools=false
+ -- The "Plan ahead" switch is gone (live-audit 15): GF's plan always leads.
+ d.questPlanOff=nil
  E.db=d;ns.db=d;E.farmFlags=d.farmFlags
  ns.UIStyle.Initialize(d)
  ns.NormalUI.RefreshBackgroundOpacity()
@@ -5953,7 +5955,7 @@ local function safeSuccessor(row,s,greenRange)
 end
 -- GF's plan leads (QuestPlan.lua, with the Zone rings): its order is the only order.
 function Q.PlanLeads(s)
- return ns.QuestPlan and E.db and not E.db.questPlanOff and(E.db.journey~='Completionist'or ns.RingPlan and ns.RingPlan.Completionist(s))and true or false
+ return ns.QuestPlan and E.db and(E.db.journey~='Completionist'or ns.RingPlan and ns.RingPlan.Completionist(s))and true or false
 end
 -- The old safer quest hub (from before Zone rings): its pickups are marked, and rankQuestWork lifts the hub's own quest
 -- (the lead) with "Head to this hub for safer questing." With GF's plan leading there is no safer hub at all (Q.SaferHub
@@ -6664,7 +6666,8 @@ E.Order=function(rows,s)
  local first=out[1];local service=first and(first.urgentBags or first.kind=='train'or first.professionChoice or first.kind=='farm')
  -- Keep the current objective only when both choices are comparable and
  -- close together. It must yield to a higher tier or a new local hub.
- -- With GF's plan on, the plan's order is the only order (it holds by itself, QuestPlan.lua): no second hold here.
+ -- While GF's plan leads, its order is the only order (it holds by itself, QuestPlan.lua): no second hold here. This hold
+ -- is for Completionist off a ring (GF's world-wide order) until live-audit 17.
  local planLeads=Q.PlanLeads(s)
  if not planLeads and heldIndex and heldIndex>1 and not first.overworldTravel and not first.localCampIntro and first.questStep and first.kind=='objective'
     and heldRow.questStep and heldRow.kind=='objective' and first._questRisk==heldRow._questRisk and first._questPriority==heldRow._questPriority
@@ -14431,7 +14434,7 @@ local function canOffer()
  local finished=g and not g.paused and prep.planGoal==g and prep.plan and prep.plan.phase=='Complete'
  -- Dungeons are never recommended while GF's plan leads (Stage 1): only its level reminder. Preparing one stays the
  -- player's own choice in the Dungeons tab.
- local planLeads=ns.QuestPlan and E.db and not E.db.questPlanOff and(E.db.journey~='Completionist'or ns.RingPlan and ns.RingPlan.Completionist())
+ local planner=ns.ForeverQuestPlanner;local planLeads=planner and planner.PlanLeads and planner.PlanLeads() or false
  return not planLeads and N.model and N.model.goals.Dungeons and (not g or finished) and not E.Call(IsInInstance)
   and not (ns.FarmingPlanner and ns.FarmingPlanner.route)
   and (N.model.view=='All' or N.model.view=='Questing' or N.model.view=='Dungeons')

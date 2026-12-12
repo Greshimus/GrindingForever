@@ -147,8 +147,6 @@ local function build()
         {{'Grinding', 'Grinding'}, {'Relaxed', 'Relaxed'}},
         function() return saved('pace', 'Relaxed')() and 'Relaxed' or 'Grinding' end, panelChoice('pace', 'paceSwitch'))
     for _, row in ipairs(AUTOMATIC) do O.Checkbox(row[1], row[2], row[3], flag(row[1])) end
-    O.Checkbox('planAhead', 'Plan ahead', 'GF puts your quests into trips and adds errands, gold, profession and dungeon steps on the way.',
-        function() return not saved('questPlanOff', true)() end, function(on) call(plan() and plan().SetPlanEnabled, on) end)
     O.Checkbox('planWatch', 'Track the plan\'s quests in the objective tracker', 'GF adds the current trip\'s quests to the game\'s objective tracker.',
         function() return not saved('planWatchOff', true)() end, function(on) call(plan() and plan().SetWatch, on) end)
     O.Choice('continent', 'Quest continent', 'Automatic lets GF choose; otherwise GF keeps its quests on one continent.',

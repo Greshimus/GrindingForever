@@ -63,7 +63,7 @@ end
 function R.Completionist(s)
     s = s or E.state
     local pos = type(s) == 'table' and s.position
-    return E.db ~= nil and E.db.journey == 'Completionist' and not E.db.questPlanOff and type(pos) == 'table' and R.Has(R.HostMap(pos.mapID))
+    return E.db ~= nil and E.db.journey == 'Completionist' and type(pos) == 'table' and R.Has(R.HostMap(pos.mapID))
 end
 local function yards(a, b)
     local p, q = P.World(a), P.World(b)

@@ -48,7 +48,7 @@ local function num(v) if public(v) and type(v) == 'number' then return v end end
 -- Leveling, and Completionist in a zone with a Zone ring (ticket zone-rings 09, RingPlan.lua R.Completionist); elsewhere
 -- Completionist mode keeps its own world-wide order.
 local function enabled(s)
-    return not (E.db and (E.db.questPlanOff or E.db.journey == 'Completionist' and not (ns.RingPlan and ns.RingPlan.Completionist(s))))
+    return not (E.db and E.db.journey == 'Completionist' and not (ns.RingPlan and ns.RingPlan.Completionist(s)))
 end
 local function dismissed(id)
     if E.db and E.db.manual and E.db.manual[id] then return true end
@@ -2253,7 +2253,7 @@ local function markTrips(out, plan, afterRows)
     P.trips = {gen = tripGen, now, tripLine('Then', blocks[2]), laterLine(blocks)}
 end
 -- The group of each step shown (1 Now, 2 Then, 3 Later) and the heading lines, or nil when the list isn't the plan's
--- (plan off, the Gathering or Crafting view, a farming circuit). Steps GF builds after the plan (a group of nearby
+-- (Completionist off a ring, the Gathering or Crafting view, a farming circuit). Steps GF builds after the plan (a group of nearby
 -- objectives, a route card) take the group of the step before them.
 -- Bag spaces the ready hand-ins in the list free while the bags are nearly full (Main.lua's bag warning sends you to a
 -- vendor only when they don't free enough).
@@ -3232,7 +3232,7 @@ function P.ReportSections()
         if page ~= false then sec.lines[#sec.lines + 1] = page or line end
     end
     local s, plan = E.state, P.last
-    if not enabled() then say('The plan', 'The quest plan is off. Turn on "Plan ahead" in Options > AddOns > Grinding Forever.') return sections end
+    if not enabled() then say('The plan', 'Completionist: GF plans trips in a zone with a Zone ring. Here GF uses its world-wide order.') return sections end
     if not plan or type(s) ~= 'table' then say('The plan', 'No plan yet. Open the Grinding Forever window once, then try again.') return sections end
     local head = format('Level %d · %s', plan.level, V.Money(plan.pace.gold))
     say(head, format('Plan for your level %d character (%s):', plan.level, V.Money(plan.pace.gold)), false)
@@ -3409,15 +3409,8 @@ elseif events then
     pcall(events.RegisterEvent, events, 'TAXIMAP_OPENED')
 end
 
--- Plan ahead on/off, and GF's watches in the objective tracker (GF's options page; /gfg plan still works).
-function P.SetPlanEnabled(on)
-    if not E.db then return false end
-    E.db.questPlanOff = not on or nil
-    P.cache, P.watchSig = nil, nil
-    if not on then pcall(P.SyncWatches, nil, E.state) end
-    if ns.ProfessionGuide then ns.ProfessionGuide.dirty = true end
-    return true
-end
+-- GF's watches in the objective tracker (GF's options page; /gfg plan watch still works). The plan itself has no off
+-- switch (live-audit 15): a player who doesn't want it disables the addon.
 function P.SetWatch(on)
     if not E.db then return false end
     E.db.planWatchOff = not on or nil
@@ -3442,11 +3435,6 @@ if type(slash) == 'function' then
             end
             local word = message:lower():match('^%s*plan%s*(%a*)%s*$')
             if word then
-                if word == 'off' or word == 'on' then
-                    if not P.SetPlanEnabled(word == 'on') then ns.Print('Grinding Forever has not finished loading.') return end
-                    ns.Print(word == 'off' and 'Quest plan off: steps use the usual order.' or 'Quest plan on.')
-                    return
-                end
                 P.Report()
                 return
             end
