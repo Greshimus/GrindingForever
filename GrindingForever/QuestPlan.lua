@@ -15,7 +15,7 @@ local KILL_SECONDS, ELITE_FACTOR, OBJECT_SECONDS, EVENT_SECONDS, STOP_SECONDS = 
 local DEFAULT_CHANCE, MAX_OBJECTIVE_SECONDS = 0.4, 1800
 local FLIGHT_SPEED, FLIGHT_OVERHEAD, FLIGHT_MIN = 28, 90, 1500
 local WAIT_SECONDS, RIDE_SECONDS, UNREACHABLE = 150, 150, 3600
-local KEEP_FIRST, KEEP_BLOCK, HOME_ZONE, CROSS_SEA = 1.15, 1.25, 1.3, 3
+local KEEP_FIRST, CROSS_SEA = 1.15, 3
 local MAX_STOPS = 40
 local SMALL_TRIP_SECONDS, MOVE_GAIN_SECONDS, MAX_FIT_BLOCKS = 600, 30, 10 -- a trip this short fits in on the way
 local MUST_DO = {'localQuestTurnIn', 'localQuestPickup', 'starterTurnIn', 'localCampIntro', 'dungeonPrep', 'urgentBags', 'questStarterItem'}
@@ -1962,7 +1962,7 @@ function P.Build(rows, s, pace, bags)
         end
     end
     blocks = split
-    local here, home = start and start.mapID, start and world(start)
+    local here = start and start.mapID
     local committed = committedTrip(byZone)
     -- Standing in a Capital or a zone with no Hub of its own counts as the ring that carries it (zone-rings 27).
     local homeMap = committed or here and ns.RingPlan and ns.RingPlan.HostMap(here) or here
@@ -1973,31 +1973,17 @@ function P.Build(rows, s, pace, bags)
         routeBlock(b, start, speed, faction, P.firstRow)
         -- A Holiday starting at a Hub: the ring's walk from here is the Return point (holiday rings ticket 06).
         if b.ring and ns.RingPlan then ns.RingPlan.SaveReturn(b) end
-        b.score = b.value / max(1, b.minutes)
-        -- A ring never finishes (zone-rings 27): its block exists while it has a Petal for the player at their level.
-        if b.mapID == homeMap then b.score = b.score * HOME_ZONE end
-        -- The first trip, like later ones, finishes this continent unless the other side is clearly (CROSS_SEA times) better.
-        local w = world(b.stops[1].loc)
-        if home and w and w[1] == home[1] then b.score = b.score * CROSS_SEA end
     end
-    -- The score orders only the trips after the ring, and picks the next place when the player is on no ring (a ring
-    -- ended, or off every ring): the one place a score still decides (zone-rings 24).
-    sort(blocks, function(a, b) return a.score > b.score end)
-    -- The ring the player is on leads, whatever the scores (zone-rings 24; owner's rule: Band, Ring and Petal replace the
-    -- score order): after a reload or a Hub return it keeps going until a leave condition lets it go.
-    local current = ns.RingPlan and ns.RingPlan.Current(blocks, s)
-    if current then
-        table.insert(blocks, 1, table.remove(blocks, current))
-    -- Keep the trip under way unless another one is clearly better (with the home bonus above, about 60% better).
-    elseif committed and blocks[1] and blocks[1].mapID ~= committed then
-        for i, b in ipairs(blocks) do
-            if b.mapID == committed and b.score * KEEP_BLOCK >= blocks[1].score then
-                table.remove(blocks, i)
-                table.insert(blocks, 1, b)
-                break
-            end
-        end
+    -- No score picks the first trip (live-audit 05; owner's rule: Band, Ring and Petal replace the score order). The
+    -- ring the player is on leads (the Petal lock, zone-rings 26; else the zone-rings 24 finder): after a reload or a
+    -- Hub return it keeps going until a leave condition lets it go. Else the trip under way keeps going. Else the
+    -- Band picks the next ring: a Branch held, the nearest ring with quests at their level, the first in questing order.
+    local first = ns.RingPlan and ns.RingPlan.Current(blocks, s)
+    if not first and committed then
+        for i, b in ipairs(blocks) do if b.mapID == committed then first = i break end end
     end
+    first = first or ns.RingPlan and ns.RingPlan.Next(blocks, s, start, speed, faction)
+    if first then table.insert(blocks, 1, table.remove(blocks, first)) end
     -- Completionist: the ring of the zone the player is in goes first (ticket zone-rings 09), while it has a Petal for
     -- them, like any ring (zone-rings 27); nothing else outscores it.
     local hereRing = here and ns.RingPlan and ns.RingPlan.HostMap(here) or here
