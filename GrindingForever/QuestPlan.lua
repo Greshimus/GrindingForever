@@ -1964,7 +1964,8 @@ function P.Build(rows, s, pace, bags)
     blocks = split
     local here, home = start and start.mapID, start and world(start)
     local committed = committedTrip(byZone)
-    local homeMap = committed or here
+    -- Standing in a Capital or a zone with no Hub of its own counts as the ring that carries it (zone-rings 27).
+    local homeMap = committed or here and ns.RingPlan and ns.RingPlan.HostMap(here) or here
     -- Critical quests elsewhere whose dungeon is near: a trip of their own, with the errands in their town (RingPlan.lua,
     -- ticket zone-rings 08).
     if ns.RingPlan then blocks = ns.RingPlan.Critical(blocks, s, newBlock, addStop, homeMap) end

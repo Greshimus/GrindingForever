@@ -36,17 +36,26 @@ function R.Has(mapID)
     local ring = all and mapID and all[mapID]
     return type(ring) == 'table' and type(ring.hubs) == 'table' and ring.hubs[1] ~= nil
 end
--- A ring holds every quest of its zone at every level (zone-rings 27: no Waiting list, no Bridge rings); the planner
--- skips steps above the player's level until they come in range. Only a Class trip's quest (ticket 19) is never a Stop
--- on its zone's ring: it belongs to its class chain.
-local function offRing(q) return R.ClassQuest(q) end
 -- The ring that carries a zone's Petals when the zone has no Hub for the faction (zone-rings 25, decision 2b: Horde
 -- Alterac's are Tarren Mill's, on the Hillsbrad ring), or the ring a Capital is a Hub of (zone-rings 27: Orgrimmar on
 -- the Durotar ring), else the zone itself.
+local capitalRing = setmetatable({}, {__mode = 'k'})   -- rings table -> {[capital map] = ring map}
 function R.HostMap(mapID)
     local all = rings()
-    local ring = all and mapID and all[mapID]
-    return type(ring) == 'table' and ring.host or mapID
+    if not (all and mapID) then return mapID end
+    local ring = all[mapID]
+    if type(ring) == 'table' then return ring.host or mapID end
+    local byCapital = capitalRing[all]
+    if not byCapital then
+        byCapital = {}
+        for map, r in pairs(all) do
+            for _, h in ipairs(type(r) == 'table' and r.hubs or {}) do
+                if h.capital and h.m then byCapital[h.m] = map end
+            end
+        end
+        capitalRing[all] = byCapital
+    end
+    return byCapital[mapID] or mapID
 end
 -- The Completionist journey on a ring (ticket 09): GF's planner walks the ring of the zone the player stands in (gray
 -- quests kept); like any ring it is left when it has no Petal for the player at their level (zone-rings 27); elsewhere
@@ -61,6 +70,11 @@ local function yards(a, b)
     if p and q and p[1] == q[1] then return math.sqrt((p[2] - q[2]) ^ 2 + (p[3] - q[3]) ^ 2) end
 end
 local function spot(mapID, x, y, name) return {mapID = mapID, x = x, y = y, name = name} end
+-- A Hub's spot (kept on the Hub): a Capital Hub stands on its own map (zone-rings 27), every other Hub on its ring's.
+function R.HubSpot(h, mapID)
+    h._spot = h._spot or spot(h.m or mapID, h.x, h.y, h.name)
+    return h._spot
+end
 local function has(list, q)
     for _, v in ipairs(list or {}) do if v == q then return true end end
     return false
@@ -76,8 +90,7 @@ end
 local function places(mapID, ring)
     local list = {}
     for hi, h in ipairs(ring.hubs) do
-        h._spot = h._spot or spot(h.m or mapID, h.x, h.y, h.name)   -- m: a Capital Hub, on its own map (zone-rings 27)
-        list[#list + 1] = {hub = hi, loc = h._spot}
+        list[#list + 1] = {hub = hi, loc = R.HubSpot(h, mapID)}
         for pi, petal in ipairs(h.petals or {}) do
             for si, st in ipairs(petal.stops or {}) do
                 st._spot = st._spot or spot(st.m or mapID, st.x, st.y)   -- m: a Stop on another zone's map (zone-rings 25)
@@ -500,7 +513,7 @@ function R.Place(blocks, st)
     local loc = st.loc
     if R.PlaceHoliday(blocks, st) then return true end
     if R.PlaceClass(blocks, st) then return true end
-    if offRing(st.row.quest) then return false end
+    if R.ClassQuest(st.row.quest) then return false end
     local home, model = R.RingOf(st.row, loc), nil
     for _, b in ipairs(blocks) do if b.ringData and b.mapID == home then model = b break end end
     if not model then return false end
@@ -571,7 +584,7 @@ local function questSet(mapID)
         add(h.pickup) add(h.turnin) add(h.work)
         for _, petal in ipairs(h.petals or {}) do for _, st in ipairs(petal.stops or {}) do add(st.work) end end
     end
-    for q in pairs(set) do if offRing(q) then set[q] = nil end end
+    for q in pairs(set) do if R.ClassQuest(q) then set[q] = nil end end
     ring._quests = set
     return set
 end
@@ -590,7 +603,7 @@ function R.RingOf(row, loc)
     if not map then return nil end
     local home = R.HostMap(map)
     local q = type(row) == 'table' and row.quest
-    if type(q) ~= 'number' or offRing(q) then return home end
+    if type(q) ~= 'number' or R.ClassQuest(q) then return home end
     local set = questSet(home)
     if set and set[q] then return home end
     local action, all, best, bestD = ACTION[row.kind], rings(), nil, nil
@@ -1737,7 +1750,7 @@ function R.ReturnFlight(plan, s)
         E.db.holidayBack = nil
         return nil
     end
-    local from, land = quickerFlight(pos, spot(h.m or back.map, h.x, h.y, h.name), s)
+    local from, land = quickerFlight(pos, R.HubSpot(h, back.map), s)
     if not from then return nil end
     return {id = 'gf-plan:holiday-back-flight', kind = 'information', category = 'Questing', title = 'Fly to ' .. flightName(land),
         body = format('Fly from %s to %s, then go to %s: it\'s quicker than riding. GF takes you back to the ring where you left it.',

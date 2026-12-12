@@ -686,7 +686,7 @@ end
 local function backHub(map, start)
     local best, bestD
     for _, h in ipairs(ringHubs(map)) do
-        local at = spot(h.m or map, h.x, h.y, h.name)   -- m: a Capital Hub, on its own map (zone-rings 27)
+        local at = R.HubSpot(h, map)
         local d = yards(at, start) or huge
         if not bestD or d < bestD then best, bestD = at, d end
     end
@@ -736,8 +736,9 @@ local function canStart(s)
     if R.holiday or R.HubAt(s.position) == nil then return false end
     local here = s.position.mapID
     local b = ringUnderWay()
-    if b then return b.mapID == here end
-    return R.HostMap(here) == here
+    -- A Capital Hub is a Hub of its Host Zone's ring (zone-rings 27).
+    if b then return R.HostMap(here) == b.mapID end
+    return R.Has(R.HostMap(here))
 end
 
 -- The trip's supplies now: each {item, target}, with the tracked part following the recipes still tracked (untracking

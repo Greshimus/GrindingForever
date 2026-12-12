@@ -301,7 +301,7 @@ end
 local function backHub(map, to)
     local best, bestD
     for _, h in ipairs(ringHubs(map)) do
-        local at = {mapID = h.m or map, x = h.x, y = h.y, name = h.name}   -- m: a Capital Hub (zone-rings 27)
+        local at = R.HubSpot(h, map)
         local d = yards(at, to) or huge
         if not bestD or d < bestD then best, bestD = at, d end
     end
