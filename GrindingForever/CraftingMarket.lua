@@ -1,8 +1,8 @@
 -- Worth buying list, Auction list and the products to keep (crafting plan ticket 08, owner 2026-12-08).
 -- * Worth buying (shown only while the Auction House is open): reagents for recipes the character knows whose craft
 --   turns a profit or that make something really useful: a gear upgrade first, a bag bigger than one worn, then
---   leveling consumables up to about 2 levels' worth from the best recipe known: stat buffs (food and potions whose
---   Use line gives a stat), healing and mana potions, bandages only for a class that can't heal itself; no armor
+--   leveling consumables up to about 2 levels' worth from the best recipe known: stat buffs (food, potions and
+--   weapon oils whose Use line gives a stat, health, HP5 or a resistance), healing and mana potions, bandages only for a class that can't heal itself; no armor
 --   kits or weapon stones (ticket 19, owner 2026-12-10). Never for skill-ups alone. A profit means a vendor pays more for one
 --   craft than buying its missing reagents costs now (ticket 18, owner 2026-12-10): what the bags and bank hold costs
 --   nothing, vendor goods at the vendor, the rest at an auction price seen in the last 14 days; the product's auction
@@ -27,16 +27,19 @@ local NONE = {}
 M.FRESH_DAYS, M.CUT, M.PROFIT = 14, 0.95, 1.10
 M.AUCTION_MIN = 5000 -- copper: the least a stack must gain over the vendor to be worth posting (ticket 20)
 -- About 2 levels' worth of each leveling consumable (owner, 2026-12-08). Ammo only for hunters.
-M.KEEP = {food = 20, bandage = 20, healpotion = 6, potion = 4, ammo = 1000}
-local KIND_WORD = {food = 'food', bandage = 'bandages', healpotion = 'potions', potion = 'potions', ammo = 'ammo'}
+M.KEEP = {food = 20, bandage = 20, healpotion = 6, potion = 4, oil = 4, ammo = 1000}
+local KIND_WORD = {food = 'food', bandage = 'bandages', healpotion = 'potions', potion = 'potions', oil = 'oils', ammo = 'ammo'}
 -- Classes that heal themselves: bandages are pointless to them (owner, 2026-12-10; ticket 19). They buy none, and
 -- the ones in their bags are sold.
 local SELF_HEAL = {DRUID = true, PALADIN = true, SHAMAN = true, PRIEST = true}
 -- "Useful to me boils down to statistical buffs" (owner, ticket 19): a food or other potion is suggested only when
--- its Use line (state.useText, the game's tooltip) gives a stat. No line read yet: not a stat buff.
+-- its Use line (state.useText, the game's tooltip) gives a stat. Health counts, "even if it's HP5", and so do
+-- resistances and weapon oils (owner, 2026-12-11); a food's "Restores 552 health over 21 sec" is healing, not a
+-- buff. No line read yet: not a stat buff.
 local STAT_WORDS = {'strength', 'agility', 'stamina', 'intellect', 'spirit', 'armor', 'attack power', 'spell damage',
-    'damage done', 'healing done', 'critical', 'mana every 5', 'mana per 5'}
-local STAT_BUFF_KIND = {food = true, potion = true}
+    'damage done', 'healing done', 'critical', 'mana every 5', 'mana per 5', 'maximum health', 'health every 5',
+    'health per 5', 'resistance'}
+local STAT_BUFF_KIND = {food = true, potion = true, oil = true}
 local function statBuff(state, item)
     local text = state.useText and state.useText(item)
     if type(text) ~= 'string' then return false end
@@ -156,7 +159,7 @@ local function producers(state)
     return out
 end
 M.Producers = producers
--- An item's kind: food, bandage, healpotion, potion, ammo, bag, gear, or nil. state.info(item) gives
+-- An item's kind: food, bandage, healpotion, potion, oil, ammo, bag, gear, or nil. state.info(item) gives
 -- {class = item class ID, minLevel}; `profession` is who makes it.
 function M.Kind(state, item, profession)
     if NOT_KEPT[item] then return nil end
@@ -170,6 +173,7 @@ function M.Kind(state, item, profession)
         if profession == 'Cooking' then return 'food' end
         if profession == 'First Aid' then return 'bandage' end
         if profession == 'Alchemy' then return 'potion' end
+        if profession == 'Enchanting' then return 'oil' end -- wizard and mana oils (owner, 2026-12-11)
     end
     return nil
 end
