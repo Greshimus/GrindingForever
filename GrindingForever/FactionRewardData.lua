@@ -810,6 +810,17 @@ ns.FactionRewardData = {
       {item=270887,standing="Honored",kind="other",soulbound=true,currency={3402,1200},vendors={256384}}, -- Advertising License Application
       {item=262764,standing="Exalted",kind="other",soulbound=true,currency={3402,200},vendors={256384}}, -- Durotar Supply and Logistics Tabard
     }},
+    [2740] = {checked="2026-12-11",rewards={ -- Kirin Tor
+      {item=276984,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={32287}}, -- Plans: Azure Skyforged Helm
+      {item=276985,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={32287}}, -- Plans: Azure Skyforged Pauldrons
+      {item=276986,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={32287}}, -- Pattern: Azure Gustwoven Hood
+      {item=276987,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={32287}}, -- Pattern: Azure Gustwoven Spaulders
+      {item=276988,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={32287}}, -- Pattern: Azure Windraveled Cover
+      {item=276989,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={32287}}, -- Pattern: Azure Windraveled Drapes
+      {item=276990,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={32287}}, -- Pattern: Azure Stormsewn Cowl
+      {item=276991,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={32287}}, -- Pattern: Azure Stormsewn Epaulets
+      {item=285327,standing="Exalted",kind="other",soulbound=true,price=250000,vendors={28776,32287}}, -- Kirin Tor Tabard
+    }},
     [2758] = {checked="2026-12-09",rewards={ -- Nightclaw Druids
       {item=276929,standing="Friendly",kind="recipe",soulbound=true,price=950,vendors={254151}}, -- Plans: Cloudy Skyforged Wristguards
       {item=276930,standing="Friendly",kind="recipe",soulbound=true,price=1100,vendors={254151}}, -- Plans: Cloudy Skyforged Gauntlets
@@ -861,6 +872,16 @@ ns.FactionRewardData = {
       {item=276974,standing="Honored",kind="recipe",soulbound=true,price=1250,vendors={254151}}, -- Pattern: Azure Stormsewn Leggings
       {item=280347,standing="Revered",kind="other",soulbound=true,price=5000,vendors={254151}}, -- Shadowgale Squirrel
     }},
+    [2787] = {checked="2026-12-11",rewards={ -- Earthen Ring
+      {item=276976,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={264078}}, -- Plans: Cloudy Skyforged Helm
+      {item=276977,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={264078}}, -- Plans: Cloudy Skyforged Pauldrons
+      {item=276978,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={264078}}, -- Pattern: Cloudy Gustwoven Hood
+      {item=276979,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={264078}}, -- Pattern: Cloudy Gustwoven Spaulders
+      {item=276980,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={264078}}, -- Pattern: Cloudy Windraveled Cover
+      {item=276981,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={264078}}, -- Pattern: Cloudy Windraveled Drapes
+      {item=276982,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={264078}}, -- Pattern: Cloudy Stormsewn Cowl
+      {item=276983,standing="Friendly",kind="recipe",soulbound=true,price=100000,vendors={264078}}, -- Pattern: Cloudy Stormsewn Epaulets
+    }},
   },
   currencies = {
     [3402] = "Merchant's Favor",
@@ -870,6 +891,8 @@ ns.FactionRewardData = {
     [11557] = "Meilosh",
     [12944] = "Lokhtos Darkbargainer",
     [14921] = "Rin'wosho the Trader",
+    [28776] = "Elizabeth Ross",
+    [32287] = "Archmage Alvareaux",
     [248196] = "Apothecary Durelle",
     [248197] = "Gor'mak",
     [248198] = "Aza'bek",
@@ -889,6 +912,7 @@ ns.FactionRewardData = {
     [256733] = "Fritz Fizzle",
     [256734] = "Daniel Stitchsong",
     [256735] = "Mivin Shadowweave",
+    [264078] = "Sutara Plainstalker",
     [265574] = "Winklespark",
     [265575] = "Gezzy Gunkgear",
     [265576] = "Rettrick",
