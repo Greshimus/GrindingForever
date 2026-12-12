@@ -2844,7 +2844,7 @@ end
 
 local baseOrder = E.Order
 -- Holiday quests stay only on a ticked Holiday's ring, whatever path the list took (holiday rings ticket 08): the plan
--- off, a dungeon's steps put back after the Holiday's rows, or the usual order after an error.
+-- not leading, a dungeon's steps put back after the Holiday's rows, or the usual order after an error.
 local function holidayRingOnly(list, all)
     if ns.RingPlan and ns.RingPlan.DropHolidayQuests then ns.RingPlan.DropHolidayQuests(list, all) end
     return list

@@ -1590,7 +1590,7 @@ local function holidayLive(name)
 end
 -- Ticket 08: a holiday quest (Main.lua's Q.seasonalQuests) is a step only as one of the Holiday's own rows
 -- (row._holiday). Whatever else brought it (an NPC offering it, a zone loop, the quest log, a dungeon's steps, another
--- Leg or an unticked Holiday) leaves the step list. `all`: the quest plan is off, so no Holiday runs and none stays.
+-- Leg or an unticked Holiday) leaves the step list. `all`: GF's plan doesn't lead (Completionist off a ring), so no Holiday runs and none stays.
 function R.DropHolidayQuests(out, all)
     local Q = ns.ForeverQuestPlanner
     local holiday = Q and Q.seasonalQuests
