@@ -1040,8 +1040,8 @@ end
 -- The "Next:" card (live-audit 11, owner's Q5): only when the plan has no trip at all, so nothing to take anywhere at
 -- the player's level. It names the road's next ring and the level its quests open at, and points to that ring's Hub
 -- nearest the player: "Nothing to take at your level. Next: The Barrens, quests open at level 21. Until then: kill mobs
--- at your level, or run Wailing Caverns (due)." While a ring has work there is no preview (ADR 0001). A Completionist's
--- Zone complete note already names the same ring, so then no card.
+-- at your level, or run Wailing Caverns (due)." While a ring has work there is no preview (ADR 0001). When a
+-- Completionist's Zone complete note would show too, the card takes its place (owner, 2026-12-13: "card instead").
 function P.LookAhead(plan, s, out, at)
     -- During a trip the road isn't shown, so the step list never waits for it (it is still worked out, for its page).
     local nextUp, road = P.RoadNextRing(s, plan, nil, plan.blocks and plan.blocks[1] and true or 'shown')
@@ -1050,8 +1050,13 @@ function P.LookAhead(plan, s, out, at)
     if plan.blocks and plan.blocks[1] then return end
     if P.Dismissed('gf-plan:road') then return end
     if questStepsHere(out, s) then return end
-    for _, row in ipairs(out) do
-        if row.zoneComplete then return end
+    -- A Completionist's Zone complete note would say the same: the card shows in its place (owner, 2026-12-13).
+    for i, row in ipairs(out) do
+        if row.zoneComplete then
+            table.remove(out, i)
+            at = i
+            break
+        end
     end
     local due = dueNow(road, num(s.level) or 1)
     table.insert(out, at or (#out + 1), {id = 'gf-plan:road', kind = 'information', category = 'Questing',
