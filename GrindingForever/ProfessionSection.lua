@@ -165,7 +165,7 @@ local function block(c, p)
         -- Nothing to craft but a missing in-between piece (crafting-plan 24): the step list's line, with Skip only.
         local need = rowsWhere(function(r) return r.craftSession == 'missing' end)[1]
         if not rows[1] and need then
-            b.next = 'Next: ' .. tostring(need.title):gsub('^[^:]*: ', '')
+            b.next = 'Next: needs ' .. tostring(need.needName)
             b.why = need.detail
             b.buttons = {skip(need.id)}
         end
