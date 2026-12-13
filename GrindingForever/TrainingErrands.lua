@@ -104,11 +104,25 @@ end
 local function trainersFor(profession, newCap, faction)
     local out = {}
     local fixed = RANK_TRAINERS[profession] and RANK_TRAINERS[profession][newCap]
+    local roster = ns.ProfessionOnboardingTrainers or NONE
     if fixed then
-        for _, s in ipairs(fixed) do if sides(s, faction) then out[#out + 1] = s end end
+        for _, s in ipairs(fixed) do
+            if sides(s, faction) then
+                -- The roster's record of the same trainer (crafting-plan 25) gives the npc and, when the list has
+                -- none, the spot.
+                local r
+                for _, e in ipairs(s.name and roster[SKILL_IDS[profession]] or NONE) do
+                    if e.name == s.name and e.mapID == s.mapID then r = e; break end
+                end
+                if r and not (s.npcID and s.x) then
+                    s = {npcID = s.npcID or r.npcID, name = s.name, mapID = s.mapID, x = s.x or r.x, y = s.y or r.y,
+                        town = s.town, faction = s.faction}
+                end
+                out[#out + 1] = s
+            end
+        end
         return out
     end
-    local roster = ns.ProfessionOnboardingTrainers or NONE
     local capitals, rest = {}, {}
     for _, s in ipairs(roster[SKILL_IDS[profession]] or NONE) do
         if sides(s, faction) and rosterTeaches(s.role, newCap, profession) then

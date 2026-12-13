@@ -152,13 +152,27 @@ local function pathRecipes(profession)
 end
 
 -- ---------------------------------------------------------------- the town
--- What a trainer can teach, from the title: up to this rank cap.
+-- What a trainer can teach, from the title: recipes below this skill. An Expert-titled crafter (Tarn, Karolek)
+-- teaches recipes up to skill 150 only: every one of the owner's twelve trainer captures of them stops there
+-- (crafting-plan 25), while Artisan-titled ones (Una, Kitta Firewind) go on to 200-225.
 local function trainerCap(role)
     role = tostring(role or '')
+    if role:find('^Expert ') then return 151 end
     if role:find('Artisan') or role:find('Master') or role:find('Superior') then return 300 end
     if role:find('Expert') then return 225 end
     if role:find('Journeyman') or role:find('Junior') or role:find('Apprentice') then return 150 end
     return 225
+end
+-- Which rank a crafter teaches, from the title (crafting-plan 25): Journeyman- and Expert-titled trainers teach up to
+-- Journeyman, Artisan-titled ones (Una, Telonis) Expert, Master-titled ones (Hahrana Ironhide) Artisan. The same
+-- trainers as TrainingErrands.RANK_TRAINERS. Any other title (gathering, cooking, an untitled trainer) teaches every
+-- rank its recipes reach.
+local function rankCap(role)
+    role = tostring(role or '')
+    if role:find('^Master ') then return 300 end
+    if role:find('^Artisan ') then return 225 end
+    if role:find('^Expert ') or role:find('^Journeyman ') then return 150 end
+    return trainerCap(role)
 end
 local function stationsAt(name, mapID)
     for _, place in ipairs(facts().Stations or NONE) do
@@ -190,7 +204,8 @@ function S.Town(name, mapID, faction, capital, near)
             local here = site.mapID == mapID and (capital or (near and near(site)))
             if side and here then
                 local list = town.trainers[profession] or {}
-                list[#list + 1] = {npcID = site.npcID, name = site.name, cap = trainerCap(site.role), mapID = site.mapID,
+                list[#list + 1] = {npcID = site.npcID, name = site.name, cap = trainerCap(site.role),
+                    rank = rankCap(site.role), mapID = site.mapID,
                     x = site.x, y = site.y}
                 town.trainers[profession] = list
             end
@@ -198,10 +213,13 @@ function S.Town(name, mapID, faction, capital, near)
     end
     return town
 end
-local function trainerFor(town, profession, cap)
+-- The trainer here whose recipes reach `cap` (`what` = 'cap'), or who teaches the rank `cap` (`what` = 'rank'); of
+-- several, the one who reaches least past it.
+local function trainerFor(town, profession, cap, what)
+    what = what or 'cap'
     local best
     for _, t in ipairs(town.trainers[profession] or NONE) do
-        if t.cap >= cap and (not best or t.cap < best.cap) then best = t end
+        if t[what] >= cap and (not best or t[what] < best[what]) then best = t end
     end
     return best
 end
@@ -424,7 +442,7 @@ local function planProfession(state, town, profession)
         local gate = nextGate(cap)
         if gate and not trainedRanks[gate.cap] and whole >= gate.skill and level >= gate.level
             and not special(profession, cap) then
-            local trainer = trainerFor(town, profession, gate.cap)
+            local trainer = trainerFor(town, profession, gate.cap, 'rank')
             if trainer then
                 trainedRanks[gate.cap] = true
                 events[#events + 1] = {kind = 'rank', rank = gate.cap, at = whole, trainer = trainer}
