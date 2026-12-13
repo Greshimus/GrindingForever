@@ -12383,7 +12383,7 @@ function Q.Plan(state)
      end
     end
     candidate.localMissing=localMissing
-    local allowed=localMissing or not remoteMissing or state.allowNonlocalMaterials
+    local allowed=localMissing or not remoteMissing
     if allowed and better(candidate,best)then best=candidate end
    end
   end
@@ -12550,7 +12550,7 @@ local _,ns=...
 local Q,P=ns.QuestGathering,ns.ProfessionGuide
 local E=ns.Forever or ns.SharedExplorer
 if not Q or not P or not E then return end
-local R={books={},deferred={},epoch=0};Q.Runtime=R
+local R={books={},epoch=0};Q.Runtime=R
 function R.SaveBook(profession,rank,rows)
  local previous=R.books[profession] or E.db and E.db.craftingBooks and E.db.craftingBooks[profession]
  local book={rank=rank,rows=rows}
@@ -12924,7 +12924,6 @@ function R.Sources(plan,pos,rows)
  end
  return sources
 end
-local function isDeferred(id)return(R.deferred[id]or 0)>now()end
 -- The old "Craft / Prepare N × <recipe>" batches retired (crafting plan ticket 05): crafting is the Hub's Crafting
 -- session below. The old "Unlock <rank>" rows retired too (crafting plan ticket 09): training is a Hub errand
 -- (R.WithTraining, TrainingErrands.lua).
@@ -13177,7 +13176,7 @@ function R.Apply(rows)
    or out[at].dungeonPrep and out[at].kind=='dungeonRun' or out[at].nearbyRecipeVendor or out[at].adaptiveVendor
    or out[at].kind=='sell'or out[at].kind=='train'or out[at].trainingRequired or out[at].professionChoice
    or out[at].kind=='turnin'and(distance(position(),out[at].destination)or math.huge)<=150)do at=at+1 end
- if workflow=='Questing'and (active or pending)then
+ if active or pending then
   local focus=active or pending
   for index,row in ipairs(out)do if row.id==focus.id then at=math.max(at,index+1);break end end
  end
@@ -13225,7 +13224,7 @@ P.Skip=function(...)
   if ns.NormalUI then ns.NormalUI.Resync()end;return true
  end
  if row and row.integratedProfession then
-  R.deferred[row.id]=now()+600;R.focus=nil;P.selected=nil;P.Refresh()
+  R.focus=nil;P.selected=nil;P.Refresh()
   if ns.NormalUI then ns.NormalUI.Resync()end;return true
  end
  return skip(...)
