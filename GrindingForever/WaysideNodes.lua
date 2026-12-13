@@ -185,7 +185,8 @@ end
 local function placeMinimap(hit, pos)
     if not Minimap then return end
     local M = ns.KnownNodePins
-    local w, h = hit and pos and mapSize(hit.mapID)
+    local w, h
+    if hit and pos then w, h = mapSize(hit.mapID) end   -- not `hit and pos and mapSize(...)`: that keeps only w
     local radius = w and M and call(M.Range)
     local px, py
     if radius and M.Project and not call(IsIndoors) then
