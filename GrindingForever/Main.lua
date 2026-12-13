@@ -2790,7 +2790,7 @@ function N.Tick()
    if instance and ti==instance and x and y and tx and ty and facing then
     target={instance=ti,x=tx,y=ty,mapID=destination.mapID};N.target=target
     local dx,dy=tx-x,ty-y;N.yards=math.sqrt(dx*dx+dy*dy)
-    N.bearing=N.Bearing(dx,dy);N.angle=N.bearing-facing;N.navigation="Destination: "..destination.name
+    N.bearing=N.Bearing(dx,dy);N.angle=N.bearing-facing;N.navigation="Destination: "..(destination.name or destination.zone or (P.selected and P.selected.title) or "your step")
     N.RenderArrow()
    elseif P.selected and destination.mapID~=pos.mapID and (P.selected.routeGroup
      or P.selected.questStep and ns.Forever.db and ns.Forever.db.journey=='Completionist') then

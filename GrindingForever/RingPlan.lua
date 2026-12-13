@@ -763,9 +763,20 @@ function R.Track(s, rows, moved)
     end
     if not next(moved or NONE) then return end
     local best = intent(s, rows, moved, held)
-    if best and not (lock and not lock.done and lock.key == best.key) then
-        E.db.petalLock, R.relock = best, true
+    -- The Petal under way keeps the lead until its quests are handed in or abandoned (zone-rings 05 and 26, live-audit
+    -- 19): with a lock not done, or with no lock yet, the ring Petal the order leads with while any of its quests is
+    -- in the log (an order made while questing elsewhere has no Petal under way). Progress on another Petal of that
+    -- ring doesn't move it; a Petal on another ring does.
+    if not best then return end
+    if lock and not lock.done then
+        if lock.map == best.map then return end
+    elseif not lock and R.why ~= 'elsewhere' then
+        local b = P.locked and P.locked.plan and P.locked.plan.blocks[1]
+        if b and b.ringHub and b.mapID == best.map and not (b.ringHubIndex == best.hub and b.ringPetal == best.petal) then
+            for q in pairs(b.quests or NONE) do if held[q] then return end end
+        end
     end
+    E.db.petalLock, R.relock = best, true
 end
 -- The next ring when the player is on none (live-audit 05; the Band, ADR 0006): a Branch the player holds (a quest in
 -- the log that a ring lists as opening it), otherwise the nearest ring with quests at their level (a step not gray),

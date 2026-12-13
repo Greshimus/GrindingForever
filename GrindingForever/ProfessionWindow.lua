@@ -129,7 +129,7 @@ end
 
 local function applyList(scrollBox)
     if replacing or not scrollBox then return end
-    local source = scrollBox:GetDataProvider()
+    local source = scrollBox.GetDataProvider and scrollBox:GetDataProvider()
     if not (source and source.GetRootNode) then return end
     if not builtProviders[source] then nativeProvider = source end
     local base = builtProviders[source] and nativeProvider or source
