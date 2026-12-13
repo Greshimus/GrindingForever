@@ -1539,20 +1539,21 @@ end
 -- return to a ring already left (no saved place, no finished lock). Off every ring the Band picks, as for Leveling.
 -- R.ZoneTarget: the ring map Completionist works now, or nil (Leveling, or off every ring).
 function R.ZoneTarget(s)
-    if not completionist() then return nil end
+    if not completionist() or type(s) ~= 'table' then return nil end
     local lock = currentLock()
     if lock and not lock.done then return lock.map end
-    local pos = type(s) == 'table' and s.position
+    local pos = s.position
     local map = type(pos) == 'table' and R.HostMap(pos.mapID)
     if map and R.Has(map) then return map end
 end
+-- A ring's block before R.Explode (b.ring), or one of its Petals after it (b.ringData); never a bag run.
+local function ringBlock(b) return (b.ring or b.ringData) and not b.bagRun end
 -- For a plan from scratch (QuestPlan's P.Build): the index in `blocks` of the ring Completionist works; or nil and
 -- that ring's map when it has nothing the player can take now (Zone complete); nil, nil off every ring.
 function R.CompletionistRing(blocks, s)
     local function find(map)
         for i, b in ipairs(blocks or NONE) do
-            -- A ring's block before R.Explode (b.ring), or one of its Petals after it (b.ringData).
-            if (b.ring or b.ringData) and b.mapID == map and not b.bagRun then return i end
+            if ringBlock(b) and b.mapID == map then return i end
         end
     end
     local target = R.ZoneTarget(s)
@@ -1561,7 +1562,7 @@ function R.CompletionistRing(blocks, s)
     if i then return i end
     -- Locked into a Petal with nothing left in it to take: the zone the player is in.
     local pos = s.position
-    local here = R.HostMap(pos and pos.mapID)
+    local here = R.HostMap(type(pos) == 'table' and pos.mapID or nil)
     if here ~= target and R.Has(here) then
         i = find(here)
         if i then return i end
@@ -1569,40 +1570,53 @@ function R.CompletionistRing(blocks, s)
     end
     return nil, target
 end
+-- The quests of a ring (questSet) among the player's steps.
+local function zoneQuests(set, rows)
+    local held = {}
+    for _, row in ipairs(rows or NONE) do
+        if type(row.quest) == 'number' and set[row.quest] then held[row.quest] = true end
+    end
+    return held
+end
 -- Kept with the order held (QuestPlan's P.locked.zone): the ring Completionist works, and which of its quests the
 -- player's steps held when the order was made. nil on Leveling or off every ring.
 function R.ZoneMark(rows, s)
     local target = R.ZoneTarget(s)
     if not target then return nil end
-    local set, held = questSet(target) or NONE, {}
-    for _, row in ipairs(rows or NONE) do
-        if type(row.quest) == 'number' and set[row.quest] then held[row.quest] = true end
-    end
-    return {map = target, quests = held}
+    return {map = target, quests = zoneQuests(questSet(target) or NONE, rows)}
 end
 -- Stage 2 (QuestPlan's S2.decision): plan afresh for Completionist when the order held was made for another zone than
--- the one they work now (the zone just entered leads), or when that zone has a quest of theirs it didn't have then
--- (Zone complete, then a level-up opens one there). Never inside a dungeon: the order under way waits for them.
+-- the one they work now (the zone just entered leads), or, while that zone's ring is not the order under way (Zone
+-- complete), when it has a quest of theirs it didn't have then (a level-up opens one). On their ring the Hub rules
+-- decide as for anyone (R.Decide). Never inside a dungeon: the order under way waits for them.
 function R.ZoneMoved(lock, rows, s)
     local target = R.ZoneTarget(s)
     if not target or R.Inside(s) then return false end
     local mark = lock.zone
     if not mark or mark.map ~= target then return true end
-    local set = questSet(target) or NONE
-    for _, row in ipairs(rows or NONE) do
-        if type(row.quest) == 'number' and set[row.quest] and not mark.quests[row.quest] then return true end
+    local first = lock.plan and lock.plan.blocks and lock.plan.blocks[1]
+    if first and ringBlock(first) and first.mapID == target then return false end
+    for q in pairs(zoneQuests(questSet(target) or NONE, rows)) do
+        if not mark.quests[q] then return true end
     end
     return false
 end
--- The quests a ring opens above the player's level that they could take once there: how many open first, and at
--- which level (the lowest one above theirs). Never the real-money quests; a Class trip's quests aren't the ring's.
+-- The quests a ring opens above the player's level that they could take once there: how many open first, and at which
+-- level (the lowest one above theirs). Never the real-money quests or holiday quests; a Class trip's quests aren't
+-- the ring's. Kept per ring and level until the quests done change (it runs on every pass while a zone is complete).
+local laterMemo = {}
 local function openLater(map, s)
+    local done = 0
+    for _ in pairs(s.completed or NONE) do done = done + 1 end
+    local key = format('%s:%s:%d', tostring(map), tostring(s.level), done)
+    if laterMemo.key == key then return laterMemo.count, laterMemo.level end
     local all = rings()
     local ring = all and all[map]
-    local level, seen, count, at = tonumber(s.level) or 0, {}, 0, nil
+    local level, seen, count, opensAt = tonumber(s.level) or 0, {}, 0, nil
     local planner = ns.ForeverQuestPlanner
-    local function consider(q)
-        if type(q) ~= 'number' or seen[q] or NEVER[q] or R.ClassQuest(q) then return end
+    local holiday = planner and planner.seasonalQuests or NONE
+    local function countPickup(q)
+        if type(q) ~= 'number' or seen[q] or NEVER[q] or holiday[q] or R.ClassQuest(q) then return end
         seen[q] = true
         local f = questFacts(q)
         local lv = f and tonumber(f.min_level)
@@ -1612,36 +1626,37 @@ local function openLater(map, s)
             local ok, yes = pcall(planner.Eligible, q, setmetatable({level = lv}, {__index = s}))
             if not (ok and yes == true) then return end
         end
-        if not at or lv < at then count, at = 1, lv elseif lv == at then count = count + 1 end
+        if not opensAt or lv < opensAt then count, opensAt = 1, lv elseif lv == opensAt then count = count + 1 end
     end
-    local function picks(work) for _, w in ipairs(work or NONE) do if w[2] == 'pickup' then consider(w[1]) end end end
+    local function stopPickups(work) for _, w in ipairs(work or NONE) do if w[2] == 'pickup' then countPickup(w[1]) end end end
     for _, h in ipairs(type(ring) == 'table' and ring.hubs or NONE) do
-        for _, q in ipairs(h.pickup or NONE) do consider(q) end
-        picks(h.work)
-        for _, petal in ipairs(h.petals or NONE) do for _, st in ipairs(petal.stops or NONE) do picks(st.work) end end
+        for _, q in ipairs(h.pickup or NONE) do countPickup(q) end
+        stopPickups(h.work)
+        for _, petal in ipairs(h.petals or NONE) do for _, st in ipairs(petal.stops or NONE) do stopPickups(st.work) end end
     end
-    return count, at
+    laterMemo.key, laterMemo.count, laterMemo.level = key, count, opensAt
+    return count, opensAt
 end
 -- Zone complete: the Completionist's ring has nothing they can take now. A note row naming the Band's next ring (the
--- first ring of the plan) as a suggestion, and how many quests open later there; nil while the ring has work.
+-- first ring of the plan, which GF plans after the note) as a suggestion, and how many quests open later there; nil
+-- while the ring has work. One note per zone: skipping Durotar's never hides The Barrens'.
 function R.ZoneNote(blocks, s)
     if not completionist() then return nil end
     local i, map = R.CompletionistRing(blocks, s)
     if i or not map then return nil end
-    local all = rings()
-    local name = all[map].zone or 'This zone'
+    local name = rings()[map].zone or 'This zone'
     local nextName
     for _, b in ipairs(blocks or NONE) do
-        if b.ringData and not b.bagRun and b.mapID ~= map then nextName = b.ringData.zone break end
+        if ringBlock(b) and b.ringData and b.mapID ~= map then nextName = b.ringData.zone break end
     end
-    local count, at = openLater(map, s)
+    local count, opensAt = openLater(map, s)
     local parts = {}
-    if count > 0 then parts[1] = format('%d %s at level %d.', count, count == 1 and 'quest opens' or 'quests open', at) end
+    if count > 0 then parts[1] = format('%d %s at level %d.', count, count == 1 and 'quest opens' or 'quests open', opensAt) end
     parts[#parts + 1] = nextName and format('Next: %s? Go there, or to any zone you like: GF works the zone you are in.', nextName)
         or 'Go to any zone you like: GF works the zone you are in.'
-    return {id = 'gf-plan:zone-complete', kind = 'information', category = 'Questing',
+    return {id = 'gf-plan:zone-complete:' .. map, kind = 'information', category = 'Questing',
         title = count > 0 and format('%s: done for now', name) or format('%s complete', name),
-        body = table.concat(parts, ' '), questStep = false, planZoneComplete = true}
+        body = table.concat(parts, ' '), questStep = false}
 end
 
 -- ---------------------------------------------------------------- a ticked Holiday (holiday rings ticket 05)

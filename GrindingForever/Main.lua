@@ -6288,7 +6288,6 @@ E.Priority=function(row,s)
  row._questDistance=d
  local nearbyPickup=localZone and d and d<=250
  row._questPriority=loc and (row.kind~='accept' or nearbyPickup) and priorityQuest(q,s) or false
- row._questCluster=nil
  row.recommendationReason=nil
  if remoteCompletionist then
   return row.kind=='turnin' and 680 or row.kind=='objective' and 540 or 220

@@ -1976,13 +1976,13 @@ function P.Build(rows, s, pace, bags)
     -- Completionist (live-audit 17): the ring of the zone the player is in, or of the Petal locked into, leads while it
     -- has anything they can take; with nothing there (Zone complete) or off every ring, the Band picks. No saved place
     -- or finished lock brings them back to a ring already left.
-    local first, zoneDone
+    local first, completeMap
     if E.db and E.db.journey == 'Completionist' then
-        if ns.RingPlan then first, zoneDone = ns.RingPlan.CompletionistRing(blocks, s) end
+        if ns.RingPlan then first, completeMap = ns.RingPlan.CompletionistRing(blocks, s) end
     else
         first = ns.RingPlan and ns.RingPlan.Current(blocks, s)
     end
-    if not first and not zoneDone and committed then
+    if not first and not completeMap and committed then
         for i, b in ipairs(blocks) do if b.mapID == committed then first = i break end end
     end
     first = first or ns.RingPlan and ns.RingPlan.Next(blocks, s, start, speed, faction)
