@@ -182,12 +182,38 @@ function M.Kind(state, item, profession)
     end
     return nil
 end
-local function minLevel(state, item)
-    local info = state.info and state.info(item) or NONE
-    return num(info.minLevel) or 0
+-- GF's own facts for when the game hasn't loaded an item yet (ticket 23: a Healing Potion never seen read as level 0,
+-- so Lesser won): a product's required level from the path facts (food, bandages, Forever's First Aid potions), and
+-- the skill a recipe is learned at from the trainer facts.
+local factLevel, factSkill
+local function facts()
+    if factLevel then return end
+    factLevel, factSkill = {}, {}
+    local F = ns.ProfessionPathFacts or NONE
+    for _, p in pairs(F.Pace or NONE) do
+        for _, row in ipairs(p.products or NONE) do
+            if num(row[2]) and num(row[3]) then factLevel[row[2]] = row[3] end
+            if num(row[1]) and num(row[4]) then factSkill[row[1]] = row[4] end
+        end
+    end
+    for id, t in pairs(F.Teach or NONE) do
+        if type(t) == 'table' and num(t[3]) and not factSkill[id] then factSkill[id] = t[3] end
+    end
 end
--- The skill a recipe is learned at (its orange band in GF's colour data), 0 when unknown.
+-- An item's required level: the game's, else GF's facts, else nil (not known).
+local function knownLevel(state, item)
+    local info = state.info and state.info(item) or NONE
+    local lv = num(info.minLevel)
+    if lv then return lv end
+    facts()
+    return factLevel[item]
+end
+local function minLevel(state, item) return knownLevel(state, item) or 0 end
+-- The skill a recipe is learned at: GF's trainer facts, else its orange band in GF's colour data, 0 when unknown.
 local function recipeSkill(r)
+    facts()
+    local sk = num(factSkill[r.id])
+    if sk then return sk end
     local P = ns.ProfessionProgression
     local bands = P and P.Thresholds and P.Thresholds(r)
     return type(bands) == 'table' and num(bands.orange) or 0
@@ -450,12 +476,17 @@ function M.WorthBuying(state)
             if free > 0 then addUseful(r, free, 'bag', {free = free}) end
         elseif kind and worthStocking(state, r.product, kind, level) then
             -- The best known recipe for the character's level: the highest required level, then the most skill to
-            -- learn (bandages have no required level: Heavy Wool before Linen), then the cheapest.
+            -- learn (bandages have no required level: Heavy Wool before Linen), then the cheapest. A required level
+            -- nobody knows yet (the game hasn't loaded the item) never decides: the skill does (ticket 23).
             local key = shelf(kind, r.product)
             local b = best[key]
-            local lv, sk = minLevel(state, r.product), recipeSkill(r)
-            if not b or lv > b.level or lv == b.level and (sk > b.skill
-                or sk == b.skill and (cost(r) or math.huge) < (cost(b.r) or math.huge)) then
+            local lv, sk = knownLevel(state, r.product), recipeSkill(r)
+            local function beats()
+                if lv and b.level and lv ~= b.level then return lv > b.level end
+                if sk ~= b.skill then return sk > b.skill end
+                return (cost(r) or math.huge) < (cost(b.r) or math.huge)
+            end
+            if not b or beats() then
                 best[key] = {r = r, kind = kind, level = lv, skill = sk}
             end
         end
@@ -602,6 +633,23 @@ local function search(item)
     local bar = AuctionHouseFrame.SearchBar
     if bar.StartSearch then pcall(bar.StartSearch, bar) end
 end
+-- Items the game hasn't loaded have no required level or Use line yet, so the best recipe can't be told (ticket 23).
+-- Ask the game to load every known recipe's product; GET_ITEM_INFO_RECEIVED then redraws the panel.
+local loading = {}
+local function askToLoad(state)
+    local api = C_Item
+    if type(api) ~= 'table' or type(api.RequestLoadItemDataByID) ~= 'function' then return end
+    for _, r in ipairs(state.recipes or NONE) do
+        local item = num(r.product)
+        if item and not loading[item] then
+            local ok, cached = pcall(api.IsItemDataCachedByID or function() return false end, item)
+            if not (ok and cached) then
+                loading[item] = true
+                pcall(api.RequestLoadItemDataByID, item)
+            end
+        end
+    end
+end
 local function build()
     if panel or type(CreateFrame) ~= 'function' or not AuctionHouseFrame then return panel end
     panel = CreateFrame('Frame', nil, AuctionHouseFrame)
@@ -623,7 +671,7 @@ local function build()
         if panel.wait < 1 then return end
         panel.wait = 0
         local stamp = ns.QuestPlan and ns.QuestPlan.priceStamp
-        if stamp ~= panel.stamp then panel.stamp = stamp; M.Refresh() end
+        if stamp ~= panel.stamp or panel.dirty then panel.stamp, panel.dirty = stamp, nil; M.Refresh() end
     end)
     return panel
 end
@@ -654,6 +702,7 @@ function M.Refresh()
     if panel.hidden or not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or not M.State then panel:Hide(); return end
     local ok, state = pcall(M.State)
     if not ok or type(state) ~= 'table' then panel:Hide(); return end
+    askToLoad(state)
     local name = M.Name or function(id) return 'Item ' .. id end
     local lists = M.Lists(state, name)
     local i, y = 0, 0
@@ -726,9 +775,17 @@ function M.PanelShown() return panel ~= nil and panel:IsShown() == true end
 
 local events = type(CreateFrame) == 'function' and CreateFrame('Frame')
 if events then
-    for _, event in ipairs({'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED', 'BAG_UPDATE_DELAYED'}) do pcall(events.RegisterEvent, events, event) end
-    events:SetScript('OnEvent', function(_, event)
-        if event == 'AUCTION_HOUSE_SHOW' then
+    for _, event in ipairs({'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED', 'BAG_UPDATE_DELAYED', 'GET_ITEM_INFO_RECEIVED'}) do
+        pcall(events.RegisterEvent, events, event)
+    end
+    events:SetScript('OnEvent', function(_, event, item)
+        if event == 'GET_ITEM_INFO_RECEIVED' then
+            -- Only items the panel asked for; they come in bursts, so the panel's next tick redraws once.
+            if loading[item] then
+                loading[item] = nil
+                if panel then panel.dirty = true end
+            end
+        elseif event == 'AUCTION_HOUSE_SHOW' then
             if panel then panel.hidden = nil end
             M.Refresh()
         elseif event == 'AUCTION_HOUSE_CLOSED' then
