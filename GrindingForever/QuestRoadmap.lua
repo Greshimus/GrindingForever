@@ -18,6 +18,7 @@ local ZONE_CHANGE_SECONDS = 600       -- moving to another ring: flights, findin
 local TRAINING_LOOKBACK = 9           -- untrained ranks older than this many levels are taken as deliberate skips
 local HUB_YARDS = 750
 local MAX_STRETCHES, MAX_DROP_KILLS = 150, 53 -- stretches (ring visits, mobs), dungeon lines not counted
+local MAX_LINES = 60                   -- stretches listed on the road page before "...and N more"
 local huge = math.huge
 -- Working the whole road out takes 150-500 ms (owner's perf capture, 2026-12-08): too long for one frame.
 -- In the game it is worked out a few milliseconds per frame (P.RoadFor); pause() is where the work may stop for the
@@ -442,18 +443,19 @@ local function questTitle(id)
     local q = ns.ForeverQuestData and ns.ForeverQuestData.quests and ns.ForeverQuestData.quests[id]
     return q and q.title or ('Quest ' .. id)
 end
-local function dungeonLine(st, name, d, byId, at, due)
+-- lineAt: the level the line sits at (its stretch's end); dueFrom: the level it comes due.
+local function dungeonLine(st, name, d, byId, lineAt, dueFrom)
     local R = rp()
-    local c = newChapter('dungeon', st, {zone = name, lo = d.lo, hi = d.hi, due = due, entrance = d.entrance, facts = d,
+    local c = newChapter('dungeon', st, {zone = name, lo = d.lo, hi = d.hi, due = dueFrom, entrance = d.entrance, facts = d,
         onWay = {}, trips = {}, inside = 0})
-    c.from, c.to = at, at
-    local towns = {}
+    c.from, c.to = lineAt, lineAt
+    local seen, towns = {}, {}
     for _, ref in ipairs(type(d.quests) == 'table' and d.quests or {}) do
         local id = type(ref) == 'table' and num(ref.id) or num(ref)
-        local side = type(ref) == 'table' and ref.faction
+        local side = type(ref) == 'table' and ref.faction or nil
         local rec = id and (side == nil or side == st.sim.faction) and byId[id]
-        if rec and not st.done[id] and not towns[-id] then
-            towns[-id] = true
+        if rec and not st.done[id] and not seen[id] then
+            seen[id] = true
             c.quests = c.quests + 1
             if #c.ids < 6 then c.ids[#c.ids + 1] = id end
             local point, zone
@@ -570,6 +572,8 @@ function P.Roadmap(s, plan)
         speed = P.RunSpeed(s), pos = s.position, flights = {}, gearUntil = level + GEAR_HORIZON,
         sim = setmetatable({level = level}, {__index = s}), pace = plan and plan.pace or P.Pace(s),
         completionist = E.db ~= nil and E.db.journey == 'Completionist', visited = {}, seenAt = {}, visitEnd = {}, lined = {}}
+    -- Standing on a ring already: its first visit costs no change of ring.
+    st.ring = rp() and type(s.position) == 'table' and s.position.mapID and rp().HostMap(s.position.mapID) or nil
     for i, p in ipairs((P.KnownFlights(s))) do st.flights[i] = p end
     local cap, table60 = num(call(UnitXPMax, 'player')), D.levelXP[level]
     if cap and table60 and cap > 0 and cap / table60 > 0.5 and cap / table60 < 2 then st.scale = cap / table60 end
@@ -637,7 +641,11 @@ function P.Roadmap(s, plan)
     if road.chapters[1] then addDungeons(st, road.chapters[1], facts, byId, road.chapters) end
     -- The ring the plan leads with first, then each next ring by the Band; with nothing to take on any ring, mobs at
     -- the player's level until a quest opens.
+    -- Branches the player holds now count for the first pick, as in the step list (R.Next: quests in the log).
     local map, held = all and startRing(s), {}
+    for id, live in pairs(s.quests or {}) do
+        if type(live) == 'table' and (live.inLog == true or live.inLog == 1) then held[id] = true end
+    end
     local stretches = 0
     while st.level < MAX_LEVEL and stretches < MAX_STRETCHES do
         stretches = stretches + 1
@@ -869,7 +877,7 @@ function P.RoadLines(road, short, s)
             lines[#lines + 1] = (shown == 0 and short and 'Road to 60: ' or '  ') .. P.ChapterText(c) .. '.'
             shown = shown + 1
         end
-        if not short and i >= 60 and i < #road.chapters then lines[#lines + 1] = format('  ...and %d more stretches.', #road.chapters - i) break end
+        if not short and i >= MAX_LINES and i < #road.chapters then lines[#lines + 1] = format('  ...and %d more stretches.', #road.chapters - i) break end
     end
     if short then
         lines[#lines + 1] = format('  About %s of play to 60; "Show the road to 60" on GF\'s options page shows the whole route, training and gold.', hours(road.seconds))
@@ -1043,7 +1051,7 @@ function P.LookAhead(plan, s, out, at)
     if P.Dismissed('gf-plan:road') then return end
     if questStepsHere(out, s) then return end
     for _, row in ipairs(out) do
-        if type(row.id) == 'string' and row.id:find('^gf%-plan:zone%-complete:') then return end
+        if row.zoneComplete then return end
     end
     local due = dueNow(road, num(s.level) or 1)
     table.insert(out, at or (#out + 1), {id = 'gf-plan:road', kind = 'information', category = 'Questing',

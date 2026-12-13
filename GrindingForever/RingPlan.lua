@@ -1733,7 +1733,7 @@ function R.ZoneNote(blocks, s)
     if count > 0 then parts[1] = format('%d %s at level %d.', count, count == 1 and 'quest opens' or 'quests open', opensAt) end
     parts[#parts + 1] = nextName and format('Next: %s? Go there, or to any zone you like: GF works the zone you are in.', nextName)
         or 'Go to any zone you like: GF works the zone you are in.'
-    return {id = 'gf-plan:zone-complete:' .. map, kind = 'information', category = 'Questing',
+    return {id = 'gf-plan:zone-complete:' .. map, zoneComplete = true, kind = 'information', category = 'Questing',
         title = count > 0 and format('%s: done for now', name) or format('%s complete', name),
         body = table.concat(parts, ' '), questStep = false}
 end
