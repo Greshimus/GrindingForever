@@ -15,9 +15,8 @@ local KILL_SECONDS, ELITE_FACTOR, OBJECT_SECONDS, EVENT_SECONDS, STOP_SECONDS = 
 local DEFAULT_CHANCE, MAX_OBJECTIVE_SECONDS = 0.4, 1800
 local FLIGHT_SPEED, FLIGHT_OVERHEAD, FLIGHT_MIN = 28, 90, 1500
 local WAIT_SECONDS, RIDE_SECONDS, UNREACHABLE = 150, 150, 3600
-local KEEP_FIRST, CROSS_SEA = 1.15, 3
+local KEEP_FIRST = 1.15
 local MAX_STOPS = 40
-local SMALL_TRIP_SECONDS, MOVE_GAIN_SECONDS, MAX_FIT_BLOCKS = 600, 30, 10 -- a trip this short fits in on the way
 local MUST_DO = {'localQuestTurnIn', 'localQuestPickup', 'starterTurnIn', 'localCampIntro', 'dungeonPrep', 'urgentBags', 'questStarterItem'}
 
 local MAX_PLANNED = 120
@@ -1031,8 +1030,8 @@ function P.CanAffordTraining(s, training)
 end
 
 -- ---------------------------------------------------------------- dungeons
--- A dungeon is a trip too: its remaining quests' value per minute, with a run of about RUN_MINUTES plus travel.
--- Boss drops are never the reason to go, so only quest rewards count.
+-- A dungeon is a trip too: its remaining quests, with a run of about RUN_MINUTES plus travel. Boss drops are never the
+-- reason to go, so only quest rewards count.
 local RUN_MINUTES = 50
 local SIDE = {Alliance = 1, Horde = 2}
 -- A quest the character can do: already in the log, or eligible now (faction, race, class, chain) by GF's own rules.
@@ -1099,13 +1098,36 @@ local function dropUpgrades(d, s)
     end
     return names, waiting, recipes
 end
+-- Two dungeons in one fixed order (live-audit 06, owner 2026-12-11): while leveling, or not in a group, the lowest level
+-- range first; at the level cap in a group, the nearest first. `keyOf(x)` gives an entry's dungeon facts, the spot GF
+-- sends the player to for it, and a tie key (a quest ID or a name) so the order never flips. No score decides.
+function P.SortDungeons(list, s, keyOf)
+    local level = num(s.level) or 1
+    local nearest = level >= (num(call(GetMaxPlayerLevel)) or 60)
+        and (call(IsInGroup) == true or (num(call(GetNumGroupMembers)) or 0) > 1)
+    local speed, keys = runSpeed(s), {}
+    for i, x in ipairs(list) do
+        local d, at, tie = keyOf(x)
+        local k = {lo = d and num(d.lo) or huge, tie = tie, i = i}
+        if nearest then k.t = type(at) == 'table' and s.position and P.TravelSeconds(s.position, at, speed, s.faction) or huge end
+        keys[x] = k
+    end
+    sort(list, function(a, b)
+        local x, y = keys[a], keys[b]
+        if nearest and x.t ~= y.t then return x.t < y.t end
+        if x.lo ~= y.lo then return x.lo < y.lo end
+        if x.tie ~= y.tie then return x.tie < y.tie end
+        return x.i < y.i
+    end)
+    return list
+end
 function P.Dungeons(s, pace)
     local level = num(s.level) or 1
     local speed, out = runSpeed(s), {}
     for name, d in pairs(dungeonFacts()) do
         local lo, hi = d.lo, d.hi
         if lo and hi and level >= lo - 1 and level <= hi then
-            local option = {name = name, lo = lo, hi = hi, value = 0, xp = 0, quests = 0, upgrades = {}, facts = d}
+            local option = {name = name, lo = lo, hi = hi, xp = 0, quests = 0, upgrades = {}, facts = d}
             for _, q in ipairs(type(d.quests) == 'table' and d.quests or {}) do
                 local id = type(q) == 'table' and num(q.id) or num(q)
                 local side = type(q) == 'table' and q.faction
@@ -1113,19 +1135,19 @@ function P.Dungeons(s, pace)
                 if id and not (s.completed and s.completed[id]) and (side == nil or side == s.faction) and minLevel <= level + 1
                     and obtainable(id, s) then
                     local qv = P.QuestValue(id, s, pace, level)
-                    option.value, option.xp, option.quests = option.value + qv.value, option.xp + qv.xp, option.quests + 1
+                    option.xp, option.quests = option.xp + qv.xp, option.quests + 1
                     if qv.item then option.upgrades[#option.upgrades + 1] = qv.item end
                 end
             end
             if option.quests > 0 then
                 local travel = type(d.entrance) == 'table' and P.TravelSeconds(s.position, d.entrance, speed, s.faction) or 600
                 option.minutes = RUN_MINUTES + travel / 60
-                option.score = option.value / option.minutes
                 out[#out + 1] = option
             end
         end
     end
-    sort(out, function(a, b) return a.score > b.score end)
+    -- Listed by the dungeon rule (live-audit 06), not by worth.
+    P.SortDungeons(out, s, function(o) return o.facts, o.facts.entrance, o.name end)
     for i = 1, min(3, #out) do
         out[i].drops, out[i].dropsWaiting, out[i].recipes = dropUpgrades(out[i].facts, s)
     end
@@ -1636,40 +1658,14 @@ local function reorderable(row)
     return true
 end
 
--- Travel of every trip after the first, each routed from where the one before it ends.
-local function laterTravel(blocks, start, speed, faction)
-    local total, from = 0, blocks[1].last or start
+-- Every trip after the first, each routed from where the one before it ends (routing only: the order is fixed).
+local function routeLater(blocks, start, speed, faction)
+    local from = blocks[1].last or start
     for k = 2, #blocks do
         local nextUp = blocks[k + 1]
         routeBlock(blocks[k], from, speed, faction, nil, nextUp and nextUp.route[1] and nextUp.route[1].loc)
-        total = total + blocks[k].travel
         from = blocks[k].last or from
     end
-    return total
-end
--- Short trips (a few pickups or hand-ins) go where they add the least travel, usually on the way to a bigger trip,
--- never a trip back for them. The first trip stays first.
-local function fitShortTrips(blocks, start, speed, faction)
-    if #blocks < 3 or #blocks > MAX_FIT_BLOCKS then return end
-    local best = laterTravel(blocks, start, speed, faction)
-    local small = {}
-    for i = 2, #blocks do if blocks[i].work <= SMALL_TRIP_SECONDS then small[#small + 1] = blocks[i] end end
-    for _, b in ipairs(small) do
-        local at
-        for i, x in ipairs(blocks) do if x == b then at = i end end
-        table.remove(blocks, at)
-        local bestK = at
-        for k = 2, #blocks + 1 do
-            if k ~= at then
-                table.insert(blocks, k, b)
-                local t = laterTravel(blocks, start, speed, faction)
-                if t < best - MOVE_GAIN_SECONDS then best, bestK = t, k end
-                table.remove(blocks, k)
-            end
-        end
-        table.insert(blocks, bestK, b)
-    end
-    laterTravel(blocks, start, speed, faction)
 end
 
 -- The trip under way, or the next one planned once it is done. It counts as home, so zones passed through on the way
@@ -1739,7 +1735,7 @@ local function onThisSide(loc, home)
     return w and home and w[1] == home[1] or false
 end
 local function newBlock(mapID, zone)
-    return {mapID = mapID, zone = zone, stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0, upgrades = {}}
+    return {mapID = mapID, zone = zone, stops = {}, work = 0, quests = {}, xp = 0, gold = 0, upgrades = {}}
 end
 -- Every planned row is in the plan's order exactly once (live-audit 03): a step no trip kept (a ring step with no Stop,
 -- say) goes in the tail, so one lost step never costs the list its plan order. stopOf(row) makes a row's step.
@@ -1773,13 +1769,8 @@ local function addStop(b, st)
     b.work = b.work + st.work
     if not b.quests[q] then
         b.quests[q] = true
-        -- Quests sharing a chain's final reward count that reward once per trip; bag space taken weighs on it (Stage 3).
-        local value = qv.value - (st.bagCost or 0)
-        if qv.chainEnd then
-            b.chainEnds = b.chainEnds or {}
-            if b.chainEnds[qv.chainEnd] then value = value - (qv.chain or 0) else b.chainEnds[qv.chainEnd] = true end
-        end
-        b.value, b.xp, b.gold = b.value + value, b.xp + qv.xp, b.gold + qv.gold
+        -- What the trip brings, for its line ("+XP, gold, upgrades"); no worth of the trip is kept (live-audit 06).
+        b.xp, b.gold = b.xp + qv.xp, b.gold + qv.gold
         b.estimated = b.estimated or qv.xpEst or qv.goldEst
         if qv.item then b.upgrades[#b.upgrades + 1] = qv.item end
     end
@@ -1830,11 +1821,10 @@ local function waitsForSpace(row, s, bags)
     return false
 end
 
--- ---------------------------------------------------------------- Stage 3: bag space as a cost (owner, 2026-12-02)
--- A quest's cost includes the bag space its items take from pickup to hand-in: each new item slot (and an item the quest
--- giver hands over) weighs on its value as the bags fill, twice when the items must be carried to another zone for the
--- hand-in. With the bags nearly full, a loot quest handed in elsewhere is held back until there is room.
-local S3 = {ROOMY = 12, SLOT_COST = 0.04}
+-- ---------------------------------------------------------------- Stage 3: bag space (owner, 2026-12-02)
+-- With the bags nearly full, a loot quest handed in elsewhere is held back until there is room. (Bag space no longer
+-- weighs on a quest's worth: that only ordered the Later trips by score, live-audit 06.)
+local S3 = {}
 do
 function S3.slots(q, bags)
     local facts = questFacts(q)
@@ -1852,17 +1842,10 @@ function S3.away(q, loc)
     local e = S2.endPoint(q)
     return e ~= nil and type(loc) == 'table' and e.mapID ~= loc.mapID
 end
-function S3.cost(row, bags)
-    if not bags or row.kind == 'turnin' or type(row.quest) ~= 'number' then return 0 end
-    local pressure = max(0, min(1, (S3.ROOMY - bags.free) / S3.ROOMY))
-    if pressure <= 0 then return 0 end
-    return S3.slots(row.quest, bags) * S3.SLOT_COST * pressure * (S3.away(row.quest, row.destination) and 2 or 1)
-end
 function S3.holdsOff(row, bags)
     return bags ~= nil and bags.low and row.kind == 'accept' and S3.slots(row.quest, bags) > 0 and S3.away(row.quest, row.destination) or false
 end
 end
-P.BagCost = S3.cost
 -- Gray (poor) items in the ordinary bags, and what a vendor pays for them: what to sell or destroy for room.
 function P.GrayItems()
     local info, numSlots, itemAt = container('GetContainerItemInfo'), container('GetContainerNumSlots'), container('GetContainerItemID')
@@ -1912,7 +1895,7 @@ function P.Build(rows, s, pace, bags)
         local q = row.quest
         values[q] = values[q] or P.QuestValue(q, s, pace, level)
         local qv = values[q]
-        local st = {row = row, loc = row.destination, quest = qv, bagCost = S3.cost(row, bags),
+        local st = {row = row, loc = row.destination, quest = qv,
             work = row.kind == 'objective' and P.WorkSeconds(row, s) or STOP_SECONDS}
         made[row] = st
         local loc = st.loc
@@ -1986,9 +1969,14 @@ function P.Build(rows, s, pace, bags)
         for i, b in ipairs(blocks) do if b.mapID == committed then first = i break end end
     end
     first = first or ns.RingPlan and ns.RingPlan.Next(blocks, s, start, speed, faction)
-    if first then table.insert(blocks, 1, table.remove(blocks, first)) end
-    -- The dungeon trips go first (ticket zone-rings 08).
-    if ns.RingPlan then ns.RingPlan.CriticalFirst(blocks) end
+    local lead
+    if first then
+        table.insert(blocks, 1, table.remove(blocks, first))
+        lead = blocks[1]
+    end
+    -- Every trip in one fixed order (live-audit 06): Class trips, dungeon trips (zone-rings 08), the trip that leads,
+    -- hand-in Trips, then the Band's order. No score: the order changes only when the trips do.
+    if ns.RingPlan then ns.RingPlan.TripOrder(blocks, s, lead, speed, faction) end
     -- The bag trip goes first; the other trips follow from where it ends.
     if run and run.stops[1] then
         routeBlock(run, start, speed, faction, P.firstRow)
@@ -1998,40 +1986,10 @@ function P.Build(rows, s, pace, bags)
         routeBlock(holiday, start, speed, faction)
         table.insert(blocks, 1, holiday)
     end
-    -- Later trips follow from where the previous one ends: the best value per minute from there, finishing this
-    -- continent before crossing the sea unless the other side is clearly (CROSS_SEA times) better.
+    -- A zone's loops run back to back; each later trip is routed from where the one before ends.
     if #blocks > 1 then
-        local ordered, remaining = {blocks[1]}, {}
-        for i = 2, #blocks do remaining[#remaining + 1] = blocks[i] end
-        local from = blocks[1].last or start
-        local continent = world(blocks[1].stops[1].loc)
-        continent = continent and continent[1]
-        while #remaining > 0 do
-            local bestI, bestScore
-            for i, b in ipairs(remaining) do
-                routeBlock(b, from, speed, faction)
-                local w = world(b.stops[1].loc)
-                local score = b.value / max(1, b.minutes)
-                if w and w[1] == continent then score = score * CROSS_SEA end
-                if not bestScore or score > bestScore then bestI, bestScore = i, score end
-            end
-            local b = table.remove(remaining, bestI)
-            routeBlock(b, from, speed, faction)
-            ordered[#ordered + 1] = b
-            from = b.last or from
-            local w = world(b.stops[1].loc)
-            continent = w and w[1] or continent
-        end
-        blocks = ordered
-        fitShortTrips(blocks, start, speed, faction)
-        -- A zone's loops run back to back (each from where the one before ends).
-        local together = S2.keepSiblings(blocks)
-        local moved = false
-        for i, b in ipairs(together) do if blocks[i] ~= b then moved = true end end
-        if moved then
-            blocks = together
-            laterTravel(blocks, start, speed, faction)
-        end
+        blocks = S2.keepSiblings(blocks)
+        routeLater(blocks, start, speed, faction)
     end
     -- A Holiday just over: its Return point's ring goes first, after a bag trip (holiday rings ticket 06).
     if ns.RingPlan then ns.RingPlan.ReturnFirst(blocks) end

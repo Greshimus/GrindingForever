@@ -297,10 +297,10 @@ function R.Explode(blocks)
             local marker = {}
             for _, part in ipairs(b.ringParts) do
                 local h = b.ringData.hubs[part.hub]
-                local nb = {mapID = b.mapID, zone = R.TripName(h, b.ringName), stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0,
+                local nb = {mapID = b.mapID, zone = R.TripName(h, b.ringName), stops = {}, work = 0, quests = {}, xp = 0, gold = 0,
                     upgrades = {}, route = part.route, hub = h._spot, last = h._spot, ringHub = h.name, ringPetal = part.petal,
                     siblingOf = marker, returns = {}, ringHubIndex = part.hub, ringData = b.ringData, ringWalk = b.ringWalk,
-                    ringName = b.ringName, ringRank = rank(b.ringData, b.ringWalk, part.hub, part.petal)}
+                    ringName = b.ringName, ringRank = rank(b.ringData, b.ringWalk, part.hub, part.petal), handIn = b.handIn}
                 local returns = 0
                 for _, st in ipairs(part.route) do
                     local q = st.row.quest
@@ -309,7 +309,7 @@ function R.Explode(blocks)
                     if not nb.quests[q] then
                         nb.quests[q] = true
                         local qv = st.quest or {}
-                        nb.value, nb.xp, nb.gold = nb.value + (qv.value or 0), nb.xp + (qv.xp or 0), nb.gold + (qv.gold or 0)
+                        nb.xp, nb.gold = nb.xp + (qv.xp or 0), nb.gold + (qv.gold or 0)
                     end
                     -- Quests handed in back at this Hub when the Petal is done.
                     if st.row.kind == 'objective' and not nb.returns[q] and has(h.turnin, q) then nb.returns[q], returns = true, returns + 1 end
@@ -545,7 +545,7 @@ function R.Place(blocks, st)
     end
     local h = ring.hubs[p.hub]
     if not target then
-        target = {mapID = model.mapID, zone = R.TripName(h, model.ringName), stops = {}, work = 0, value = 0, quests = {}, xp = 0, gold = 0, upgrades = {},
+        target = {mapID = model.mapID, zone = R.TripName(h, model.ringName), stops = {}, work = 0, quests = {}, xp = 0, gold = 0, upgrades = {},
             route = {}, hub = h._spot, last = h._spot, ringHub = h.name, ringPetal = p.petal, siblingOf = model.siblingOf, returns = {},
             ringHubIndex = p.hub, ringData = ring, ringWalk = w, ringName = model.ringName, ringRank = rank(ring, w, p.hub, p.petal), minutes = 0}
         -- In ring order among the trips after the one under way; a Petal already passed waits for the ring to come round.
@@ -778,46 +778,64 @@ function R.Track(s, rows, moved)
     end
     E.db.petalLock, R.relock = best, true
 end
--- The next ring when the player is on none (live-audit 05; the Band, ADR 0006): a Branch the player holds (a quest in
--- the log that a ring lists as opening it), otherwise the nearest ring with quests at their level (a step not gray),
--- otherwise the ring first in questing order (the lowest quest level among the player's steps there; a gray ring is
--- still ring work). Nearest is by travel time from `start` to where the ring's walk begins. No score decides. Returns
--- an index in `blocks`; with no ring's block at all, the nearest trip.
+-- The Band's order of trips (live-audit 05 and 06; ADR 0006), sorting `list` in place: first a ring the player holds a
+-- Branch to (a quest in the log that the ring lists as opening it), then rings with quests at their level (a step not
+-- gray), then the other rings in questing order (the lowest quest level among the player's steps there; a gray ring is
+-- still ring work), then trips on no ring. Within each, the nearest first by `travel(b)`; ties by map, then by place in
+-- the list, so the order never flips. No score decides.
+local function bandOrder(list, s, travel)
+    local all, held, keys = rings(), inLog(s), {}
+    for i, b in ipairs(list) do
+        local k = {group = 4, t = travel(b) or huge, level = huge, map = tonumber(b.mapID) or 0, i = i}
+        local ring = b.ring and not b.bagRun and all and all[b.mapID]
+        if ring then
+            k.group = 3
+            for _, st in ipairs(b.stops or NONE) do
+                local row = st.row
+                if row and row._questRisk ~= 'gray' then k.group = 2 end
+                local f = row and type(row.quest) == 'number' and questFacts(row.quest)
+                local lv = f and tonumber(f.level or f.min_level)
+                if lv and lv < k.level then k.level = lv end
+            end
+            for _, br in ipairs(ring.branches or NONE) do if held[br[1]] then k.group = 1 break end end
+        end
+        keys[b] = k
+    end
+    sort(list, function(a, b)
+        local x, y = keys[a], keys[b]
+        if x.group ~= y.group then return x.group < y.group end
+        if x.group == 3 and x.level ~= y.level then return x.level < y.level end
+        if x.t ~= y.t then return x.t < y.t end
+        if x.map ~= y.map then return x.map < y.map end
+        return x.i < y.i
+    end)
+    return list
+end
+-- The next ring when the player is on none: the first in the Band's order, nearest by travel time from `start` to where
+-- the ring's walk begins. Returns an index in `blocks`; with no ring's block at all, the nearest trip.
 function R.Next(blocks, s, start, speed, faction)
-    local all, held = rings(), inLog(s)
     local function travel(b)
         local to = b.route and b.route[1] and b.route[1].loc or b.stops[1] and b.stops[1].loc
         return start and to and (P.TravelSeconds(start, to, speed, faction) or yards(start, to)) or huge
     end
-    local function nearest(list)
-        local best
-        for _, c in ipairs(list) do if not best or c.t < best.t then best = c end end
-        return best and best.i
-    end
-    local branch, atLevel, ringed, any = {}, {}, {}, {}
-    for i, b in ipairs(blocks or NONE) do
-        local c = {i = i, t = travel(b), level = huge}
-        any[#any + 1] = c
+    local list = {}
+    for i, b in ipairs(blocks or NONE) do list[i] = b end
+    local best = bandOrder(list, s, travel)[1]
+    for i, b in ipairs(blocks or NONE) do if b == best then return i end end
+end
+-- The Band's order seen from a fixed spot (the zone of the trip that leads): the nearest Hub of each ring, the middle of
+-- a zone with no ring. Never from where the player stands, so walking about never reorders the Later trips.
+local function bandFrom(list, s, from, speed, faction)
+    local all = rings()
+    local function far(to) return P.TravelSeconds(from, to, speed, faction) or yards(from, to) or huge end
+    return bandOrder(list, s, function(b)
+        if not from then return huge end
         local ring = b.ring and not b.bagRun and all and all[b.mapID]
-        if ring then
-            ringed[#ringed + 1] = c
-            for _, br in ipairs(ring.branches or NONE) do if held[br[1]] then branch[#branch + 1] = c break end end
-            local fit = false
-            for _, st in ipairs(b.stops or NONE) do
-                local row = st.row
-                if row and row._questRisk ~= 'gray' then fit = true end
-                local f = row and type(row.quest) == 'number' and questFacts(row.quest)
-                local lv = f and tonumber(f.level or f.min_level)
-                if lv and lv < c.level then c.level = lv end
-            end
-            if fit then atLevel[#atLevel + 1] = c end
-        end
-    end
-    if branch[1] then return nearest(branch) end
-    if atLevel[1] then return nearest(atLevel) end
-    sort(ringed, function(a, b) if a.level ~= b.level then return a.level < b.level end return a.t < b.t end)
-    if ringed[1] then return ringed[1].i end
-    return nearest(any)
+        if not ring then return far({mapID = b.mapID, x = 50, y = 50}) end
+        local best = huge
+        for _, h in ipairs(ring.hubs or NONE) do best = math.min(best, far(R.HubSpot(h, b.mapID))) end
+        return best
+    end)
 end
 -- In a town: within this of a step's spot (a capital: anywhere on its map).
 local TOWN_YARDS = 250
@@ -885,7 +903,7 @@ end
 -- become one trip per zone (`make`/`add` build blocks), and the errands in their towns move onto it: every step of an
 -- ordinary trip, only pickups and hand-ins from another Zone ring's trip. Mid-ring (a plan from scratch
 -- away from a Hub) nothing moves: the Petal finishes first and the next Hub plans the trip (R.Decide).
-local TRIP_KEYS = {stops = true, work = true, value = true, quests = true, xp = true, gold = true, upgrades = true, estimated = true, chainEnds = true}
+local TRIP_KEYS = {stops = true, work = true, quests = true, xp = true, gold = true, upgrades = true, estimated = true}
 -- Moves every step that `tripFor(st, block)` gives a trip onto that trip's block; the rest stay on their block (a copy
 -- when some of its steps left). Blocks `skip` names are left alone.
 local function carve(blocks, skip, tripFor, make, add)
@@ -1302,6 +1320,8 @@ function R.Critical(blocks, s, make, add, homeMap)
         local d, data = t.dungeon, ns.ForeverQuestData
         local q = data and data.quests and data.quests[t.quest]
         b.critical, b.siblingOf, b.dungeon = true, marker, d
+        -- For the dungeon rule (R.TripOrder): where GF sends the player first, and the quest that made it due.
+        b.dungeonAt, b.dungeonQuest = t.spots[1], t.quest
         b.criticalLine = format('Plan: you\'re within %d levels of %s (%s-%s), so GF goes for %s now, with the other errands in %s.',
             DUE_LEVELS, d.name, tostring(d.lo), tostring(d.hi or '?'), q and q.title or ('quest ' .. t.quest), b.zone)
         b.trainLine = trainLine(s, t.spots, b.zone)
@@ -1313,19 +1333,39 @@ function R.Critical(blocks, s, make, add, homeMap)
     end
     return out
 end
--- QuestPlan's P.Build, once the trips are scored: the Class trips go first (ticket 19), then the
--- dungeon trips, best first, then the Profession trips (crafting plan ticket 10: after a Critical quest).
-function R.CriticalFirst(blocks)
-    local class, list, prof, kept = {}, {}, {}, {}
+-- A trip of nothing but hand-ins on another ring: a hand-in Trip (ADR 0006), offered between Petals.
+local function handInOnly(b)
+    if b.bagRun or not b.stops[1] then return false end
+    for _, st in ipairs(b.stops) do if st.row.kind ~= 'turnin' then return false end end
+    return true
+end
+-- QuestPlan's P.Build: every trip in one fixed order (live-audit 06; zone-rings spec "Class trips", ADR 0006), never by
+-- score. By kind: the Class trips (ticket 19) as they came due, the dungeon trips by the dungeon rule (P.SortDungeons:
+-- lowest level range first while leveling or not in a group, nearest first at the level cap in a group, ties by quest
+-- ID), the Profession trips (crafting plan ticket 10), the trip that leads (`lead`: the ring under way or the Band's
+-- pick), the hand-in Trips, then every other trip in the Band's order seen from the lead's zone. The bag trip and a
+-- Holiday go in front afterwards (P.Build). The order changes only when the trips do (one done, abandoned or come due, a
+-- level-up turning quests gray, joining or leaving a group at the cap), never from values changing or from walking.
+function R.TripOrder(blocks, s, lead, speed, faction)
+    local class, dungeons, prof, handIns, rest = {}, {}, {}, {}, {}
+    if lead and (lead.critical or lead.professionTrip) then lead = nil end
     for _, b in ipairs(blocks) do
-        if b.professionTrip then prof[#prof + 1] = b
-        elseif b.classTrip then class[#class + 1] = b elseif b.critical then list[#list + 1] = b else kept[#kept + 1] = b end
+        b.handIn = nil
+        if b == lead then
+        elseif b.professionTrip then prof[#prof + 1] = b
+        elseif b.classTrip then class[#class + 1] = b
+        elseif b.critical then dungeons[#dungeons + 1] = b
+        elseif handInOnly(b) then b.handIn, handIns[#handIns + 1] = true, b
+        else rest[#rest + 1] = b end
     end
-    if not (class[1] or list[1] or prof[1]) then return end
-    for _, b in ipairs(list) do class[#class + 1] = b end
-    for _, b in ipairs(prof) do class[#class + 1] = b end
-    for i, b in ipairs(class) do blocks[i] = b end
-    for i, b in ipairs(kept) do blocks[#class + i] = b end
+    P.SortDungeons(dungeons, s, function(b) return b.dungeon, b.dungeonAt, b.dungeonQuest or 0 end)
+    local from = lead and {mapID = lead.mapID, x = 50, y = 50} or s.position
+    bandFrom(handIns, s, from, speed, faction)
+    bandFrom(rest, s, from, speed, faction)
+    local n = 0
+    for _, list in ipairs({class, dungeons, prof, {lead}, handIns, rest}) do
+        for _, b in ipairs(list) do n = n + 1 blocks[n] = b end
+    end
 end
 -- R.Decide, standing in a Hub of the ring under way: a Critical quest elsewhere has come due since the order was
 -- planned (a level-up out on a Petal, a plan made mid-ring), so the Hub plans afresh. `known` = the quests due when it
