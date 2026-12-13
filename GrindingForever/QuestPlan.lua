@@ -2844,23 +2844,73 @@ end
 
 local baseOrder = E.Order
 -- Holiday quests stay only on a ticked Holiday's ring, whatever path the list took (holiday rings ticket 08): the plan
--- not leading, a dungeon's steps put back after the Holiday's rows, or the usual order after an error.
+-- not leading, a dungeon's steps put back after the Holiday's rows, or the paused plan after an error.
 local function holidayRingOnly(list, all)
     if ns.RingPlan and ns.RingPlan.DropHolidayQuests then ns.RingPlan.DropHolidayQuests(list, all) end
     return list
 end
 E.Order = function(rows, s, ...)
     local out = baseOrder(rows, s, ...)
-    if not enabled(s or E.state) then P.trips = nil return holidayRingOnly(out, true) end
-    -- P.Apply changes the list in place; on an error GF falls back to the usual order, untouched.
-    local usual = {}
-    for i, row in ipairs(out) do usual[i] = row end
+    if not enabled(s or E.state) then P.trips, P.lastGood, P.lastGoodTrips, P.lastGoodSeen = nil, nil, nil, nil return holidayRingOnly(out, true) end
+    -- P.Apply changes the list in place; on an error the plan is paused (live-audit 16), never the usual order.
+    local steps = {}
+    for i, row in ipairs(out) do steps[i] = row end
     P.lastError = nil
     local ok, result = pcall(P.Apply, out, s or E.state)
-    if ok and type(result) == 'table' then return holidayRingOnly(result) end
-    if not ok then P.lastError = tostring(result) end
-    P.trips = nil
-    return holidayRingOnly(usual)
+    if ok and type(result) == 'table' then
+        local kept, seen = {}, {}
+        for i, row in ipairs(result) do kept[i] = row end
+        for _, row in ipairs(steps) do if row.id ~= nil then seen[row.id] = true end end
+        P.lastGood, P.lastGoodTrips, P.lastGoodSeen = kept, P.trips, seen
+        return holidayRingOnly(result)
+    end
+    P.lastError = ok and 'the plan came back empty' or tostring(result)
+    return holidayRingOnly(P.Paused(steps, s or E.state))
+end
+
+-- ---------------------------------------------------------------- plan paused (live-audit 16)
+-- The planner failed. The last plan that built stays on screen, frozen, under a "Plan paused" note: each of its steps
+-- shows today's row (live progress); a step gone from today's list (handed in, done) leaves it; a new one goes last.
+-- The planner tries again at the next refresh (a Hub reached, a quest picked up or handed in), and the first good build
+-- clears the note. With no good plan yet the quest log's quests show, in the log's order. The error stays in P.lastError
+-- for the plan's Notes. `steps` is today's eligible list in the usual order; each row's _sequence is its place in the log.
+local PAUSED_ID = 'gf-plan:paused'
+function P.PausedNote()
+    return 'Note: the planner hit an error, so the plan is paused (' .. (P.lastGood and 'last good plan shown' or 'quest log shown')
+        .. '): ' .. tostring(P.lastError)
+end
+function P.Paused(steps, s)
+    local today, list, placed = {}, {}, {}
+    for _, row in ipairs(steps) do if row.id ~= nil then today[row.id] = row end end
+    if P.lastGood then
+        for _, old in ipairs(P.lastGood) do
+            local id = old.id
+            local row = today[id]
+            -- Steps the plan built itself (trips' returns, training, the road) aren't in today's list: they stay as built.
+            if not row and type(id) == 'string' and id:find('^gf%-plan:') and id ~= PAUSED_ID and not dismissed(id) then row = old end
+            if row and not placed[row] then list[#list + 1], placed[row] = row, true end
+        end
+        local fresh = {}
+        -- New since that plan: not in the list it was built from (a step it left out on purpose, gray or obsolete, stays out).
+        local seen = P.lastGoodSeen or EMPTY
+        for _, row in ipairs(steps) do if not placed[row] and not seen[row.id] then fresh[#fresh + 1] = row end end
+        sort(fresh, function(a, b) return (a._sequence or 0) < (b._sequence or 0) end)
+        for _, row in ipairs(fresh) do list[#list + 1] = row end
+        P.trips = P.lastGoodTrips
+    else
+        local log = type(s) == 'table' and s.quests or EMPTY
+        for _, row in ipairs(steps) do
+            local q = row.quest and log[row.quest]
+            if type(q) == 'table' and q.inLog then list[#list + 1] = row end
+        end
+        sort(list, function(a, b) return (a._sequence or 0) < (b._sequence or 0) end)
+        P.trips = nil
+    end
+    table.insert(list, 1, {id = PAUSED_ID, kind = 'information', category = 'Questing', title = 'Plan paused',
+        body = P.lastGood and 'GF\'s planner hit an error, so this is the last plan it made, frozen. It tries again at your next Hub or quest change. The error is under Notes in Show the plan.'
+            or 'GF\'s planner hit an error before it made a plan, so these are your quest log\'s quests. It tries again at your next Hub or quest change. The error is under Notes in Show the plan.',
+        questStep = false, planPaused = true})
+    return list
 end
 
 -- ---------------------------------------------------------------- professions on pace
@@ -3233,7 +3283,11 @@ function P.ReportSections()
     end
     local s, plan = E.state, P.last
     if not enabled() then say('The plan', 'Completionist: GF plans trips in a zone with a Zone ring. Here GF uses its world-wide order.') return sections end
-    if not plan or type(s) ~= 'table' then say('The plan', 'No plan yet. Open the Grinding Forever window once, then try again.') return sections end
+    if not plan or type(s) ~= 'table' then
+        say('The plan', 'No plan yet. Open the Grinding Forever window once, then try again.')
+        if P.lastError then say('Notes', P.PausedNote()) end
+        return sections
+    end
     local head = format('Level %d · %s', plan.level, V.Money(plan.pace.gold))
     say(head, format('Plan for your level %d character (%s):', plan.level, V.Money(plan.pace.gold)), false)
     local savings = P.PaceText(plan.pace, true)
@@ -3362,7 +3416,7 @@ function P.ReportSections()
     if E.db and E.db.planWatchOff then say('Notes', 'Objective tracker: GF is not adding watches (turn on "Track the plan\'s quests" on GF\'s options page).') end
     if P.lastError and P.lastError:find('^order: ') then
         say('Notes', 'Note: the plan missed some steps; they follow the planned ones (' .. P.lastError .. ').')
-    elseif P.lastError then say('Notes', 'Note: the planner hit an error and fell back to the usual order: ' .. P.lastError) end
+    elseif P.lastError then say('Notes', P.PausedNote()) end
     return sections
 end
 -- Shows the plan as a page in GF's window; prints it only when there is no window (offline tests).
