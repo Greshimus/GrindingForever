@@ -2837,7 +2837,8 @@ local function ensureArrow()
  N.arrowFrame=arrow;N.arrowTexture=arrowTex
 end
 local function reflowBody()
- if not bodyScroll then return end
+ -- Once the step list owns the details and Done/Skip, this older layout must not move them (live-audit 20).
+ if not bodyScroll or N.stepRowsOwnDetails then return end
  body:SetHeight(0)
  local height=math.max(1,body:GetStringHeight()+8);body:SetHeight(height)
  local compact=N.mode=="compact"
@@ -3166,21 +3167,23 @@ function N.Refresh(skipTick)
 
  for i,b in ipairs(root.filterButtons)do b.selected=i==N.view;b:SetEnamelTint()end
  local node=session:Current(visible);P.selected=node;node=liveObjective(node)
+ -- Under the step list (N.stepRowsOwnDetails) the selected row's details and Done/Skip are its alone (live-audit 20).
+ local setBody=function(value)if not N.stepRowsOwnDetails then body:SetText(value)end end
  if P.active or ns.FarmingPlanner and ns.FarmingPlanner.route then
   root.listNote:SetText((ns.FarmingPlanner and ns.FarmingPlanner.route and "Farming circuit - "or "")..#visible.." remaining steps")
   stepLabel:SetText("Forever - level "..tostring(P.character.level).." - "..(node and node.kind or "route"))
   root.heading:SetText(node and node.title or "No remaining steps in this view")
   if N.compactStep~=session.index then N.compactExpanded=false;N.compactStep=session.index end
-  body:SetText(node and(N.mode=="compact"and not N.compactExpanded and N.CompactSummary(node)or node.body)or "Choose All or another filter to see remaining steps.")
+  setBody(node and(N.mode=="compact"and not N.compactExpanded and N.CompactSummary(node)or node.body)or "Choose All or another filter to see remaining steps.")
   root.compactDetails.label:SetText(N.compactExpanded and "Less"or "Details")
  else
   root.listNote:SetText("Quest steps")
   stepLabel:SetText("Questing")
   root.heading:SetText("No quest steps available")
-  body:SetText("Check your quest log or use Fresh Steps in another questing area.")
+  setBody("Check your quest log or use Fresh Steps in another questing area.")
  end
  for _,b in ipairs({root.back,root.stepButton,root.forward})do b:EnableMouse(P.active or ns.FarmingPlanner and ns.FarmingPlanner.route~=nil);b:SetAlpha((P.active or ns.FarmingPlanner and ns.FarmingPlanner.route)and 1 or .45)end
- if root.done then root.done:SetShown(node~=nil and node.kind~='objective' and node.kind~='accept' and node.kind~='turnin');if root.done.label then root.done.label:SetText(node and node.specChoice and 'Pick' or 'Done')end end
+ if root.done and not N.stepRowsOwnDetails then root.done:SetShown(node~=nil and node.kind~='objective' and node.kind~='accept' and node.kind~='turnin');if root.done.label then root.done.label:SetText(node and node.specChoice and 'Pick' or 'Done')end end
  reflowBody();showArrow();refreshing=false
  if not skipTick then N.Tick() end
 end
@@ -3963,7 +3966,8 @@ ns.Map.ShowArrow=function() N.SetArrow(true) end
 ns.Map.HideArrow=function() N.SetArrow(false) end
 ns.Map.ToggleArrow=function() N.SetArrow(not arrowEnabled) end
 ns.Map.GetNavigationSnapshot=function() return {status=N.navigation,distanceYards=N.yards,arrowShown=arrow and arrow:IsShown() or false,hasDestination=target~=nil} end
-ns.UI.Refresh=N.Refresh;ns.UI.Show=S.Show;ns.UI.Hide=S.Hide;ns.UI.Toggle=S.Toggle
+-- Late-bound: later blocks wrap N.Refresh (the step list's layout among them); a copy taken here would skip them (live-audit 20).
+ns.UI.Refresh=function(...)return N.Refresh(...)end;ns.UI.Show=S.Show;ns.UI.Hide=S.Hide;ns.UI.Toggle=S.Toggle
 ns.UI.SetCompactPresentationVisible=function(visible) if visible then S.Show() else S.Hide() end end
 ns.Guide.StepPrev=function() N.Move(-1) end;ns.Guide.StepNext=function() N.Move(1) end
 local events=CreateFrame("Frame")
@@ -6617,6 +6621,8 @@ function W.Ensure()
  end
  N.frame:HookScript('OnHide',function(self)hideTip();N.HideInfoTooltip(self)end)
  W.ready=true
+ -- From here the step list (N.LayoutStepRows) alone places the details, destination line and Done/Skip (live-audit 20).
+ N.stepRowsOwnDetails=true
 end
 function W.ScrollState()
  local r=N.root;if not W.ready then return end
