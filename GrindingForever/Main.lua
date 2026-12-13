@@ -3150,17 +3150,25 @@ function N.CompactSummary(node)
  if #value>360 then value=value:sub(1,360):match("^(.*)%s")or value:sub(1,360);value=value.." ..."end
  return value
 end
+-- The first step row that keeps the rows last shown on screen (the wheel and the refresh share it).
+local function clampRowStart(visible,start)
+ local count=math.max(1,N.displayedRowCount or N.rowCount or 8)
+ return math.max(1,math.min(start or 1,math.max(1,#visible-count+1)))
+end
+-- Fresh Steps, another view or goal, Reset: the list starts again and follows the selected step.
+local function restartStepList()N.rowStart=1;N.followedStep=nil end
 function N.Refresh(skipTick)
  if not root or refreshing then return end
  refreshing=true
  local visible=session:Visible();session:Reconcile(visible);N.visible=visible;N.step=session.index or 0
  local selected=1
  for i,s in ipairs(visible) do if s.id==session.index then selected=i end end
- -- The list follows the selected step only when it changes (live-audit 21): a redraw keeps the player's scroll.
- local count=math.max(1,N.displayedRowCount or N.rowCount or 8)
- N.rowStart=math.max(1,math.min(N.rowStart or 1,math.max(1,#visible-count+1)))
+ -- The list follows the selected step only when it changes, or when it was on screen and a redraw pushed it off
+ -- (live-audit 21): otherwise a redraw keeps the player's scroll.
+ local wasInView=N.selectedInView
+ N.rowStart=clampRowStart(visible,N.rowStart)
  local shown=N.LayoutStepRows(visible,N.rowStart)
- if session.index~=N.followedStep and shown>0 then
+ if (session.index~=N.followedStep or wasInView and not N.selectedInView) and shown>0 then
   if selected<N.rowStart or selected>=N.rowStart+shown then N.rowStart=selected;N.LayoutStepRows(visible,N.rowStart)end
   N.followedStep=session.index
  end
@@ -3515,7 +3523,7 @@ function N.Resync(background)
   local workflow=ns.WindowWorkflow
   if workflow then workflow.selection='step' end
  end
- N.rowStart=1;N.followedStep=nil
+ if not background then restartStepList() end -- a background re-plan keeps the player's scroll (live-audit 21)
  N.Refresh()
 end
 local function chooseStep(row,id)
@@ -3552,17 +3560,17 @@ function N.SelectStep(id)
  return true
 end
 function N.SetView(value)
- N.view=(value-1)%#viewNames+1;session:SetView(viewNames[N.view]);N.rowStart=1;N.followedStep=nil;activate();N.Refresh()
+ N.view=(value-1)%#viewNames+1;session:SetView(viewNames[N.view]);restartStepList();activate();N.Refresh()
 end
 function N.SetGoal(name,value)
- session:SetGoal(name,value);N.goals=session.goals;N.rowStart=1;N.followedStep=nil;activate();N.Refresh()
+ session:SetGoal(name,value);N.goals=session.goals;restartStepList();activate();N.Refresh()
 end
 function N.RecoverQuestWindow()
  N.dimensions=nil;layout();centerRoot();defaultArrowPosition()
 end
 function N.Reset()
  N.dimensions=nil;layout()
- session=GuideView.New();N.model=session;N.goals=session.goals;N.view=1;N.rowStart=1;N.followedStep=nil
+ session=GuideView.New();N.model=session;N.goals=session.goals;N.view=1;restartStepList()
  for i,name in ipairs({"Questing","Dungeons","Gathering","Crafting"}) do root.playOptions[i]:SetCheckedVisual(N.goals[name]) end
  centerRoot();defaultArrowPosition()
  if ns.db then ns.db.normalFramePoint=nil;ns.db.normalArrowPoint=nil;ns.db.normalFrameSize=nil end
@@ -3660,8 +3668,8 @@ local function ensure()
  end
  left:EnableMouseWheel(true);left:SetScript("OnMouseWheel",function(_,delta)
   -- Browse without changing the active step or its destination.
-  local visible=session:Visible();local count=N.displayedRowCount or 8
-  local start=math.max(1,math.min((N.rowStart or 1)-delta,math.max(1,#visible-count+1)))
+  local visible=session:Visible()
+  local start=clampRowStart(visible,(N.rowStart or 1)-delta)
   N.rowStart=start
   N.LayoutStepRows(visible,start)
  end)
@@ -7374,6 +7382,8 @@ function N.LayoutStepRows(visible,start)
  local panel=r.panels[1];local compact=N.mode=='compact';local hidden=W.collapsed and not compact
  local body,bodyScroll,stepLabel,bodyContent,status=N.WorkflowBody()
  r.routeCardDetails=nil
+ -- Whether the selected step's row is on screen; N.Refresh follows it back when a redraw pushes it off (live-audit 21).
+ N.selectedInView=false
  bodyScroll:Hide();r.done:Hide();r.skip:Hide();status:Hide();if r.inlineFarm then r.inlineFarm:Hide()end;if r.inlineSearch then r.inlineSearch:Hide()end
  if r.inlinePin then r.inlinePin:Hide();r.inlinePin.step=nil end
  if r.stepContext then r.stepContext:Hide()end
@@ -7522,7 +7532,7 @@ function N.LayoutStepRows(visible,start)
     row:SetHeight(h)
    end
    row:Show();shown=shown+1;y=y+h+6
-   if active then alignStepDestination(r.stepContext,status)end
+   if active then N.selectedInView=true;alignStepDestination(r.stepContext,status)end
   end
  end
  N.displayedRowCount=shown
