@@ -16,12 +16,13 @@ local _, ns = ...
 local E = ns.Forever
 local A = {}
 ns.AuctionPrices = A
+local floor, min, max, ceil = math.floor, math.min, math.max, math.ceil
 
 A.READ_EVERY = 15 * 60 -- seconds between whole-house reads (the game allows one every 15 minutes, account-wide)
 local BATCH = 250      -- rows read per frame
 local LOAD_WAIT = 2    -- seconds to wait, after the last row, for items whose details hadn't loaded
 local RETRY = 0.4      -- seconds between asks for an item's details
-local ANSWER_WAIT = 30 -- seconds to wait for the house to arrive before giving up
+local ANSWER_WAIT = 120 -- seconds to wait for the house to arrive before giving up
 local account
 
 local function call(fn, ...)
@@ -71,10 +72,12 @@ local function pricesChanged()
     local plan = ns.QuestPlan
     if plan then plan.priceStamp, plan.cache, plan.road = (plan.priceStamp or 0) + 1, nil, nil end
 end
+-- A price under half a copper (100 for 40c) is kept as 1c, never as 0 (no price).
+local function store(prices, itemID, unit, t) prices[itemID] = {p = max(1, floor(unit + 0.5)), t = t} end
 function A.Record(itemID, unit)
     itemID, unit = num(itemID), num(unit)
     if not itemID or not unit or A.StepAside() then return end
-    A.Prices()[itemID] = {p = math.floor(unit + 0.5), t = call(time) or 0}
+    store(A.Prices(), itemID, unit, call(time) or 0)
     pricesChanged()
 end
 
@@ -129,7 +132,7 @@ local button
 function A.ReadyIn()
     local last = num(A.Account().lastRead)
     if not last then return 0 end
-    return math.max(0, last + A.READ_EVERY - (call(time) or 0))
+    return max(0, last + A.READ_EVERY - (call(time) or 0))
 end
 function A.Reading() return read end
 -- The latest read's buyout listings {{item, count, buyout}}, or nil once the auction house closed.
@@ -137,11 +140,11 @@ function A.Listings() return listings end
 
 local function buttonState()
     if read then
-        if read.phase == 'reading' then return ('Reading the auction house... %d%%'):format(math.floor(100 * read.index / math.max(1, read.total))), false end
+        if read.phase == 'reading' then return ('Reading the auction house... %d%%'):format(floor(100 * read.index / max(1, read.total))), false end
         return 'Reading the auction house...', false
     end
     local wait = A.ReadyIn()
-    if wait > 0 then return ('Scan auction house (ready in %d min)'):format(math.ceil(wait / 60)), false end
+    if wait > 0 then return ('Scan auction house (ready in %d min)'):format(ceil(wait / 60)), false end
     return 'Scan auction house', true
 end
 local function updateButton()
@@ -161,7 +164,8 @@ function A.StartRead()
     local house = C_AuctionHouse
     if not house or type(house.ReplicateItems) ~= 'function' then return false end
     A.Account().lastRead = call(time) or 0
-    read = {phase = 'asked', at = clock()}
+    -- The game counts the 15 minutes from this call, whether or not the house arrives.
+    read = {phase = 'asked', at = clock(), me = call(UnitName, 'player')}
     call(house.ReplicateItems)
     updateButton()
     return true
@@ -169,8 +173,7 @@ end
 
 -- One row: false while its item details are still loading.
 local function readRow(index)
-    local house = C_AuctionHouse
-    local _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, item, loaded = callAll(house.GetReplicateItemInfo, index)
+    local _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, item, loaded = callAll(read.info, index)
     item = num(item)
     if not item then return true end
     if not loaded then
@@ -179,7 +182,7 @@ local function readRow(index)
         return false, item
     end
     count, buyout = num(count), num(buyout)
-    if not count or not buyout or (owner ~= nil and owner == call(UnitName, 'player')) then return true end
+    if not count or not buyout or (owner ~= nil and owner == read.me) then return true end
     local unit = buyout / count
     if not read.low[item] or unit < read.low[item] then read.low[item] = unit end
     read.listings[#read.listings + 1] = {item = item, count = count, buyout = buyout}
@@ -192,7 +195,7 @@ end
 local function finish()
     local prices, t, n = A.Prices(), call(time) or 0, 0
     for item, unit in pairs(read.low) do
-        prices[item] = {p = math.floor(unit + 0.5), t = t}
+        store(prices, item, unit, t)
         n = n + 1
     end
     listings = read.listings
@@ -209,7 +212,7 @@ function A.Step(now)
         return
     end
     if read.phase == 'reading' then
-        local last = math.min(read.index + BATCH, read.total) - 1
+        local last = min(read.index + BATCH, read.total) - 1
         for index = read.index, last do
             local done, item = readRow(index)
             if not done then read.pending[#read.pending + 1] = index; askLoad(item) end
@@ -237,6 +240,7 @@ local function houseArrived()
     if not read or read.phase ~= 'asked' then return end
     read.phase, read.index, read.low, read.listings, read.pending = 'reading', 0, {}, {}, {}
     read.total = num(call(C_AuctionHouse.GetNumReplicateItems)) or 0
+    read.info = C_AuctionHouse.GetReplicateItemInfo
 end
 
 -- ---------------------------------------------------------------- the button on the auction house
@@ -260,15 +264,11 @@ end
 A.ShowButton = showButton
 
 -- ---------------------------------------------------------------- the tooltip line
--- "1g 23s 45c", as the crafting lists write coin.
+-- Coin as the crafting lists write it ("1g 23s 45c"); CraftingMarket.lua always loads with GF.
 local function coin(copper)
-    copper = math.floor(copper + 0.5)
-    local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
-    local parts = {}
-    if g > 0 then parts[#parts + 1] = g .. 'g' end
-    if s > 0 then parts[#parts + 1] = s .. 's' end
-    if c > 0 or #parts == 0 then parts[#parts + 1] = c .. 'c' end
-    return table.concat(parts, ' ')
+    local CM = ns.CraftingMarket
+    if CM and CM.Coin then return CM.Coin(copper) end
+    return floor(copper + 0.5) .. 'c'
 end
 -- "AH: 1s 20c each, 14s 40c for 12", "AH: 1s 20c", "AH: not seen".
 function A.TooltipText(item, count)
@@ -299,7 +299,7 @@ local function saysBound(tip, data)
     end
     local name = type(tip.GetName) == 'function' and call(tip.GetName, tip)
     if type(name) == 'string' then
-        for i = 2, math.min(num(call(tip.NumLines, tip)) or 0, 8) do
+        for i = 2, min(num(call(tip.NumLines, tip)) or 0, 8) do
             local left = _G[name .. 'TextLeft' .. i]
             if left and left.GetText and boundLine(call(left.GetText, left)) then return true end
         end
@@ -358,10 +358,18 @@ end
 
 -- ---------------------------------------------------------------- events
 local events = type(CreateFrame) == 'function' and CreateFrame('Frame')
+local onUpdate
 if events then
     for _, event in ipairs({'ADDON_LOADED', 'PLAYER_LOGIN', 'PLAYER_LOGOUT', 'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED',
         'REPLICATE_ITEM_LIST_UPDATE', 'ITEM_SEARCH_RESULTS_UPDATED', 'COMMODITY_SEARCH_RESULTS_UPDATED'}) do
         pcall(events.RegisterEvent, events, event)
+    end
+    -- While the auction house is open: a batch of rows each frame during a read, and "ready in N min" kept current.
+    local wait = 0
+    onUpdate = function(_, elapsed)
+        if read then A.Step() end
+        wait = wait + (elapsed or 0)
+        if wait >= 1 then wait = 0; if not read then updateButton() end end
     end
     events:SetScript('OnEvent', function(_, event, arg)
         if event == 'ADDON_LOADED' then
@@ -379,10 +387,12 @@ if events then
             if E and type(E.db) == 'table' and E.db.auctionPrices == A.Prices() then E.db.auctionPrices = nil end
         elseif event == 'AUCTION_HOUSE_SHOW' then
             showButton()
+            events:SetScript('OnUpdate', onUpdate)
         elseif event == 'AUCTION_HOUSE_CLOSED' then
             -- A read cut short is thrown away (its lowest prices would be wrong); the 15-minute wait still runs.
             if read then stop('Auction house closed before the read finished; prices unchanged.') end
             listings = nil
+            events:SetScript('OnUpdate', nil)
         elseif event == 'REPLICATE_ITEM_LIST_UPDATE' then
             houseArrived()
         elseif event == 'ITEM_SEARCH_RESULTS_UPDATED' then
@@ -391,12 +401,5 @@ if events then
         elseif event == 'COMMODITY_SEARCH_RESULTS_UPDATED' then
             if num(arg) then A.Record(arg, A.LowestCommodityResult(arg)) end
         end
-    end)
-    -- Reads a batch of rows each frame during a read; keeps "ready in N min" current while the button shows.
-    local wait = 0
-    events:SetScript('OnUpdate', function(_, elapsed)
-        if read then A.Step() end
-        wait = wait + (elapsed or 0)
-        if wait >= 1 then wait = 0; if button and not read then updateButton() end end
     end)
 end
