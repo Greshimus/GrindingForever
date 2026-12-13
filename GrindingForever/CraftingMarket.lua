@@ -52,9 +52,11 @@ local function statBuff(state, item)
     for _, pattern in ipairs(STAT_PATTERNS) do if text:find(pattern) then return true end end
     return false
 end
--- Healing and mana potions (Alchemy and Forever's First Aid potions).
-local HEAL_MANA = {[118] = true, [858] = true, [929] = true, [1710] = true, [3928] = true, [13446] = true,
-    [2455] = true, [3385] = true, [3827] = true, [6149] = true, [13443] = true, [13444] = true}
+-- Healing and mana potions (Alchemy and Forever's First Aid potions), with their required levels (classic item
+-- facts; the healing ones match the client data in ProfessionPathFacts). Known even before the game loads the item,
+-- so the best potion for the character's level never waits on it (ticket 23).
+local HEAL_MANA = {[118] = 1, [858] = 3, [929] = 12, [1710] = 21, [3928] = 35, [13446] = 45,
+    [2455] = 5, [3385] = 14, [3827] = 22, [6149] = 31, [13443] = 41, [13444] = 49}
 -- The mana potions among them (Minor to Major), and the classes with no mana to restore.
 local MANA = {[2455] = true, [3385] = true, [3827] = true, [6149] = true, [13443] = true, [13444] = true}
 local NO_MANA = {WARRIOR = true, ROGUE = true}
@@ -186,9 +188,10 @@ end
 -- so Lesser won): a product's required level from the path facts (food, bandages, Forever's First Aid potions), and
 -- the skill a recipe is learned at from the trainer facts.
 local factLevel, factSkill
-local function facts()
+local function readFacts()
     if factLevel then return end
     factLevel, factSkill = {}, {}
+    for item, lv in pairs(HEAL_MANA) do factLevel[item] = lv end
     local F = ns.ProfessionPathFacts or NONE
     for _, p in pairs(F.Pace or NONE) do
         for _, row in ipairs(p.products or NONE) do
@@ -205,13 +208,13 @@ local function knownLevel(state, item)
     local info = state.info and state.info(item) or NONE
     local lv = num(info.minLevel)
     if lv then return lv end
-    facts()
+    readFacts()
     return factLevel[item]
 end
 local function minLevel(state, item) return knownLevel(state, item) or 0 end
 -- The skill a recipe is learned at: GF's trainer facts, else its orange band in GF's colour data, 0 when unknown.
 local function recipeSkill(r)
-    facts()
+    readFacts()
     local sk = num(factSkill[r.id])
     if sk then return sk end
     local P = ns.ProfessionProgression
@@ -370,6 +373,14 @@ end
 -- A leveling player won't stop to make crafts that teach nothing, so on Leveling "Turns a profit" keeps only crafts
 -- that still give skill-ups, by the colour the profession plan uses; no colour known counts as none (ticket 21, owner).
 local SKILL_UP = {orange = true, yellow = true, green = true}
+-- Is candidate a ({r, level, skill}) a better recipe for a shelf than b? The highest required level, then the most
+-- skill to learn (bandages have no required level: Heavy Wool before Linen), then the cheapest. A required level
+-- nobody knows yet never decides: the skill does (ticket 23).
+local function beats(a, b, cost)
+    if a.level and b.level and a.level ~= b.level then return a.level > b.level end
+    if a.skill ~= b.skill then return a.skill > b.skill end
+    return (cost(a.r) or math.huge) < (cost(b.r) or math.huge)
+end
 local function completionist(state) return state.journey == 'Completionist' end
 local function givesSkillUp(standing, state, r)
     local s = standing(r, state)
@@ -475,19 +486,11 @@ function M.WorthBuying(state)
             local free = slotsBeaten(state, M.BAGS[r.product], taken)
             if free > 0 then addUseful(r, free, 'bag', {free = free}) end
         elseif kind and worthStocking(state, r.product, kind, level) then
-            -- The best known recipe for the character's level: the highest required level, then the most skill to
-            -- learn (bandages have no required level: Heavy Wool before Linen), then the cheapest. A required level
-            -- nobody knows yet (the game hasn't loaded the item) never decides: the skill does (ticket 23).
+            -- The best known recipe for the character's level (beats, above).
             local key = shelf(kind, r.product)
             local b = best[key]
-            local lv, sk = knownLevel(state, r.product), recipeSkill(r)
-            local function beats()
-                if lv and b.level and lv ~= b.level then return lv > b.level end
-                if sk ~= b.skill then return sk > b.skill end
-                return (cost(r) or math.huge) < (cost(b.r) or math.huge)
-            end
-            if not b or beats() then
-                best[key] = {r = r, kind = kind, level = lv, skill = sk}
+            local c = {r = r, kind = kind, level = knownLevel(state, r.product), skill = recipeSkill(r)}
+            if not b or beats(c, b, cost) then best[key] = c
             end
         end
     end
@@ -635,16 +638,19 @@ local function search(item)
 end
 -- Items the game hasn't loaded have no required level or Use line yet, so the best recipe can't be told (ticket 23).
 -- Ask the game to load every known recipe's product; GET_ITEM_INFO_RECEIVED then redraws the panel.
-local loading = {}
+-- An item asked for stays asked for: one that fails to load is not asked for again.
+local requested = {}
 local function askToLoad(state)
     local api = C_Item
     if type(api) ~= 'table' or type(api.RequestLoadItemDataByID) ~= 'function' then return end
+    local isCached = api.IsItemDataCachedByID
     for _, r in ipairs(state.recipes or NONE) do
         local item = num(r.product)
-        if item and not loading[item] then
-            local ok, cached = pcall(api.IsItemDataCachedByID or function() return false end, item)
+        if item and not requested[item] then
+            local ok, cached = false, false
+            if isCached then ok, cached = pcall(isCached, item) end
             if not (ok and cached) then
-                loading[item] = true
+                requested[item] = true
                 pcall(api.RequestLoadItemDataByID, item)
             end
         end
@@ -778,11 +784,11 @@ if events then
     for _, event in ipairs({'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED', 'BAG_UPDATE_DELAYED', 'GET_ITEM_INFO_RECEIVED'}) do
         pcall(events.RegisterEvent, events, event)
     end
-    events:SetScript('OnEvent', function(_, event, item)
+    events:SetScript('OnEvent', function(_, event, item, success)
         if event == 'GET_ITEM_INFO_RECEIVED' then
-            -- Only items the panel asked for; they come in bursts, so the panel's next tick redraws once.
-            if loading[item] then
-                loading[item] = nil
+            -- Only items the panel asked for, once loaded; they come in bursts, so the panel's next tick redraws once.
+            if requested[item] == true and success ~= false then
+                requested[item] = 'loaded'
                 if panel then panel.dirty = true end
             end
         elseif event == 'AUCTION_HOUSE_SHOW' then
