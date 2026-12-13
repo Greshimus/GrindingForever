@@ -2,7 +2,8 @@
 -- rerun it, do not edit by hand. Source: Polestar forever-db (CC BY 4.0) npc titles and spawns.
 -- Towns[i] = {name, uiMapID, faction, capital?, sells = {{npcID, name, what, x, y}, ...}}: what is "trade" (every
 --   basic crafting supply) or a profession (its own supplies). Hubs count vendors within 160 yards, capitals
---   the whole city map. A town not listed has no supply vendor in the data.
+--   the whole city map. A town not listed has no supply vendor in the data. A vendor whose title names two
+--   kinds of supplies has one entry per kind.
 local _, ns = ...
 ns.CraftingTownFacts = {
  Towns = {
@@ -33,7 +34,7 @@ ns.CraftingTownFacts = {
   {name="Gadgetzan",uiMapID=1446,faction="Horde",sells={{5411,"Krinkle Goodsteel","Blacksmithing",51.5,28.8},{5594,"Alchemist Pestlezugg","Alchemy",50.9,27.0},{6568,"Vizzklick","Tailoring",51.0,27.4}}},
   {name="Rabine Saturna",uiMapID=1450,faction="Horde",sells={{12022,"Lorelae Wintersong","trade",48.2,40.2}}},
   {name="Cenarion Hold",uiMapID=1451,faction="Horde",sells={{15179,"Mishta","trade",49.9,36.3}}},
-  {name="Everlook",uiMapID=1452,faction="Horde",sells={{11185,"Xizzer Fizzbolt","Engineering",60.8,38.6},{11188,"Evie Whirlbrew","Alchemy",60.8,37.8},{11189,"Qia","trade",61.2,37.2}}},
+  {name="Everlook",uiMapID=1452,faction="Horde",sells={{11185,"Xizzer Fizzbolt","Engineering",60.8,38.6},{11186,"Lunnix Sprocketslip","Mining",61.8,38.6},{11188,"Evie Whirlbrew","Alchemy",60.8,37.8},{11189,"Qia","trade",61.2,37.2}}},
   {name="Constable Aonda",uiMapID=2521,faction="Horde",sells={{254360,"Belandiel Farflight","trade",44.8,45.1}}},
   {name="Ayessa Dawnsinger",uiMapID=2521,faction="Horde",sells={{252449,"Iallion Featherfall","trade",59.0,75.6}}},
   {name="Riaani Nightwind",uiMapID=2521,faction="Horde",sells={{252449,"Iallion Featherfall","trade",59.0,75.6}}},
@@ -51,9 +52,9 @@ ns.CraftingTownFacts = {
   {name="Kharanos",uiMapID=1426,faction="Alliance",sells={{1690,"Thrawn Boltar","Blacksmithing",45.3,51.5},{1692,"Golorn Frostbeard","trade",46.7,53.5},{1694,"Loslor Rudge","Engineering",50.1,49.4}}},
   {name="Goldshire",uiMapID=1429,faction="Alliance",sells={{66,"Tharynn Bouden","trade",41.8,67.2}}},
   {name="Eastvale Logging Camp",uiMapID=1429,faction="Alliance",sells={{1250,"Drake Lindgren","trade",83.3,66.7}}},
-  {name="Darkshire",uiMapID=1431,faction="Alliance",sells={{960,"Gunder Thornbush","trade",73.8,45.1},{1672,"Lohgan Eva","Tailoring",75.7,44.5},{2668,"Danielle Zipstitch","Tailoring",75.9,45.5},{2669,"Sheri Zipstitch","Tailoring",75.7,45.6}}},
-  {name="Thelsamar",uiMapID=1432,faction="Alliance",sells={{1465,"Drac Roughcut","trade",35.6,49.1},{1474,"Rann Flamespinner","Tailoring",36.0,45.9}}},
-  {name="Lakeshire",uiMapID=1433,faction="Alliance",sells={{3085,"Gloria Femmel","Cooking",21.5,43.5},{3091,"Franklin Hamar","Tailoring",22.1,45.5}}},
+  {name="Darkshire",uiMapID=1431,faction="Alliance",sells={{960,"Gunder Thornbush","trade",73.8,45.1},{1672,"Lohgan Eva","Tailoring",75.7,44.5},{2668,"Danielle Zipstitch","Tailoring",75.9,45.5},{2669,"Sheri Zipstitch","Tailoring",75.7,45.6},{3133,"Herble Baubbletump","Engineering",78.0,48.3},{3133,"Herble Baubbletump","Mining",78.0,48.3}}},
+  {name="Thelsamar",uiMapID=1432,faction="Alliance",sells={{372,"Karm Ironquill","Mining",37.1,47.2},{1465,"Drac Roughcut","trade",35.6,49.1},{1474,"Rann Flamespinner","Tailoring",36.0,45.9}}},
+  {name="Lakeshire",uiMapID=1433,faction="Alliance",sells={{790,"Karen Taylor","Mining",24.8,47.3},{790,"Karen Taylor","Blacksmithing",24.8,47.3},{3085,"Gloria Femmel","Cooking",21.5,43.5},{3091,"Franklin Hamar","Tailoring",22.1,45.5}}},
   {name="Booty Bay",uiMapID=1434,faction="Alliance",sells={{2670,"Xizk Goodstitch","Tailoring",28.7,76.9},{2685,"Mazk Snipeshot","Engineering",28.5,75.1},{2699,"Rikqiz","Leatherworking",28.5,76.0},{2844,"Hurklor","Blacksmithing",29.0,75.1},{2846,"Blixrez Goodstitch","Leatherworking",28.3,77.5},{2847,"Jansen Underwood","Blacksmithing",29.1,75.5},{2848,"Glyx Brewright","Alchemy",28.1,78.1}}},
   {name="Sentinel Hill",uiMapID=1436,faction="Alliance",sells={{843,"Gina MacGregor","trade",57.6,54.0}}},
   {name="Menethil Harbor",uiMapID=1437,faction="Alliance",sells={{1448,"Neal Allen","Engineering",10.7,56.7},{1453,"Dewin Shimmerdawn","Alchemy",8.0,56.3},{1454,"Jennabink Powerseam","Tailoring",8.1,55.8},{1456,"Kersok Prond","trade",10.4,60.6}}},
@@ -69,7 +70,7 @@ ns.CraftingTownFacts = {
   {name="Gadgetzan",uiMapID=1446,faction="Alliance",sells={{5411,"Krinkle Goodsteel","Blacksmithing",51.5,28.8},{5594,"Alchemist Pestlezugg","Alchemy",50.9,27.0},{6568,"Vizzklick","Tailoring",51.0,27.4}}},
   {name="Rabine Saturna",uiMapID=1450,faction="Alliance",sells={{12022,"Lorelae Wintersong","trade",48.2,40.2}}},
   {name="Cenarion Hold",uiMapID=1451,faction="Alliance",sells={{15179,"Mishta","trade",49.9,36.3}}},
-  {name="Everlook",uiMapID=1452,faction="Alliance",sells={{11185,"Xizzer Fizzbolt","Engineering",60.8,38.6},{11188,"Evie Whirlbrew","Alchemy",60.8,37.8},{11189,"Qia","trade",61.2,37.2}}},
+  {name="Everlook",uiMapID=1452,faction="Alliance",sells={{11185,"Xizzer Fizzbolt","Engineering",60.8,38.6},{11186,"Lunnix Sprocketslip","Mining",61.8,38.6},{11188,"Evie Whirlbrew","Alchemy",60.8,37.8},{11189,"Qia","trade",61.2,37.2}}},
   {name="Jaron Stoneshaper",uiMapID=1452,faction="Alliance",sells={{3779,"Syurana","trade",51.6,29.8}}},
   {name="Tiala Whitemane",uiMapID=2482,faction="Alliance",sells={{243855,"Toron Rockhoof","Blacksmithing",68.9,48.4}}},
   {name="Constable Aonda",uiMapID=2521,faction="Alliance",sells={{254360,"Belandiel Farflight","trade",44.8,45.1}}},
