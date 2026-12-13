@@ -258,7 +258,10 @@ local function attach()
     ScrollUtil.AddInitializedFrameCallback(list.ScrollBox, function(_, row, elementData)
         pcall(decorate, row, elementData)
     end, W)
-    list.ScrollBox:RegisterCallback('OnDataProviderReassigned', function(scrollBox) applyList(scrollBox) end, W)
+    -- The game calls a callback with its owner (W here), not the scroll box: read the scroll box from the list, so
+    -- every list the game sets is re-sorted at once. Taking the first argument as the scroll box left the game's own
+    -- order up until a later event re-sorted it, so the window swapped between the two (live-audit 22).
+    list.ScrollBox:RegisterCallback('OnDataProviderReassigned', function() applyList(list.ScrollBox) end, W)
     W.SyncMenu()
 end
 
