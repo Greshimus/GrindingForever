@@ -3168,22 +3168,22 @@ function N.Refresh(skipTick)
  for i,b in ipairs(root.filterButtons)do b.selected=i==N.view;b:SetEnamelTint()end
  local node=session:Current(visible);P.selected=node;node=liveObjective(node)
  -- Under the step list (N.stepRowsOwnDetails) the selected row's details and Done/Skip are its alone (live-audit 20).
- local setBody=function(value)if not N.stepRowsOwnDetails then body:SetText(value)end end
+ local ownBody=not N.stepRowsOwnDetails
  if P.active or ns.FarmingPlanner and ns.FarmingPlanner.route then
   root.listNote:SetText((ns.FarmingPlanner and ns.FarmingPlanner.route and "Farming circuit - "or "")..#visible.." remaining steps")
   stepLabel:SetText("Forever - level "..tostring(P.character.level).." - "..(node and node.kind or "route"))
   root.heading:SetText(node and node.title or "No remaining steps in this view")
   if N.compactStep~=session.index then N.compactExpanded=false;N.compactStep=session.index end
-  setBody(node and(N.mode=="compact"and not N.compactExpanded and N.CompactSummary(node)or node.body)or "Choose All or another filter to see remaining steps.")
+  if ownBody then body:SetText(node and(N.mode=="compact"and not N.compactExpanded and N.CompactSummary(node)or node.body)or "Choose All or another filter to see remaining steps.")end
   root.compactDetails.label:SetText(N.compactExpanded and "Less"or "Details")
  else
   root.listNote:SetText("Quest steps")
   stepLabel:SetText("Questing")
   root.heading:SetText("No quest steps available")
-  setBody("Check your quest log or use Fresh Steps in another questing area.")
+  if ownBody then body:SetText("Check your quest log or use Fresh Steps in another questing area.")end
  end
  for _,b in ipairs({root.back,root.stepButton,root.forward})do b:EnableMouse(P.active or ns.FarmingPlanner and ns.FarmingPlanner.route~=nil);b:SetAlpha((P.active or ns.FarmingPlanner and ns.FarmingPlanner.route)and 1 or .45)end
- if root.done and not N.stepRowsOwnDetails then root.done:SetShown(node~=nil and node.kind~='objective' and node.kind~='accept' and node.kind~='turnin');if root.done.label then root.done.label:SetText(node and node.specChoice and 'Pick' or 'Done')end end
+ if root.done and ownBody then root.done:SetShown(node~=nil and node.kind~='objective' and node.kind~='accept' and node.kind~='turnin');if root.done.label then root.done.label:SetText(node and node.specChoice and 'Pick' or 'Done')end end
  reflowBody();showArrow();refreshing=false
  if not skipTick then N.Tick() end
 end
