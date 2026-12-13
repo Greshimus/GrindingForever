@@ -783,11 +783,13 @@ end
 -- gray), then the other rings in questing order (the lowest quest level among the player's steps there; a gray ring is
 -- still ring work), then trips on no ring. Within each, the nearest first by `travel(b)`; ties by map, then by place in
 -- the list, so the order never flips. No score decides.
+-- The ring data of a trip that walks a ring (not the bag trip), or nil.
+local function ringOf(b, all) return b.ring and not b.bagRun and all and all[b.mapID] or nil end
 local function bandOrder(list, s, travel)
     local all, held, keys = rings(), inLog(s), {}
     for i, b in ipairs(list) do
         local k = {group = 4, t = travel(b) or huge, level = huge, map = tonumber(b.mapID) or 0, i = i}
-        local ring = b.ring and not b.bagRun and all and all[b.mapID]
+        local ring = ringOf(b, all)
         if ring then
             k.group = 3
             for _, st in ipairs(b.stops or NONE) do
@@ -823,17 +825,20 @@ function R.Next(blocks, s, start, speed, faction)
     local best = bandOrder(list, s, travel)[1]
     for i, b in ipairs(blocks or NONE) do if b == best then return i end end
 end
--- The Band's order seen from a fixed spot (the zone of the trip that leads): the nearest Hub of each ring, the middle of
--- a zone with no ring. Never from where the player stands, so walking about never reorders the Later trips.
+-- The Band's order seen from a fixed spot (the middle of a zone, `from`): the nearest Hub of each ring, the middle of a
+-- zone with no ring. Never from where the player stands, so walking about never reorders the Later trips.
 local function bandFrom(list, s, from, speed, faction)
     local all = rings()
-    local function far(to) return P.TravelSeconds(from, to, speed, faction) or yards(from, to) or huge end
+    local function secondsTo(to) return P.TravelSeconds(from, to, speed, faction) or yards(from, to) or huge end
     return bandOrder(list, s, function(b)
         if not from then return huge end
-        local ring = b.ring and not b.bagRun and all and all[b.mapID]
-        if not ring then return far({mapID = b.mapID, x = 50, y = 50}) end
+        local ring = ringOf(b, all)
+        if not ring then return secondsTo({mapID = b.mapID, x = 50, y = 50}) end
         local best = huge
-        for _, h in ipairs(ring.hubs or NONE) do best = math.min(best, far(R.HubSpot(h, b.mapID))) end
+        for _, h in ipairs(ring.hubs or NONE) do
+            local t = secondsTo(R.HubSpot(h, b.mapID))
+            if t < best then best = t end
+        end
         return best
     end)
 end
@@ -1348,6 +1353,10 @@ end
 -- level-up turning quests gray, joining or leaving a group at the cap), never from values changing or from walking.
 function R.TripOrder(blocks, s, lead, speed, faction)
     local class, dungeons, prof, handIns, rest = {}, {}, {}, {}, {}
+    -- Seen from the middle of the lead's zone, else of the zone the player is in: never their exact spot.
+    local zone = lead and lead.mapID or type(s.position) == 'table' and s.position.mapID
+    local from = zone and {mapID = zone, x = 50, y = 50} or nil
+    -- A Class, dungeon or Profession trip picked to lead keeps its kind's place.
     if lead and (lead.critical or lead.professionTrip) then lead = nil end
     for _, b in ipairs(blocks) do
         b.handIn = nil
@@ -1359,7 +1368,6 @@ function R.TripOrder(blocks, s, lead, speed, faction)
         else rest[#rest + 1] = b end
     end
     P.SortDungeons(dungeons, s, function(b) return b.dungeon, b.dungeonAt, b.dungeonQuest or 0 end)
-    local from = lead and {mapID = lead.mapID, x = 50, y = 50} or s.position
     bandFrom(handIns, s, from, speed, faction)
     bandFrom(rest, s, from, speed, faction)
     local n = 0

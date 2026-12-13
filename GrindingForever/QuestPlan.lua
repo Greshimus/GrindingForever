@@ -1099,17 +1099,19 @@ local function dropUpgrades(d, s)
     return names, waiting, recipes
 end
 -- Two dungeons in one fixed order (live-audit 06, owner 2026-12-11): while leveling, or not in a group, the lowest level
--- range first; at the level cap in a group, the nearest first. `keyOf(x)` gives an entry's dungeon facts, the spot GF
--- sends the player to for it, and a tie key (a quest ID or a name) so the order never flips. No score decides.
+-- range first; at the level cap in a group, the nearest first (from the middle of the zone the player is in, so walking
+-- about never flips it). `keyOf(x)` gives an entry's dungeon facts, the spot GF sends the player to for it, and a tie
+-- key (a quest ID or a name) so the order never flips. No score decides.
 function P.SortDungeons(list, s, keyOf)
     local level = num(s.level) or 1
     local nearest = level >= (num(call(GetMaxPlayerLevel)) or 60)
         and (call(IsInGroup) == true or (num(call(GetNumGroupMembers)) or 0) > 1)
+    local here = type(s.position) == 'table' and s.position.mapID and {mapID = s.position.mapID, x = 50, y = 50}
     local speed, keys = runSpeed(s), {}
     for i, x in ipairs(list) do
         local d, at, tie = keyOf(x)
         local k = {lo = d and num(d.lo) or huge, tie = tie, i = i}
-        if nearest then k.t = type(at) == 'table' and s.position and P.TravelSeconds(s.position, at, speed, s.faction) or huge end
+        if nearest then k.t = type(at) == 'table' and here and P.TravelSeconds(here, at, speed, s.faction) or huge end
         keys[x] = k
     end
     sort(list, function(a, b)
@@ -1822,8 +1824,8 @@ local function waitsForSpace(row, s, bags)
 end
 
 -- ---------------------------------------------------------------- Stage 3: bag space (owner, 2026-12-02)
--- With the bags nearly full, a loot quest handed in elsewhere is held back until there is room. (Bag space no longer
--- weighs on a quest's worth: that only ordered the Later trips by score, live-audit 06.)
+-- With the bags nearly full, a loot quest handed in elsewhere is held back until there is room: its items would need a
+-- slot the whole way to another zone. Bag space is never a cost on a quest's worth (no score orders trips).
 local S3 = {}
 do
 function S3.slots(q, bags)
