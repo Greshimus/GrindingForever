@@ -31,6 +31,8 @@ local function rings()
     local all = type(s) == 'table' and s.faction == 'Alliance' and ns.AllianceZoneRings or ns.ZoneRings
     return type(all) == 'table' and all or nil
 end
+-- The player's faction's rings by map, or nil (the Road to 60 walks them, QuestRoadmap.lua).
+R.Rings = rings
 function R.Has(mapID)
     local all = rings()
     local ring = all and mapID and all[mapID]
@@ -785,23 +787,20 @@ end
 -- the list, so the order never flips. No score decides.
 -- The ring data of a trip that walks a ring (not the bag trip), or nil.
 local function ringOf(b, all) return b.ring and not b.bagRun and all and all[b.mapID] or nil end
-local function bandOrder(list, s, travel)
-    local all, held, keys = rings(), inLog(s), {}
-    for i, b in ipairs(list) do
-        local k = {group = 4, t = travel(b) or huge, level = huge, map = tonumber(b.mapID) or 0, i = i}
-        local ring = ringOf(b, all)
+-- The Band's rule over any list (the plan's trips here, the Road to 60's rings in QuestRoadmap.lua), sorting it in
+-- place. `facts(x)` gives an entry's ring data (nil off every ring), whether it has work at the player's level (a quest
+-- not gray), the lowest quest level of its work, its travel seconds and its map; `held` the quests that open a ring's
+-- Branch (in the log; on the road, done in the visit just ended).
+function R.BandOrder(list, held, facts)
+    local keys = {}
+    for i, x in ipairs(list) do
+        local ring, atLevel, lowest, t, map = facts(x)
+        local k = {group = 4, t = t or huge, level = huge, map = tonumber(map) or 0, i = i}
         if ring then
-            k.group = 3
-            for _, st in ipairs(b.stops or NONE) do
-                local row = st.row
-                if row and row._questRisk ~= 'gray' then k.group = 2 end
-                local f = row and type(row.quest) == 'number' and questFacts(row.quest)
-                local lv = f and tonumber(f.level or f.min_level)
-                if lv and lv < k.level then k.level = lv end
-            end
+            k.group, k.level = atLevel and 2 or 3, lowest or huge
             for _, br in ipairs(ring.branches or NONE) do if held[br[1]] then k.group = 1 break end end
         end
-        keys[b] = k
+        keys[x] = k
     end
     sort(list, function(a, b)
         local x, y = keys[a], keys[b]
@@ -812,6 +811,21 @@ local function bandOrder(list, s, travel)
         return x.i < y.i
     end)
     return list
+end
+local function bandOrder(list, s, travel)
+    local all = rings()
+    return R.BandOrder(list, inLog(s), function(b)
+        local ring = ringOf(b, all)
+        local atLevel, lowest = false, nil
+        for _, st in ipairs(ring and b.stops or NONE) do
+            local row = st.row
+            if row and row._questRisk ~= 'gray' then atLevel = true end
+            local f = row and type(row.quest) == 'number' and questFacts(row.quest)
+            local lv = f and tonumber(f.level or f.min_level)
+            if lv and (not lowest or lv < lowest) then lowest = lv end
+        end
+        return ring, atLevel, lowest, travel(b), b.mapID
+    end)
 end
 -- The next ring when the player is on none: the first in the Band's order, nearest by travel time from `start` to where
 -- the ring's walk begins. Returns an index in `blocks`; with no ring's block at all, the nearest trip.
@@ -859,6 +873,7 @@ end
 -- pickups and hand-ins, a class training line when the trainer is there). Further from its dungeon it waits, like any quest,
 -- for a trip that goes there. Completionist stays on its ring (ticket 09). Steps inside the dungeon: ticket 16.
 local DUE_LEVELS = 3
+R.DUE_LEVELS = DUE_LEVELS  -- the Road to 60's dungeon lines come due by the same rule (QuestRoadmap.lua)
 local CAPITAL = {[1453] = true, [1454] = true, [1455] = true, [1456] = true, [1457] = true, [1458] = true}
 -- The dungeon a due Critical quest leads to, or nil.
 function R.Due(q, s)
@@ -1707,6 +1722,11 @@ function R.ZoneNote(blocks, s)
     local nextName
     for _, b in ipairs(blocks or NONE) do
         if ringBlock(b) and b.ringData and b.mapID ~= map then nextName = b.ringData.zone break end
+    end
+    -- No trip on another ring at all: the Road to 60's next ring, the one the "Next:" card names (live-audit 11).
+    if not nextName and P.RoadNextRing then
+        local c = P.RoadNextRing(s, P.last, map, true)
+        nextName = c and c.zone
     end
     local count, opensAt = openLater(map, s)
     local parts = {}

@@ -2737,7 +2737,7 @@ function P.Apply(out, s)
             destination = P.Spot(t, 'Class trainer'), planTraining = true, questStep = false})
         at = at + 1
     end
-    -- The next stretch of the road to 60 (QuestRoadmap.lua): after the current trip, or as the next step when there is none.
+    -- The "Next:" card (QuestRoadmap.lua, live-audit 11): the Road to 60's next ring, only when the plan has no trip at all.
     if P.LookAhead then
         local ok, err = pcall(P.LookAhead, plan, s, out, at)
         if not ok then P.lastError = 'road: ' .. tostring(err) end

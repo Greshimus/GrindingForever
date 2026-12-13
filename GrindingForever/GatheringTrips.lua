@@ -105,13 +105,13 @@ function G.ZoneNeed(kind, mapID)
     return need or nil
 end
 
--- The next zone on the road to 60 that isn't this ring's (QuestRoadmap.lua).
+-- The next zone: the Road to 60's next ring after this one (QuestRoadmap.lua P.RoadNextRing). The road walks the rings
+-- in the Band's order (live-audit 05's next-ring rule, live-audit 11), so this is where GF sends the player next.
 local function nextZone(s, here)
-    local road = P.RoadFor and P.RoadFor(s, P.last)
-    for _, c in ipairs(road and road.chapters or NONE) do
-        if c.kind == 'zone' and c.mapID and c.mapID ~= here then return c.mapID end
-    end
+    local c = P.RoadNextRing and P.RoadNextRing(s, P.last, here)
+    return c and c.mapID
 end
+G.NextZone = nextZone
 
 -- The highest cap the character's level allows (PlanData's rank gates), never below the cap already learned.
 local function levelCap(level, cap)

@@ -1,7 +1,8 @@
--- Road to 60: the long view for any character. From the current level to 60 it plans where to quest next
--- (zone by zone, by value per minute), which dungeons fit as trips, what class training costs on the way,
--- and whether the gold milestones at 40 and 60 will be met. It uses only GF's offline data (quests, quest
--- givers, rewards, class training, travel), so it works for a new character before anything has been seen.
+-- Road to 60 (GLOSSARY.md; live-audit 11): the player's own plan played forward from their level to 60. Ring visits
+-- in the Band's order for their Journey (ADR 0006), each dungeon where its quests come due, what class training costs
+-- on the way, and whether the gold milestones at 40 and 60 will be met. Time, XP and gold are estimates that decide
+-- nothing. It uses only GF's offline data (quests, quest givers, rings, rewards, class training, travel), so it works
+-- for a new character before anything has been seen. It never orders the step list.
 local _, ns = ...
 local P, E, V, D = ns.QuestPlan, ns.Forever, ns.QuestValue, ns.PlanData
 if not (P and E and V and D and P.FactsSeconds and D.levelXP) then return end
@@ -11,18 +12,13 @@ local floor, min, max, abs = math.floor, math.min, math.max, math.abs
 local format, concat, sort = string.format, table.concat, table.sort
 
 local MAX_LEVEL = 60
-local HARDER, EASIER = 2, 5            -- quest levels planned around the character's level
+local HARDER = 2                       -- the highest quest level the road reads above 60
 local QUEST_OVERHEAD = 90              -- seconds per quest: accept, hand in, walk between camps
-local ZONE_MIN_QUESTS = 5             -- a zone visit worth making; fewer only when nothing bigger is left
-local STAY_SHARE = 0.5                 -- keep questing in the current zone while it is worth this share of the best
-local ZONE_CHANGE_SECONDS = 600       -- moving to another zone: flights, finding the camps, settling in
+local ZONE_CHANGE_SECONDS = 600       -- moving to another ring: flights, finding the camps, settling in
 local TRAINING_LOOKBACK = 9           -- untrained ranks older than this many levels are taken as deliberate skips
 local HUB_YARDS = 750
-local DUNGEON_MINUTES, PICKUP_MINUTES, GROUP_MINUTES = 50, 10, 15 -- the run, pickups, finding a group
-local RUN_KILLS, GROUP_SHARE = 120, 0.56 -- dungeon trash per run; elite XP (x2) shared by five with the group bonus (x1.4)
-local ROAD_CROSS_SEA = 3 -- a zone across the sea must be this much better per minute
-local DUNGEON_PREFERENCE = 1.0         -- a dungeon trip wins when worth at least this share of the best zone per minute
-local MAX_CHAPTERS, MAX_DROP_KILLS = 80, 53
+local MAX_STRETCHES, MAX_DROP_KILLS = 150, 53 -- stretches (ring visits, mobs), dungeon lines not counted
+local huge = math.huge
 -- Working the whole road out takes 150-500 ms (owner's perf capture, 2026-12-08): too long for one frame.
 -- In the game it is worked out a few milliseconds per frame (P.RoadFor); pause() is where the work may stop for the
 -- frame. Never inside a pcall or a sort: Lua 5.1 can't pause there.
@@ -156,18 +152,18 @@ local function questKills(q)
     return n
 end
 
--- Every quest this character could still do from here to 60 (not done, not in the log, allowed for them).
+-- Every quest this character could still do from here to 60 (not done, not in the log, allowed for them), gray ones
+-- too: on Leveling the ring visits skip those by the step list's rule (`takeable`).
 local function universe(s, dungeonQuests)
     local data = ns.ForeverQuestData
     local list, byId = {}, {}
     if not (data and data.quests) then return list, byId end
-    local lowest = (num(s.level) or 1) - EASIER
     for id, q in pairs(data.quests) do
         pause()
         local kind = q.type or 0
         local level = num(q.level) or num(q.min_level)
         local live = s.quests and s.quests[id]
-        if level and level >= lowest and level <= MAX_LEVEL + HARDER and (kind == 0 or kind == 81 or kind == 84)
+        if level and level > 0 and level <= MAX_LEVEL + HARDER and (kind == 0 or kind == 81 or kind == 84)
             and not q.repeatable and not q.catalogOnly and not (s.completed and s.completed[id])
             and not (type(live) == 'table' and (live.inLog or live.rewarded == true or live.rewarded == 1))
             and not special(id) and allowed(id, q, s) then
@@ -242,14 +238,17 @@ local function questGear(rec, st, s)
     end
     return rec.gear
 end
-local function questValue(rec, st, s)
-    local need = max(1, D.levelXP[st.level] or 1) * st.scale
-    local goldShare = min(1, questGold(rec, st.level) / max(1, st.level * st.level * 20))
-    return questGear(rec, st, s) + 2.4 * questXP(rec, st.level) / need + 0.4 * st.weight * goldShare
+-- Gray at the road's level and not kept, by the step list's rule (QuestPlan.lua P.IsGray, P.Obsolete): Critical
+-- quests and gray quests whose chain opens a quest still worth doing stay.
+local function grayOut(rec, st)
+    if not P.IsGray(rec.id, st.sim) then return false end
+    return P.Obsolete(rec.id, st.sim, true, st.pace) ~= nil
 end
-local function available(rec, st, s)
-    return not st.done[rec.id] and rec.min <= st.level + 1 and rec.level <= st.level + HARDER and rec.level >= st.level - EASIER
-        and unlocked(rec, s, st.done)
+-- A quest the player could take at the road's level, by the step list's rules for their Journey: its required level
+-- met and its chain open; on Leveling not gray (Completionist takes gray ones too). Dungeon quests are never questing.
+local function takeable(rec, st, s)
+    if st.done[rec.id] or rec.dungeon or rec.min > st.level or not unlocked(rec, s, st.done) then return false end
+    return st.completionist or not grayOut(rec, st)
 end
 local function worldXY(p)
     if p.worldX and p.worldY then return p.worldMap or 0, p.worldX, p.worldY end
@@ -283,6 +282,7 @@ local function levelUp(st, xp)
         st.reached[#st.reached + 1] = st.level
     end
     if st.level >= MAX_LEVEL then st.into = 0 end
+    st.sim.level = st.level
 end
 local function complete(st, rec, chapter, s)
     st.done[rec.id] = true
@@ -301,72 +301,6 @@ local function complete(st, rec, chapter, s)
     if #chapter.ids < 6 then chapter.ids[#chapter.ids + 1] = rec.id end
     st.gold = st.gold + g
     levelUp(st, xp)
-end
-
--- Zones with quests for the current level, each scored by value per minute including the trip there
--- (to its most valuable quest giver; the zone's hub is worked out only for the zone chosen).
-local function zoneOptions(st, s, list)
-    local zones, order = {}, {}
-    while list[st.low] and list[st.low].level < st.level - EASIER do st.low = st.low + 1 end
-    for i = st.low, #list do
-        pause()
-        local rec = list[i]
-        if rec.level > st.level + HARDER then break end
-        if not rec.dungeon and available(rec, st, s) then
-            local z = zones[rec.zone]
-            if not z then
-                z = {mapID = rec.zone, count = 0, value = 0, seconds = 0}
-                zones[rec.zone] = z
-                order[#order + 1] = z
-            end
-            local v = questValue(rec, st, s)
-            z.count, z.value, z.seconds = z.count + 1, z.value + v, z.seconds + rec.work
-            if not z.bestValue or v > z.bestValue then z.bestValue, z.point = v, rec.point end
-        end
-    end
-    local out = {}
-    for _, z in ipairs(order) do
-        pause()
-        local travel = 0
-        if st.pos then travel = P.TravelSeconds(st.pos, z.point, st.speed, s.faction, st.flights) end
-        if travel and z.mapID ~= st.zone then travel = travel + ZONE_CHANGE_SECONDS end
-        if travel then
-            z.travel = travel
-            z.score = z.value / max(1, (z.seconds + travel) / 60)
-            -- Like trips, the road finishes this continent unless the other side is clearly better (Stage 2: crossings
-            -- sit at chapter boundaries, not back and forth).
-            local here, there = st.pos and P.World(st.pos), P.World(z.point)
-            if here and there and here[1] ~= there[1] then z.score = z.score / ROAD_CROSS_SEA end
-            out[#out + 1] = z
-        end
-    end
-    sort(out, function(a, b) return a.score > b.score end)
-    return out
-end
-local function dungeonOption(st, s, byId, facts)
-    local best
-    for name, d in pairs(facts) do
-        if not st.dungeonsDone[name] and d.lo and d.hi and st.level >= d.lo and st.level <= d.hi then
-            local option = {name = name, d = d, recs = {}, value = 0}
-            for _, q in ipairs(type(d.quests) == 'table' and d.quests or {}) do
-                local id = type(q) == 'table' and num(q.id) or num(q)
-                local rec = id and byId[id]
-                if rec and not st.done[id] and rec.min <= st.level + 1 and unlocked(rec, s, st.done) then
-                    option.recs[#option.recs + 1] = rec
-                    option.value = option.value + questValue(rec, st, s)
-                end
-            end
-            if #option.recs > 0 then
-                option.runXP = RUN_KILLS * killXP(st.level) * GROUP_SHARE
-                option.value = option.value + 2.4 * option.runXP / max(1, (D.levelXP[st.level] or 1) * st.scale)
-                local travel = type(d.entrance) == 'table' and st.pos and P.TravelSeconds(st.pos, d.entrance, st.speed, s.faction, st.flights) or 600
-                option.minutes = DUNGEON_MINUTES + PICKUP_MINUTES + GROUP_MINUTES + travel / 60
-                option.score = option.value / option.minutes
-                if not best or option.score > best.score then best = option end
-            end
-        end
-    end
-    return best
 end
 
 local function newChapter(kind, st, extra)
@@ -398,37 +332,168 @@ local function pickUpFlights(st, s, mapID, c, centre)
         end
     end
 end
-local function doZone(st, s, byZone, z)
-    local c = newChapter('zone', st, {mapID = z.mapID, zone = P.ZoneName({mapID = z.mapID})})
-    c.seconds = z.travel or 0
-    local here, doneHere = byZone[z.mapID] or {}, {}
-    for _ = 1, 6 do
+-- ---------------------------------------------------------------- rings (live-audit 11)
+local function rp() return ns.RingPlan end
+-- The ring a quest is worked on: the ring of its zone (a Capital's quests on its Host Zone's ring, a zone whose Petals
+-- another ring carries on that ring), or nil when its zone has no ring for the faction: then it is not on the road.
+local function ringOfQuest(rec)
+    local R = rp()
+    local map = rec.zone and R.HostMap(rec.zone)
+    return map and R.Has(map) and map or nil
+end
+-- The ring's Hub nearest to where the road stands, and the travel seconds to it (nil without a place).
+local function nearestHub(st, s, map, ring)
+    local best, bestT
+    for _, h in ipairs(type(ring) == 'table' and ring.hubs or {}) do
+        local spot = rp().HubSpot(h, map)
+        local t = st.pos and P.TravelSeconds(st.pos, spot, st.speed, s.faction, st.flights) or nil
+        if not best or t and (not bestT or t < bestT) then best, bestT = spot, t end
+    end
+    return best, bestT
+end
+-- The ring the plan leads with (live-audit 05 and 17): on Completionist the zone they work (R.ZoneTarget); else the
+-- ring of the Petal lock, of the zone they stand in, or of the saved place (R.Current's order). nil: on no ring.
+local function startRing(s)
+    local R = rp()
+    if not (R and R.Rings()) then return nil end
+    if E.db and E.db.journey == 'Completionist' then return R.ZoneTarget(s) end
+    local lock = R.CurrentLock()
+    if lock and R.Has(lock.map) then return lock.map end
+    local pos = type(s.position) == 'table' and s.position.mapID
+    local here = pos and R.HostMap(pos)
+    if here and R.Has(here) then return here end
+    local saved = E.db and E.db.ringPlace
+    if type(saved) == 'table' and saved.map and R.Has(saved.map) then return saved.map end
+end
+-- The Band's next ring from where the last visit ended (ADR 0006; the rule R.Next uses, RingPlan.lua R.BandOrder): a
+-- Branch held (a Branch quest done in the visit just ended), else the nearest ring with quests at the level, else the
+-- ring first in questing order. Only rings with a quest to take now; Completionist never goes back to a ring it visited.
+local function nextRing(st, s, byRing, held)
+    local R = rp()
+    local all, list, facts = R.Rings(), {}, {}
+    for map, recs in pairs(byRing) do
+        if not (st.completionist and st.visited[map]) then
+            local any, atLevel, lowest = false, false, nil
+            for _, rec in ipairs(recs) do
+                pause()
+                if takeable(rec, st, s) then
+                    any = true
+                    if not lowest or rec.level < lowest then lowest = rec.level end
+                    if not atLevel and not P.IsGray(rec.id, st.sim) then atLevel = true end
+                end
+            end
+            if any then
+                pause()
+                local _, t = nearestHub(st, s, map, all[map])
+                list[#list + 1] = map
+                facts[map] = {all[map], atLevel, lowest, t or huge}
+            end
+        end
+    end
+    R.BandOrder(list, held, function(map) local f = facts[map] return f[1], f[2], f[3], f[4], map end)
+    return list[1]
+end
+-- One visit to a ring: every quest the player can take there at the road's level, again while the visit opens more
+-- (follow-ups, level-ups), until it has nothing left to take. Returns the stretch and the quests done.
+local function doRing(st, s, map, ring, recs)
+    local hub, travel = nearestHub(st, s, map, ring)
+    local c = newChapter('zone', st, {mapID = map, zone = ring.zone or P.ZoneName({mapID = map}), hub = hub})
+    c.seconds = (travel or 0) + (map ~= st.ring and ZONE_CHANGE_SECONDS or 0)
+    local doneHere = {}
+    repeat
         local any = false
-        for _, rec in ipairs(here) do
-            if available(rec, st, s) then
+        for _, rec in ipairs(recs) do
+            pause()
+            if st.level < MAX_LEVEL and takeable(rec, st, s) then
                 complete(st, rec, c, s)
                 doneHere[#doneHere + 1] = rec
                 any = true
             end
         end
-        if not any or st.level >= MAX_LEVEL then break end
+    until not any
+    st.visited[map], st.ring = true, map
+    if (st.seenAt[map] or 0) < st.level then st.seenAt[map] = st.level end
+    if doneHere[1] then
+        st.pos = hubOf(doneHere) or hub or st.pos
+        pickUpFlights(st, s, map, c, st.pos)
     end
-    c.hub = hubOf(doneHere) or z.point
-    st.pos, st.zone = c.hub or st.pos, z.mapID
-    pickUpFlights(st, s, z.mapID, c, c.hub)
-    return c
+    st.visitEnd[map] = st.visitEnd[map] or st.level
+    return c, doneHere
 end
-local function doDungeon(st, option)
-    local c = newChapter('dungeon', st, {zone = option.name, lo = option.d.lo, hi = option.d.hi, entrance = option.d.entrance})
-    for _, rec in ipairs(option.recs) do complete(st, rec, c) end
-    c.xp = c.xp + option.runXP
-    levelUp(st, option.runXP)
-    c.seconds = option.minutes * 60
-    st.dungeonsDone[option.name] = true
-    if type(option.d.entrance) == 'table' then st.pos = option.d.entrance end
-    st.zone = nil
-    return c
+
+-- Dungeons (live-audit 11, owner's Q4): a line after the stretch in which each comes due (its lowest level minus
+-- R.DUE_LEVELS, as R.Due; never once outleveled), two at once in the dungeon rule's order (P.SortDungeons). It says
+-- which of its quests are picked up on the way (the giver's Hub on a ring visited by then at the quest's level), which
+-- need a trip (by town) and how many are picked up inside. The run adds no XP, gold or time: the road counts questing.
+local function townOf(map, point)
+    local ring = rp().Rings()[map]
+    local best, bestD
+    local a = P.World(point)
+    for _, h in ipairs(type(ring) == 'table' and ring.hubs or {}) do
+        local b = P.World(rp().HubSpot(h, map))
+        if a and b and a[1] == b[1] then
+            local d = (a[2] - b[2]) ^ 2 + (a[3] - b[3]) ^ 2
+            if not bestD or d < bestD then best, bestD = h.name, d end
+        end
+    end
+    return best or P.ZoneName({mapID = map})
 end
+local function questTitle(id)
+    local q = ns.ForeverQuestData and ns.ForeverQuestData.quests and ns.ForeverQuestData.quests[id]
+    return q and q.title or ('Quest ' .. id)
+end
+local function dungeonLine(st, name, d, byId, at, due)
+    local R = rp()
+    local c = newChapter('dungeon', st, {zone = name, lo = d.lo, hi = d.hi, due = due, entrance = d.entrance, facts = d,
+        onWay = {}, trips = {}, inside = 0})
+    c.from, c.to = at, at
+    local towns = {}
+    for _, ref in ipairs(type(d.quests) == 'table' and d.quests or {}) do
+        local id = type(ref) == 'table' and num(ref.id) or num(ref)
+        local side = type(ref) == 'table' and ref.faction
+        local rec = id and (side == nil or side == st.sim.faction) and byId[id]
+        if rec and not st.done[id] and not towns[-id] then
+            towns[-id] = true
+            c.quests = c.quests + 1
+            if #c.ids < 6 then c.ids[#c.ids + 1] = id end
+            local point, zone
+            if not R.StepDungeon({quest = id, kind = 'accept'}, true) then point = questPlace(id, rec.q) end
+            -- The giver's own map (a dungeon quest's zone is the dungeon's map), on its Host Zone's ring.
+            zone = point and point.mapID
+            local map = zone and R.HostMap(zone)
+            if not point then c.inside = c.inside + 1
+            elseif R.Has(map) and (st.seenAt[map] or 0) >= rec.min then c.onWay[#c.onWay + 1] = questTitle(id)
+            else
+                local town = R.Has(map) and townOf(map, point) or P.ZoneName({mapID = zone})
+                local trip = towns[town]
+                if not trip then
+                    trip = {town = town, titles = {}}
+                    towns[town] = trip
+                    c.trips[#c.trips + 1] = trip
+                end
+                trip.titles[#trip.titles + 1] = questTitle(id)
+            end
+        end
+    end
+    return c.quests > 0 and c or nil
+end
+local function addDungeons(st, c, facts, byId, chapters)
+    if not rp() then return end
+    local dueLevels, due = rp().DUE_LEVELS, {}
+    for name, d in pairs(facts) do
+        local lo = num(d.lo)
+        if lo and not st.lined[name] then
+            local at = max(1, lo - dueLevels)
+            if at <= c.to and (num(d.hi) or MAX_LEVEL) >= max(c.from, at) then
+                st.lined[name] = true
+                due[#due + 1] = dungeonLine(st, name, d, byId, c.to, at)
+            end
+        end
+    end
+    P.SortDungeons(due, st.sim, function(x) return x.facts, nil, x.zone end)
+    for _, line in ipairs(due) do chapters[#chapters + 1] = line end
+end
+
 local function doGrind(st)
     local c = newChapter('grind', st, {zone = 'mobs at your level'})
     local need = max(0, (D.levelXP[st.level] or 0) * st.scale - st.into)
@@ -499,9 +564,12 @@ local function markCrossings(road, s)
 end
 function P.Roadmap(s, plan)
     local level = num(s.level) or 1
-    local st = {level = level, into = 0, scale = 1, gold = num(s.money) or 0, done = {}, dungeonsDone = {}, reached = {},
-        speed = P.RunSpeed(s), pos = s.position, zone = s.position and s.position.mapID, weight = plan and plan.pace and plan.pace.weight or 1,
-        flights = {}, gearUntil = level + GEAR_HORIZON}
+    -- st.sim: the character at the road's level, for the step list's gray rule. visited, seenAt (highest level on each
+    -- ring so far), visitEnd (level the first visit ended at), lined (dungeons given their line).
+    local st = {level = level, into = 0, scale = 1, gold = num(s.money) or 0, done = {}, reached = {},
+        speed = P.RunSpeed(s), pos = s.position, flights = {}, gearUntil = level + GEAR_HORIZON,
+        sim = setmetatable({level = level}, {__index = s}), pace = plan and plan.pace or P.Pace(s),
+        completionist = E.db ~= nil and E.db.journey == 'Completionist', visited = {}, seenAt = {}, visitEnd = {}, lined = {}}
     for i, p in ipairs((P.KnownFlights(s))) do st.flights[i] = p end
     local cap, table60 = num(call(UnitXPMax, 'player')), D.levelXP[level]
     if cap and table60 and cap > 0 and cap / table60 > 0.5 and cap / table60 < 2 then st.scale = cap / table60 end
@@ -530,7 +598,6 @@ function P.Roadmap(s, plan)
         c.to = st.level
         road.chapters[1] = c
         st.pos = plan.blocks[#plan.blocks].last or st.pos
-        st.zone = plan.blocks[#plan.blocks].mapID or st.zone
     end
     local facts = P.DungeonFacts and P.DungeonFacts() or {}
     local dungeonQuests = {}
@@ -541,15 +608,16 @@ function P.Roadmap(s, plan)
         end
     end
     local list, byId = universe(s, dungeonQuests)
-    local byZone = {}
-    for _, rec in ipairs(list) do
-        if not rec.dungeon then
-            local bucket = byZone[rec.zone] or {}
-            byZone[rec.zone] = bucket
+    -- Each ring's quests, lowest level first. A quest in a zone with no ring for the faction is not on the road.
+    local byRing, all = {}, rp() and rp().Rings()
+    for _, rec in ipairs(all and list or {}) do
+        local map = not rec.dungeon and ringOfQuest(rec)
+        if map then
+            local bucket = byRing[map] or {}
+            byRing[map] = bucket
             bucket[#bucket + 1] = rec
         end
     end
-    st.low = 1
     -- Class spells the character can learn now count as learned for the ranks that follow.
     road.trainingKnown, road.classQuests = {}, {}
     local classQuests = P.ClassQuestList and P.ClassQuestList(s) or {}
@@ -566,28 +634,34 @@ function P.Roadmap(s, plan)
     local _, nowCost = P.ClassSpells(s, level - TRAINING_LOOKBACK, level, road.trainingKnown)
     road.trainingNow = nowCost or 0
     local spent40, spent60 = false, false
-    while st.level < MAX_LEVEL and #road.chapters < MAX_CHAPTERS do
+    if road.chapters[1] then addDungeons(st, road.chapters[1], facts, byId, road.chapters) end
+    -- The ring the plan leads with first, then each next ring by the Band; with nothing to take on any ring, mobs at
+    -- the player's level until a quest opens.
+    local map, held = all and startRing(s), {}
+    local stretches = 0
+    while st.level < MAX_LEVEL and stretches < MAX_STRETCHES do
+        stretches = stretches + 1
         pause()
-        local zones = zoneOptions(st, s, list)
-        -- Stay where you are while it still has quests worth half the best elsewhere (chains continue there); otherwise
-        -- go where a visit is worth making.
-        local zone, here = zones[1], nil
-        for _, z in ipairs(zones) do if z.mapID == st.zone then here = z break end end
-        if here and here.count >= 2 and (zone.count < ZONE_MIN_QUESTS or here.score >= zone.score * STAY_SHARE) then zone = here
-        elseif zone and zone.count < ZONE_MIN_QUESTS then
-            for _, z in ipairs(zones) do if z.count >= ZONE_MIN_QUESTS then zone = z break end end
-        end
-        local dungeon = dungeonOption(st, s, byId, facts)
+        map = map or all and nextRing(st, s, byRing, held)
         local c
-        -- Dungeons are trips between questing stretches, never two in a row while quests remain.
-        if dungeon and (not zone or st.lastKind ~= 'dungeon' and dungeon.score >= zone.score * DUNGEON_PREFERENCE) then c = doDungeon(st, dungeon)
-        elseif zone then c = doZone(st, s, byZone, zone)
-        else c = doGrind(st) end
-        local gathered = gatherOnTheWay(s, c, road)
-        c.gold, st.gold = c.gold + gathered, st.gold + gathered
-        c.to = st.level
-        st.lastKind = c.kind
-        road.chapters[#road.chapters + 1] = c
+        if map then
+            local doneHere
+            c, doneHere = doRing(st, s, map, all[map], byRing[map] or {})
+            held = {}
+            for _, rec in ipairs(doneHere) do held[rec.id] = true end
+            -- The ring they stand on with nothing to take now: no stretch, the Band picks.
+            if not doneHere[1] then c = nil end
+        else
+            c = doGrind(st)
+        end
+        map = nil
+        if c then
+            local gathered = gatherOnTheWay(s, c, road)
+            c.gold, st.gold = c.gold + gathered, st.gold + gathered
+            c.to = st.level
+            road.chapters[#road.chapters + 1] = c
+            addDungeons(st, c, facts, byId, road.chapters)
+        end
         -- Class training and milestones at the levels reached in this chapter.
         for _, lv in ipairs(st.reached) do
             learnClassQuests(lv, true)
@@ -616,7 +690,25 @@ function P.Roadmap(s, plan)
         end
         st.reached = {}
     end
-    -- Merge neighbouring chapters in the same zone.
+    -- Completionist: each ring's quests that opened after its visit (it never goes back), in the order of the visits.
+    if st.completionist then
+        road.leftBehind = {}
+        for _, c in ipairs(road.chapters) do
+            local ended = c.kind == 'zone' and st.visitEnd[c.mapID]
+            if ended then
+                st.visitEnd[c.mapID] = nil
+                local count, opens = 0, nil
+                for _, rec in ipairs(byRing[c.mapID] or {}) do
+                    if not st.done[rec.id] and rec.min > ended then
+                        count = count + 1
+                        if not opens or rec.min < opens then opens = rec.min end
+                    end
+                end
+                if count > 0 then road.leftBehind[#road.leftBehind + 1] = {zone = c.zone, count = count, level = opens} end
+            end
+        end
+    end
+    -- Merge back-to-back stretches on the same ring (no visit marks: the level range says it all).
     local merged = {}
     for _, c in ipairs(road.chapters) do
         local last = merged[#merged]
@@ -658,22 +750,25 @@ end
 local function money(copper)
     return copper < 0 and ('-' .. V.Money(-copper)) or V.Money(copper)
 end
-local function questTitle(id)
-    local q = ns.ForeverQuestData and ns.ForeverQuestData.quests and ns.ForeverQuestData.quests[id]
-    return q and q.title or ('Quest ' .. id)
-end
 function P.ChapterText(c)
     if c.kind == 'log' then
         return format('%s your quest log (%d steps in %s and more), about %s', levels(c), c.quests, c.zone, hours(c.seconds))
     elseif c.kind == 'dungeon' then
-        return format('%s %s (dungeon, group, your choice: GF reminds you when it is a good time): %d %s, about %s', levels(c), c.zone, c.quests,
-            c.quests == 1 and 'quest' or 'quests', hours(c.seconds))
+        -- "Wailing Caverns (dungeon, your choice), due from level 14: 7 quests. Picked up on the way: ... Trip to fetch:
+        -- The Crossroads: ...; Orgrimmar: ... 2 picked up inside" (no XP, gold or time: the road counts questing only).
+        local parts = {format('%s (dungeon, your choice), due from level %d: %d %s', c.zone, c.due or c.from, c.quests,
+            c.quests == 1 and 'quest' or 'quests')}
+        if c.onWay and c.onWay[1] then parts[#parts + 1] = 'Picked up on the way: ' .. concat(c.onWay, ', ') end
+        local trips = {}
+        for _, t in ipairs(c.trips or {}) do trips[#trips + 1] = t.town .. ': ' .. concat(t.titles, ', ') end
+        if trips[1] then parts[#parts + 1] = 'Trip to fetch: ' .. concat(trips, '; ') end
+        if (c.inside or 0) > 0 then parts[#parts + 1] = format('%d picked up inside', c.inside) end
+        return concat(parts, '. ')
     elseif c.kind == 'grind' then
         return format('%s no quests left for these levels: kill mobs at your level or run dungeons, about %s', levels(c), hours(c.seconds))
     end
-    local where = CITY_MAPS[c.mapID] and (c.zone .. ' (quests picked up in the city, done around the world)') or c.zone
     local pick = c.cityPickups and #c.cityPickups.ids > 0 and c.cityPickups
-    return format('%s %s: %d quests, about %s, +%s XP, %s%s%s', levels(c), where, c.quests, hours(c.seconds), P.Thousands(c.xp), money(c.gold),
+    return format('%s %s: %d quests, about %s, +%s XP, %s%s%s', levels(c), c.zone, c.quests, hours(c.seconds), P.Thousands(c.xp), money(c.gold),
         pick and format('; pick up %d of them in %s first', #pick.ids, P.ZoneName({mapID = pick.city})) or '', P.CrossText(c, '; '))
 end
 -- A chapter across the sea starts with the crossing, bundled with the class training due before sailing (Stage 2).
@@ -774,11 +869,20 @@ function P.RoadLines(road, short, s)
             lines[#lines + 1] = (shown == 0 and short and 'Road to 60: ' or '  ') .. P.ChapterText(c) .. '.'
             shown = shown + 1
         end
-        if not short and i >= 40 and i < #road.chapters then lines[#lines + 1] = format('  ...and %d more stretches.', #road.chapters - i) break end
+        if not short and i >= 60 and i < #road.chapters then lines[#lines + 1] = format('  ...and %d more stretches.', #road.chapters - i) break end
     end
     if short then
-        lines[#lines + 1] = format('  About %s of play to 60 at your pace; "Show the road to 60" on GF\'s options page shows the whole route, training and gold.', hours(road.seconds))
+        lines[#lines + 1] = format('  About %s of play to 60; "Show the road to 60" on GF\'s options page shows the whole route, training and gold.', hours(road.seconds))
         return lines
+    end
+    -- Completionist: "Left behind: Durotar 2 quests at level 24, The Barrens 5 at 30, ..." (opened after the visit).
+    if road.leftBehind and road.leftBehind[1] then
+        local parts = {}
+        for i, l in ipairs(road.leftBehind) do
+            parts[i] = i == 1 and format('%s %d %s at level %d', l.zone, l.count, l.count == 1 and 'quest' or 'quests', l.level)
+                or format('%s %d at %d', l.zone, l.count, l.level)
+        end
+        lines[#lines + 1] = 'Left behind: ' .. concat(parts, ', ') .. '.'
     end
     table.insert(lines, 1, format('Road to 60 from level %d (estimates from GF\'s quest data; quests you have done are skipped):', road.level))
     local training = trainingText(road)
@@ -821,7 +925,7 @@ function P.RoadLines(road, short, s)
         lines[#lines + 1] = 'Professions on the way (craft at stops, gather on the route):'
         for _, line in ipairs(professions) do lines[#lines + 1] = line end
     end
-    lines[#lines + 1] = format('About %s of play to 60 at your pace (%g s per kill, quests by value per minute).', hours(road.seconds), P.KillSeconds())
+    lines[#lines + 1] = format('About %s of play to 60, rings in the Band\'s order.', hours(road.seconds))
     return lines
 end
 
@@ -831,7 +935,9 @@ local function roadKey(s)
     for _ in pairs(s.completed or {}) do done = done + 1 end
     local log = 0
     for _, q in pairs(s.quests or {}) do if type(q) == 'table' and q.inLog then log = log + 1 end end
-    return format('%s:%s:%s:%d:%d:%d:%d', tostring(s.level), tostring(s.class), tostring(s.faction), done, log, floor((num(s.money) or 0) / 100000), P.flightStamp or 0)
+    -- The Journey and the ring the road starts on change the walk too.
+    return format('%s:%s:%s:%d:%d:%d:%d:%s:%s', tostring(s.level), tostring(s.class), tostring(s.faction), done, log,
+        floor((num(s.money) or 0) / 100000), P.flightStamp or 0, tostring(E.db and E.db.journey), tostring((startRing(s))))
 end
 -- What else the road is worked out from: flight paths, prices and pickup spots GF learned. Learning one throws the
 -- road away (QuestPlan.lua, AuctionPrices.lua), so a road begun before it is out of date.
@@ -896,28 +1002,21 @@ function P.RoadFor(s, plan, later)
     P.road, P.roadKey, P.roadTime = road, key, now
     return road
 end
--- The next stretch the guide points to: never a dungeon (GF only reminds; running one is the player's choice).
-local function firstAhead(road)
+-- The road's next ring: its first ring stretch on another ring than `here` (any ring with `here` nil), or nil. The
+-- "Next:" card, the Completionist's Zone complete note (RingPlan.lua R.ZoneNote) and the Gathering trip's next zone
+-- (GatheringTrips.lua) all read it, so they always name the same ring. `later` as for P.RoadFor.
+function P.RoadNextRing(s, plan, here, later)
+    local road = P.RoadFor(s, plan, later)
     for _, c in ipairs(road and road.chapters or {}) do
-        if c.kind ~= 'log' and c.kind ~= 'dungeon' then return c end
+        if c.kind == 'zone' and c.mapID and c.mapID ~= here then return c, road end
     end
+    return nil, road
 end
-local function aheadText(c)
-    if c.kind == 'dungeon' then return format('%s (dungeon, group) for levels %d-%d', c.zone, c.lo or c.from, c.hi or c.to) end
-    if c.kind == 'grind' then return 'no quests left nearby for your level: kill mobs at your level or run a dungeon' end
-    if CITY_MAPS[c.mapID] then return format('%s: %d quests picked up in the city for levels %s', c.zone, c.quests, levels(c)) end
-    local pick = c.cityPickups and #c.cityPickups.ids > 0 and c.cityPickups
-    return format('%s %s: %d quests%s%s', levels(c), c.zone, c.quests,
-        pick and format(' (pick up %d of them in %s first)', #pick.ids, P.ZoneName({mapID = pick.city})) or '', P.CrossText(c, '; '))
-end
--- Quests the character can take at this level, in the list's order.
-local function takeableNow(ids, level)
-    local out = {}
-    for _, id in ipairs(ids or {}) do
-        local q = ns.ForeverQuestData and ns.ForeverQuestData.quests and ns.ForeverQuestData.quests[id]
-        if not q or (num(q.min_level) or 1) <= level then out[#out + 1] = id end
+-- The first dungeon on the road that is due at this level (not outleveled), or nil.
+local function dueNow(road, level)
+    for _, c in ipairs(road and road.chapters or {}) do
+        if c.kind == 'dungeon' and (c.due or c.from) <= level and (num(c.hi) or MAX_LEVEL) >= level then return c end
     end
-    return out
 end
 -- Something to accept, do or hand in on the map the character stands on: those come first, and the preview is for
 -- when the quests nearby have run out (a new troll with Gornek 20 yards away was sent to Thrall in Orgrimmar).
@@ -930,35 +1029,28 @@ local function questStepsHere(out, s)
     end
     return false
 end
--- After the current trips (or when there are none), the next stretch of the road.
+-- The "Next:" card (live-audit 11, owner's Q5): only when the plan has no trip at all, so nothing to take anywhere at
+-- the player's level. It names the road's next ring and the level its quests open at, and points to that ring's Hub
+-- nearest the player: "Nothing to take at your level. Next: The Barrens, quests open at level 21. Until then: kill mobs
+-- at your level, or run Wailing Caverns (due)." While a ring has work there is no preview (ADR 0001). A Completionist's
+-- Zone complete note already names the same ring, so then no card.
 function P.LookAhead(plan, s, out, at)
     -- During a trip the road isn't shown, so the step list never waits for it (it is still worked out, for its page).
-    local road = P.RoadFor(s, plan, plan.blocks and plan.blocks[1] and true or 'shown')
-    local nextUp = firstAhead(road)
+    local nextUp, road = P.RoadNextRing(s, plan, nil, plan.blocks and plan.blocks[1] and true or 'shown')
     plan.road, plan.nextUp = road, nextUp
     if not nextUp then return end
-    -- While there is a trip, the step list never previews where to quest next: the next zone simply arrives when this
-    -- one is done (owner, 2026-12-04; zone-rings ticket 10). "Show the road to 60" on the options page still shows it.
     if plan.blocks and plan.blocks[1] then return end
     if P.Dismissed('gf-plan:road') then return end
     if questStepsHere(out, s) then return end
-    -- Quests to pick up in a capital first: the step points there before the zone. Only quests the character can take
-    -- now are named; the stretch's later quests (Hidden Enemies at level 9) wait for their level.
-    local level = num(s.level) or 1
-    local pickIDs = takeableNow(nextUp.cityPickups and nextUp.cityPickups.ids, level)
-    local pick = #pickIDs > 0 and setmetatable({ids = pickIDs}, {__index = nextUp.cityPickups}) or nil
-    local shown = setmetatable({cityPickups = pick or false}, {__index = nextUp})
-    local dest = pick and pick.point or nextUp.hub or nextUp.entrance
-    local titles, first = {}, {}
-    for i, id in ipairs(takeableNow(nextUp.ids, level)) do if i <= 5 then titles[#titles + 1] = questTitle(id) end end
-    for i, id in ipairs(pickIDs) do if i <= 5 then first[#first + 1] = questTitle(id) end end
+    for _, row in ipairs(out) do
+        if type(row.id) == 'string' and row.id:find('^gf%-plan:zone%-complete:') then return end
+    end
+    local due = dueNow(road, num(s.level) or 1)
     table.insert(out, at or (#out + 1), {id = 'gf-plan:road', kind = 'information', category = 'Questing',
-        title = nextUp.kind == 'dungeon' and ('Next: ' .. nextUp.zone) or ('Next: quest in ' .. tostring(nextUp.zone)),
-        body = format('Road to 60: %s, about %s.%s%s%s', aheadText(shown), hours(nextUp.seconds),
-            #first > 0 and format('\nFirst pick up in %s: %s.', P.ZoneName({mapID = pick.city}), concat(first, ', ')) or '',
-            #titles > 0 and ('\nPick up: ' .. concat(titles, ', ') .. '.') or '',
-            nextUp.upgrades and nextUp.upgrades[1] and ('\n' .. nextUp.upgrades[1]) or ''),
-        destination = P.Spot(dest, tostring(nextUp.zone)),
+        title = 'Next: ' .. tostring(nextUp.zone),
+        body = format('Nothing to take at your level. Next: %s, quests open at level %d. Until then: kill mobs at your level%s.',
+            tostring(nextUp.zone), nextUp.from, due and (', or run ' .. due.zone .. ' (due)') or ''),
+        destination = P.Spot(nextUp.hub, tostring(nextUp.zone)),
         planRoad = true, questStep = false})
 end
 
