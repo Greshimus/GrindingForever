@@ -82,6 +82,29 @@ local function product(id)
     return fact and fact[6]
 end
 S.Product = product
+-- The recipes that make an item (crafting-plan 24: in-between pieces such as Cured Heavy Hide, bolts and bars).
+local makerIndex
+local function makersOf(item)
+    if not makerIndex then
+        makerIndex = {}
+        local data = ns.RecipeSourceFacts
+        for _, fact in ipairs(data and data.recipes or NONE) do
+            if fact[6] then
+                local list = makerIndex[fact[6]] or {}
+                list[#list + 1] = fact[2]
+                makerIndex[fact[6]] = list
+            end
+        end
+    end
+    return makerIndex[item] or NONE
+end
+-- Items in id order, so a recipe's reagents are read the same way every time.
+local function sortedItems(reagents)
+    local out = {}
+    for item in pairs(reagents or NONE) do out[#out + 1] = item end
+    table.sort(out)
+    return out
+end
 -- Reagents {itemID = quantity}: the character's own book first, then GF's facts.
 function S.Reagents(id, state)
     local own = state and state.reagents and state.reagents[id]
@@ -255,15 +278,64 @@ local function planProfession(state, town, profession)
             if vendor then return 'buy', vendor end
         end
     end
-    -- How many of this recipe the bags (and vendors here) allow now.
-    local function craftable(id)
+    -- In-between pieces (crafting-plan 24, owner chose A): a reagent no vendor here sells that the character can make
+    -- here from the bags, even when that craft gives no skill-up. The maker is known, or its own profession's
+    -- trainer here teaches it, and its station is in town. Returns the recipe, how ('known' or 'train') and the trainer.
+    local function maker(item, r)
+        for _, m in ipairs(makersOf(item)) do
+            local station = STATION[S.ProfessionOf(m, state)]
+            if not station or town.stations[station] then
+                if learned[m] or known(state, m) then return m, 'known' end
+                if S.ProfessionOf(m, state) == profession then
+                    local how, who = usable(m, r)
+                    if how then return m, how, who end
+                end
+            end
+        end
+    end
+    -- How many of an item the bags make (one step deep: the maker's raw materials, its vendor reagents bought).
+    local function makeable(item, r)
+        local m = maker(item, r)
+        if not m then return 0 end
+        local n = math.huge
+        for raw, qty in pairs(S.Reagents(m, state) or NONE) do
+            if not supplierFor(town, profession, raw) then n = min(n, floor((stock[raw] or 0) / qty)) end
+        end
+        return n == math.huge and 0 or n
+    end
+    -- How many of this recipe the bags (and vendors here, and in-between pieces made here) allow now.
+    local function craftable(id, r)
         local reagents = S.Reagents(id, state)
         if not reagents or not next(reagents) then return 0 end
         local n = math.huge
         for item, qty in pairs(reagents) do
-            if not supplierFor(town, profession, item) then n = min(n, floor((stock[item] or 0) / qty)) end
+            if not supplierFor(town, profession, item) then
+                n = min(n, floor(((stock[item] or 0) + makeable(item, r)) / qty))
+            end
         end
         return n == math.huge and 0 or n
+    end
+    -- Take reagents from the bags; what's short is bought (vendor reagents) or made (in-between pieces) first.
+    local prep, prepOrder = {}, {}
+    local function take(item, qty, r, canMake)
+        local have = stock[item] or 0
+        if have >= qty then stock[item] = have - qty; return end
+        stock[item] = 0
+        local short = qty - have
+        local m, how, who = nil, nil, nil
+        if canMake and not supplierFor(town, profession, item) then m, how, who = maker(item, r) end
+        if not m then buys[item] = (buys[item] or 0) + short; return end
+        if how == 'train' then
+            events[#events + 1] = {kind = 'recipe', id = m, at = r, trainer = who}
+            learned[m] = true
+        end
+        for _, raw in ipairs(sortedItems(S.Reagents(m, state))) do take(raw, S.Reagents(m, state)[raw] * short, r, false) end
+        if not prep[m] then prep[m] = 0; prepOrder[#prepOrder + 1] = m end
+        prep[m] = prep[m] + short
+        if S.ProfessionOf(m, state) == profession then
+            local c, ups = chance(m, r, state)
+            rank = min(cap, rank + short * c * ups)
+        end
     end
     local function costPerPoint(id, c, ups)
         local cost = 0
@@ -278,8 +350,8 @@ local function planProfession(state, town, profession)
         for order, id in ipairs(list) do
             local how, who = usable(id, r)
             local c, ups = chance(id, r, state)
-            if how and c > 0 and craftable(id) > 0 then
-                local entry = {id = id, how = how, who = who, chance = c, ups = ups, order = order, left = craftable(id),
+            if how and c > 0 and craftable(id, r) > 0 then
+                local entry = {id = id, how = how, who = who, chance = c, ups = ups, order = order, left = craftable(id, r),
                     cost = costPerPoint(id, c, ups),
                     twoJob = state.twoJob and state.twoJob[id] or state.upgrades and state.upgrades[id] or false}
                 best[#best + 1] = entry
@@ -297,6 +369,39 @@ local function planProfession(state, town, profession)
             return a.order < b.order
         end)
         return best[1]
+    end
+    -- The piece that stops the path at this skill: of the recipes the bags hold some reagents for, the one missing the
+    -- fewest; its first missing reagent (by item id), the recipe that makes it and that recipe's raw material.
+    local function missingPiece(r)
+        local best
+        for order, id in ipairs(bracket(profession, r) or NONE) do
+            if usable(id, r) and chance(id, r, state) > 0 then
+                local reagents = S.Reagents(id, state) or NONE
+                local has, lacking = false, {}
+                for _, item in ipairs(sortedItems(reagents)) do
+                    if not supplierFor(town, profession, item) then
+                        local n = (stock[item] or 0) + makeable(item, r)
+                        if n >= reagents[item] then has = true
+                        else
+                            if n > 0 then has = true end
+                            lacking[#lacking + 1] = item
+                        end
+                    end
+                end
+                if has and #lacking > 0 and (not best or #lacking < best.count) then
+                    best = {count = #lacking, item = lacking[1], recipe = id, order = order}
+                end
+            end
+        end
+        if not best then return nil end
+        local m = makersOf(best.item)[1]
+        local raw
+        if m then
+            for _, item in ipairs(sortedItems(S.Reagents(m, state))) do
+                if not SUPPLY[item] then raw = item; break end
+            end
+        end
+        return {item = best.item, recipe = best.recipe, maker = m, raw = raw}
     end
     while crafts < MAX_CRAFTS do
         local whole = floor(rank)
@@ -340,35 +445,40 @@ local function planProfession(state, town, profession)
         end
         local c, ups = chance(current.id, whole, state)
         if c < 1 then sure = false end
-        for item, qty in pairs(S.Reagents(current.id, state)) do
-            local have = stock[item] or 0
-            if have >= qty then stock[item] = have - qty
-            else
-                stock[item] = 0
-                local missing = qty - have
-                buys[item] = (buys[item] or 0) + missing
-            end
-        end
+        local reagents = S.Reagents(current.id, state)
+        for _, item in ipairs(sortedItems(reagents)) do take(item, reagents[item], whole, true) end
         local last = steps[#steps]
         if last and last.id == current.id then last.count = last.count + 1
         else steps[#steps + 1] = {id = current.id, count = 1, from = whole} end
         crafts = crafts + 1
         rank = min(cap, rank + c * ups)
     end
-    if crafts == 0 then return nil end
+    if crafts == 0 then
+        -- Nothing to craft, but the bags hold some of a path recipe's reagents: one line naming the piece that's
+        -- missing (crafting-plan 24), never an empty list. Empty bags show nothing.
+        local missing = reason and reason.kind == 'reagents' and missingPiece(floor(rank))
+        if not missing then return nil end
+        return {profession = profession, town = town.key, from = skill.rank, to = skill.rank, sure = true, steps = {},
+            events = {}, buys = {}, recipeBuys = {}, reason = reason, kept = 0, missing = missing}
+    end
+    -- In-between pieces come first: they're made before the crafts that use them.
+    if #prepOrder > 0 then
+        local all = {}
+        for _, m in ipairs(prepOrder) do all[#all + 1] = {id = m, count = prep[m], prep = true} end
+        for _, st in ipairs(steps) do all[#all + 1] = st end
+        steps = all
+    end
     -- Upgrades the character can craft join the session (marked), when not already on it.
     local upgradeSteps = {}
     for id in pairs(state.upgrades or NONE) do
         local t = teachOf(id)
-        if (not t or t[1] == profession) and S.ProfessionOf(id, state) == profession and craftable(id) > 0
+        if (not t or t[1] == profession) and S.ProfessionOf(id, state) == profession and craftable(id, floor(rank)) > 0
             and (known(state, id) or learned[id]) then
             local on = false
             for _, st in ipairs(steps) do if st.id == id then on = true end end
             if not on then
-                for item, qty in pairs(S.Reagents(id, state)) do
-                    local have = stock[item] or 0
-                    if have >= qty then stock[item] = have - qty else stock[item] = 0; buys[item] = (buys[item] or 0) + qty - have end
-                end
+                local reagents = S.Reagents(id, state)
+                for _, item in ipairs(sortedItems(reagents)) do take(item, reagents[item], floor(rank), true) end
                 upgradeSteps[#upgradeSteps + 1] = {id = id, count = 1, upgrade = true}
             end
         end
@@ -485,6 +595,15 @@ function S.Rows(view, name, state)
         for k, v in pairs(extra or NONE) do if k ~= 'key' then r[k] = v end end
         rows[#rows + 1] = r
         return r
+    end
+    local missing = view.missing
+    if missing then
+        local function label(id) return name and name(id) or ('Item ' .. id) end
+        local how = missing.raw and format('make it from %s: gather or buy them', plural(label(missing.raw), 2))
+            or 'gather or buy it'
+        row('missing', format('%s: needs %s', p, label(missing.item)),
+            format('For %s \194\183 %s', S.RecipeName(missing.recipe, state), how),
+            {itemID = missing.item, recipe = {name = S.RecipeName(missing.recipe, state), spellID = missing.recipe}})
     end
     for _, b in ipairs(view.buys) do
         local label = name and name(b.item) or ('Item ' .. b.item)

@@ -161,7 +161,14 @@ local function block(c, p)
     end
     -- 5. A Crafting session in this town.
     if not b.next then
-        local rows = rowsWhere(function(r) return r.craftSession and r.craftSession ~= 'sell' end)
+        local rows = rowsWhere(function(r) return r.craftSession and r.craftSession ~= 'sell' and r.craftSession ~= 'missing' end)
+        -- Nothing to craft but a missing in-between piece (crafting-plan 24): the step list's line, with Skip only.
+        local need = rowsWhere(function(r) return r.craftSession == 'missing' end)[1]
+        if not rows[1] and need then
+            b.next = 'Next: ' .. tostring(need.title):gsub('^[^:]*: ', '')
+            b.why = need.detail
+            b.buttons = {skip(need.id)}
+        end
         if rows[1] then
             local town, capital = townOf(rows[1].townKey)
             b.next = capital and ('Next: Crafting session here in ' .. town) or ('Next: Crafting session at ' .. tostring(town))
