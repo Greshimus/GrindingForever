@@ -1943,7 +1943,6 @@ function W.Layout(...)
     local r = N.root
     if not r or not recipeButton then return result end
     if r.journeySwitch then r.journeySwitch:Hide() end
-    if r.paceSwitch then r.paceSwitch:Hide() end
     r.workflowGrip:Hide()
     if r.recipeCompactGrip then r.recipeCompactGrip:Hide() end
     if r.compactSwap31 then r.compactSwap31:Hide() end

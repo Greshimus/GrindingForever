@@ -897,7 +897,6 @@ function E.Priority(row,state)
   if d.lfgMax and state.level>=d.lfgMax-2 and state.level<=d.lfgMax then score=160
   elseif d.minimum and d.maximum and state.level>=(d.minimum+d.maximum)/2 and state.level<=d.maximum then score=120 end
  end end
- if E.db and E.db.pace=='Relaxed'and not row.professionRisk and not row.dungeon then if row.profession=='Fishing'or row.lowAttention then score=score+80 elseif row.combat then score=score-60 end end
  return score
 end
 local function isQuestStep(row)
@@ -1723,7 +1722,7 @@ function E.CraftingCatchup(state,route)
  local rows={};local goals=E.db and E.db.professionGoals or{}
  for _,step in ipairs(route or{})do for profession,target in pairs(step.professionTargets or{})do if not goals[profession]or target>goals[profession]then goals[profession]=target end end end
  for profession,skill in pairs(state.skills)do
-  local goal=goals[profession];if E.db and E.db.pace=='Relaxed'and not goal then goal=math.min(skill.cap or skill.rank,skill.rank+5)end
+  local goal=goals[profession]
   if goal and skill.rank<goal then
    for _,choice in ipairs(F.levelingChoices[profession]or{})do if skill.rank>=choice[1]and skill.rank<choice[2]then
     local recipe;for _,r in pairs(E.recipes)do if E.IsContentAvailable('recipe',r)and r.profession==profession and r.name==choice[3]and E.Known(r)==true then recipe=r;break end end
@@ -4664,7 +4663,6 @@ local function resetList()N.rowStart=1;N.Resync()end
 local function ensure()
  local root=N.root;if not root or root.journeySwitch then return end
  root.journeySwitch=switch(root.panels[1],{'Leveling','Completionist'},function(value)E.db.journey=value;resetList()end)
- root.paceSwitch=switch(root.panels[1],{'Grinding','Relaxed'},function(value)E.db.pace=value;resetList()end)
  root.browserSwitch=switch(root.panels[3],{'Recipes','Dungeons'},function(value)U.SetPane(value)end)
  root.floorButton=N.MakeButton(root.recipeMap,'Floor 1',76,function()local d=E.dungeons[N.selectedZone];local floors=d and d.map and d.map.floors;if floors and #floors>1 then U.floor=U.floor%#floors+1;N.RefreshRecipeMap()end end)
  root.floorButton:SetPoint('BOTTOMRIGHT',root.recipeMap,'BOTTOMRIGHT',-12,12);root.floorButton:SetFrameLevel(root.mapViewport:GetFrameLevel()+9);root.floorButton:SetHeight(24);root.floorButton:Hide()
@@ -4675,7 +4673,6 @@ function U.Layout()
  local p=root.panels
  root.leftButtons[1]:Hide();for _,b in ipairs(root.playOptions or{})do b:Hide()end
  root.journeySwitch:SetPoint('TOPLEFT',p[1],'TOPLEFT',28,-30);root.journeySwitch:Fit(p[1]:GetWidth()-56);root.journeySwitch:Select(E.db and E.db.journey or'Leveling')
- root.paceSwitch:SetPoint('TOPLEFT',p[1],'TOPLEFT',28,-70);root.paceSwitch:Fit(p[1]:GetWidth()-56);root.paceSwitch:Select(E.db and E.db.pace or'Grinding')
  root.browserSwitch:SetPoint('TOPLEFT',p[3],'TOPLEFT',28,-30);root.browserSwitch:Fit(p[3]:GetWidth()-56);root.browserSwitch:Select(U.pane)
  root.zoneButton:ClearAllPoints();root.zoneButton:SetPoint('TOPLEFT',p[3],'TOPLEFT',28,-74)
  root.sourceButton:ClearAllPoints();root.sourceButton:SetPoint('TOPLEFT',p[3],'TOPLEFT',28,-116)
@@ -4944,7 +4941,9 @@ local function initialize()
  local version,build,_,interface=call(GetBuildInfo)
  if interface~=16001 or type(version)~='string'or not version:match('^1%.60%.')then ns.Print('This package is for the Forever 1.60 client. It is inactive on this client.');return end
  GrindingForeverLiveCharacterDB=type(GrindingForeverLiveCharacterDB)=='table'and GrindingForeverLiveCharacterDB or{}
- local d=GrindingForeverLiveCharacterDB;d.version=1;d.manual=d.manual or{};d.deferred={};d.recipeDeferred=d.recipeDeferred or{};d.farmFlags=d.farmFlags or{};d.journey=d.journey=='Completionist'and'Completionist'or'Leveling';d.pace=d.pace=='Relaxed'and'Relaxed'or'Grinding';d.collect=false;d.focusFishingPools=false
+ local d=GrindingForeverLiveCharacterDB;d.version=1;d.manual=d.manual or{};d.deferred={};d.recipeDeferred=d.recipeDeferred or{};d.farmFlags=d.farmFlags or{};d.journey=d.journey=='Completionist'and'Completionist'or'Leveling';d.collect=false;d.focusFishingPools=false
+ -- The Pace setting is gone (live-audit 18): Leveling is the old Grinding pace, professions included.
+ d.pace=nil
  -- The "Plan ahead" switch is gone (live-audit 15): GF's plan always leads.
  d.questPlanOff=nil
  E.db=d;ns.db=d;E.farmFlags=d.farmFlags
@@ -6324,7 +6323,7 @@ E.Priority=function(row,s)
  if d then v=600+(localZone and 40 or 0)-360*d/(d+600)
  else v=localZone and 230 or 100 end
  -- XP distinguishes longer trips with similar travel scores.
- if E.db and E.db.journey=='Leveling'and E.db.pace=='Grinding'then
+ if E.db and E.db.journey=='Leveling'then
   local remaining=0
   for _,o in ipairs(qs(row.quest,s).objectives or{})do
    if type(o.numRequired)=='number'and type(o.numFulfilled)=='number'and E.Public(o.numRequired)and E.Public(o.numFulfilled)then
@@ -6627,7 +6626,7 @@ end
 N.GuideGeometryStats={hits=0,misses=0}
 local function stepListTop(compact)
  if compact then return W.stepContentTop or 104 end
- return E.db and E.db.journey=='Completionist' and 105 or 145
+ return 105
 end
 local function workflowGeometry(r,compact,collapsed)
  local width,rawHeight=r:GetWidth(),r:GetHeight()
@@ -6702,8 +6701,7 @@ function W.Layout()
  if N.settingsFrame then N.settingsFrame:SetParent(p[1])end
  local short=compact and height<420;W.shortCompact=short
  if r.journeySwitch then point(r.journeySwitch,p[1],28,57,stepW-56,32);r.journeySwitch:Fit(stepW-56);r.journeySwitch:SetShown(not short)end
- if r.paceSwitch then point(r.paceSwitch,p[1],28,97,stepW-56,32);r.paceSwitch:Fit(stepW-56);r.paceSwitch:SetShown(not short and E.db.journey~='Completionist')end
- local filterY=short and 20 or E.db and E.db.journey=='Completionist'and 59 or 99;local fx=28
+ local filterY=short and 20 or 59;local fx=28
  local filterLabels={'All','Quests','Gatherables','Crafts'};local fractions={.16,.21,.37,.26};local usable=stepW-74
  for i,b in ipairs(r.filterButtons)do local fw=usable*fractions[i];point(b,p[1],fx,filterY,fw,36);ns.UIStyle.SetFont(b.label,'Interface\\AddOns\\GrindingForever\\Media\\Naowh.ttf',16,'');fx=fx+fw+6;b:Hide() end
  r.controls:SetParent(p[1]);point(r.controls,p[1],28,stepHeight-66,stepW-56,38)
@@ -7798,7 +7796,6 @@ local layout=W.Layout
 function W.Layout(...)
  local result=layout(...);local r=N.root;if not r then return result end
  r.listNote:Hide();if r.leftButtons then r.leftButtons[1]:Hide()end
- if r.paceSwitch then r.paceSwitch:SetShown(N.mode~='compact'and E.db.journey~='Completionist'or N.mode=='compact'and not W.shortCompact and E.db.journey~='Completionist')end
  if N.farmButton then N.farmButton:Show();N.farmButton:SetShown(N.mode~='compact')end
  return result
 end
@@ -10615,8 +10612,8 @@ if not ns.Forever then
   local db=ns.SharedExplorer.db;local route=F.route;local steps=route and route.steps or P.steps
   local goals='';for _,s in ipairs({'Questing','Dungeons','Gathering','Crafting'})do goals=goals..tostring(self.goals[s])end
   local v=Q.value;local clock=now()
-  if v and clock>=v.time and clock-v.time<.5 and v.steps==steps and v.index==self.index and v.browsing==self.browsing and v.view==self.view and v.goals==goals and v.pace==db.pace and v.journey==db.journey then Q.hits=Q.hits+1;return v.rows end
-  local rows=visible(self);Q.value={time=clock,steps=steps,index=self.index,browsing=self.browsing,view=self.view,goals=goals,pace=db.pace,journey=db.journey,rows=rows};Q.misses=Q.misses+1;return rows
+  if v and clock>=v.time and clock-v.time<.5 and v.steps==steps and v.index==self.index and v.browsing==self.browsing and v.view==self.view and v.goals==goals and v.journey==db.journey then Q.hits=Q.hits+1;return v.rows end
+  local rows=visible(self);Q.value={time=clock,steps=steps,index=self.index,browsing=self.browsing,view=self.view,goals=goals,journey=db.journey,rows=rows};Q.misses=Q.misses+1;return rows
  end
  for _,pair in ipairs({{N,'Refresh'},{N,'Resync'},{P,'Refresh'},{P,'Done'},{P,'Skip'},{F,'Advance'},{F,'Stop'}})do local owner,key=pair[1],pair[2];local fn=owner[key];if fn then owner[key]=function(...)invalidate();return fn(...)end end end
  local events=CreateFrame('Frame');Q.events=events
@@ -12244,8 +12241,7 @@ function Q.Enabled(db)
 end
 function Q.Mode(db)
  if not db then return end
- if db.pace=='Relaxed' then return 'Farming' end
- if db.journey=='Leveling' and db.pace=='Grinding' then return 'Questing' end
+ if db.journey=='Leveling' then return 'Questing' end
 end
 local function keys(t)
  local out={}; for k in pairs(t or {}) do out[#out+1]=k end
@@ -13128,25 +13124,6 @@ function R.WithTraining(rows)
  local places=now and now.places or{}
  return CS.Insert(rows,add,function(row)return places[row.id]=='hub'end)
 end
-function R.FarmRow(plan,sources)
- if unsafe()then return end
- local best,yards
- for id,need in pairs(plan.needs)do
-  local key='interleave:gather:'..id
-  if not isDeferred(key)then
-   for _,source in ipairs(sources[id]or{})do
-    local loc,d=source.location,source.distance
-    if loc and d and (not yards or d<yards or d==yards and id<best.material)then
-     yards=d
-     best={id=key,kind='profession',integratedProfession=true,profession=source.kind,category='Gathering',
-      material=id,itemID=id,materialTarget=need.target,title=name(id)..': '..need.have..'/'..need.target,
-      body='Gather '..name(id)..' near '..(loc.name or 'the marked location')..'.',destination=loc}
-    end
-   end
-  end
- end
- return best
-end
 function R.Apply(rows)
  local workflow=mode()
  if not workflow or manual()then return rows end
@@ -13177,7 +13154,7 @@ function R.Apply(rows)
  table.sort(ids)
  local signature=workflow..':'..table.concat(ids,',')
  if not plan or R.planEpoch~=R.epoch or R.planLocalMaterials~=signature then
-  local state=copy(snapshot);state.localMaterials=allowed;state.vendorStock={};state.allowNonlocalMaterials=workflow=='Farming'
+  local state=copy(snapshot);state.localMaterials=allowed;state.vendorStock={}
   plan=Q.Plan(state)
   R.plan=plan;R.planEpoch=R.epoch;R.planLocalMaterials=signature
  end
@@ -13194,7 +13171,6 @@ function R.Apply(rows)
  local names={};for id in pairs(plan.needs)do names[id]=name(id)end
  local out=Q.Rewrite(base,plan,{focus=active,sources=sources,names=names,shopping=plan.shopping,shoppingView=plan.shoppingView})
  local additions=R.CraftRows(plan,snapshot)
- if workflow=='Farming'and #additions==0 then local farm=R.FarmRow(plan,sources);if farm then additions[1]=farm end end
  -- Preserve urgent services, training and immediately available hub turn-ins.
  local at=1
   while out[at]and(out[at].urgentBags or out[at].starterTurnIn or out[at].overworldTravel or out[at].localQuestPickup
@@ -13384,7 +13360,7 @@ end)(ADDON,GF)
   local legMap,legStep=leg and leg.mapID,leg and leg.stepID
   local ranks={}
   for i,name in ipairs(ns.ForeverFacts.professions)do ranks[i]=Q.ProfessionRank(s,ns.ForeverFacts.professionIDs[name])end
-  local signature=tostring(s.level)..':'..tostring(s.class)..':'..tostring(s.race)..':'..tostring(s.faction)..':'..tostring(E.db and E.db.journey)..':'..tostring(E.db and E.db.pace)..':'..tostring(Q.PreferredContinent())..':'..tostring(leg and leg.explicit)..':'..table.concat(ranks,',')
+  local signature=tostring(s.level)..':'..tostring(s.class)..':'..tostring(s.race)..':'..tostring(s.faction)..':'..tostring(E.db and E.db.journey)..':'..tostring(Q.PreferredContinent())..':'..tostring(leg and leg.explicit)..':'..table.concat(ranks,',')
   local completionist=E.db and E.db.journey=='Completionist'
   local shape,logIDs
   if p then shape,logIDs=Q.BuildCacheShape(s)end
@@ -16324,7 +16300,7 @@ local function label(parent,size)
 end
 local function listTop()
  if N.mode=='compact'then local W=ns.WindowWorkflow;return W and W.stepContentTop or 104 end
- return E.db and E.db.journey=='Completionist'and 105 or 145
+ return 105
 end
 -- An opaque page: a solid layer under GF's parchment, cropped like GF's own panels (the picture has see-through torn
 -- edges, so without both the step list behind showed through: owner's screenshot, Natural look).

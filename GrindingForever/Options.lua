@@ -143,9 +143,6 @@ local function build()
     O.Choice('journey', 'Journey', 'Leveling: the quests and steps that level you fastest. Completionist: every quest in the zone you are in, gray ones too; then GF suggests the next zone.',
         {{'Leveling', 'Leveling'}, {'Completionist', 'Completionist'}},
         function() return saved('journey', 'Completionist')() and 'Completionist' or 'Leveling' end, panelChoice('journey', 'journeySwitch'))
-    O.Choice('pace', 'Pace', 'Grinding: as fast as possible. Relaxed: gentler steps, with more time for fishing and gathering.',
-        {{'Grinding', 'Grinding'}, {'Relaxed', 'Relaxed'}},
-        function() return saved('pace', 'Relaxed')() and 'Relaxed' or 'Grinding' end, panelChoice('pace', 'paceSwitch'))
     for _, row in ipairs(AUTOMATIC) do O.Checkbox(row[1], row[2], row[3], flag(row[1])) end
     O.Checkbox('planWatch', 'Track the plan\'s quests in the objective tracker', 'GF adds the current trip\'s quests to the game\'s objective tracker.',
         function() return not saved('planWatchOff', true)() end, function(on) call(plan() and plan().SetWatch, on) end)
