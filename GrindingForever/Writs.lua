@@ -63,25 +63,6 @@ function W.All()
     writs = list
     return list
 end
--- What GF's own price scan searches for the writs (crafting-plan 17): the writ items this character can still hand in
--- (not done, its faction's), and follow = {[writ item] = crafted item}, searched only after that writ turns out to
--- be listed. A writ whose crafted item the character makes has no follow-up: the section prices it by the writ alone.
--- state as W.Section's; nil (no character known) gives every writ, each with its crafted item to follow.
-function W.ScanItems(state)
-    local side = state and SIDE[state.faction]
-    local done = state and state.done or function() return false end
-    local CM = ns.CraftingMarket
-    local makes = state and CM and CM.Producers and CM.Producers(state) or NONE
-    local items, follow = {}, {}
-    for _, w in ipairs(W.All()) do
-        if (not side or onSide(w, side)) and not done(w.quest) then
-            items[#items + 1] = w.writ
-            if makes[w.item] == nil then follow[w.writ] = w.item end
-        end
-    end
-    return items, follow
-end
-
 -- ---------------------------------------------------------------- prices
 -- An item's saved price and its age in days (nil when unknown). state.auction(item) returns price, age in days.
 local function price(state, item)
@@ -148,7 +129,7 @@ function W.Section(state)
     if #out.rows == 0 then
         out.message = unpriced > 0
             and 'Visit the Auction House: GF has seen writs there but not the crafted items they ask for.'
-            or 'Visit the Auction House: GF has not seen any writs for sale yet. "Scan profession prices" there checks them.'
+            or 'Visit the Auction House: GF has not seen any writs for sale yet. "Scan auction house" there checks them.'
     end
     if oldest then out.old = format('Some prices are %d days old; visit the Auction House to refresh them.', floor(oldest)) end
     if #out.rows > 0 and unpriced > 0 then

@@ -1,22 +1,27 @@
--- Auction prices GF saves for itself (skillup-chance ticket 03). GF never assumes another addon: it notes the lowest
--- unit buyout of every item the player looks at in the auction house (item searches give the stack size; the
--- browse list's lowest price can be a whole stack's, so it is not used), and a "Scan profession prices" button on the auction house
--- searches the reagents and crafted items GF uses for the player's characters on this realm: recipes a character knows,
--- or can learn up to its skill cap and that still give skill-ups, crafted items in the bags, and the writs (crafting
--- plan ticket 14; it was every recipe from 1 to 300). An item with no listings is skipped for 3 days.
--- Prices are shared by all the player's characters on the same realm and faction (account-wide save); a scan cut
--- short by closing the auction house picks up where it stopped. While Auctionator or TradeSkillMaster is loaded,
--- GF steps aside: no button, no saving, and GF's price readers use that addon's prices instead.
---
--- This client has the newer auction house (AuctionHouseFrame, C_AuctionHouse): searches go one item at a time
--- through C_AuctionHouse.SendSearchQuery, sorted by price, as the throttle allows.
+-- Auction prices GF saves for itself (skillup-chance 03, vendor-flips 01). GF never assumes another addon.
+-- * "Scan auction house" on the auction house reads every listing at once (C_AuctionHouse.ReplicateItems), at most
+--   once every 15 minutes: the game's own limit, kept account-wide, so between reads the button is greyed out with
+--   "ready in N min". Rows are read a batch per frame so the game keeps running. For each item GF keeps the lowest
+--   unit buyout of that read (buyout / count); bids and the player's own listings don't count, and an item with no
+--   buyout listing keeps its old price (ADR 0007: one latest price per item, no history).
+-- * The read's buyout listings stay in memory for vendor flips until the next read, closing the auction house or
+--   logout. They are never saved.
+-- * Any item search the player makes in the auction house records that item's lowest unit buyout too.
+-- * Every listable item's tooltip says "AH: 1s 20c each, 14s 40c for 12" for the stack hovered, "AH: 1s 20c" for one,
+--   or "AH: not seen"; no line for an item that can't be listed (bind on pickup, quest item, soulbound).
+-- Prices are shared by all the player's characters on the same realm and faction (account-wide save). While
+-- Auctionator or TradeSkillMaster is loaded, GF steps aside: no button, no read, no saving, no tooltip line, and GF's
+-- price readers use that addon's prices instead.
 local _, ns = ...
 local E = ns.Forever
 local A = {}
 ns.AuctionPrices = A
 
--- An item nobody is selling may get no answer at all, so the wait for one is short.
-local MAX_PRICES, WAIT_SECONDS, TICK, EMPTY_DAYS = 4000, 1.5, 0.25, 3
+A.READ_EVERY = 15 * 60 -- seconds between whole-house reads (the game allows one every 15 minutes, account-wide)
+local BATCH = 250      -- rows read per frame
+local LOAD_WAIT = 2    -- seconds to wait, after the last row, for items whose details hadn't loaded
+local RETRY = 0.4      -- seconds between asks for an item's details
+local ANSWER_WAIT = 30 -- seconds to wait for the house to arrive before giving up
 local account
 
 local function call(fn, ...)
@@ -25,8 +30,15 @@ local function call(fn, ...)
     local ok, a, b, c, d = pcall(fn, ...)
     if ok then return a, b, c, d end
 end
-local function num(value) if type(value) == 'number' and value == value and value > 0 and value < math.huge then return value end end
+local function public(v) return not (E and E.Public) or E.Public(v) end
+local function num(value)
+    if public(value) and type(value) == 'number' and value == value and value > 0 and value < math.huge then return value end
+end
 local function say(text) if ns.Print then ns.Print(text) end end
+local function clock() return call(GetTime) or 0 end
+-- Every return value (E.Call keeps 14; a listing row has 18).
+local function all(ok, ...) if ok then return ... end end
+local function callAll(fn, ...) if type(fn) == 'function' then return all(pcall(fn, ...)) end end
 
 -- ---------------------------------------------------------------- the account-wide save
 function A.StepAside()
@@ -41,10 +53,9 @@ function A.Account()
         account = type(GrindingForeverAccountDB) == 'table' and GrindingForeverAccountDB or {}
         GrindingForeverAccountDB = account
         account.version = 1
-        account.characters = type(account.characters) == 'table' and account.characters or {}
         account.prices = type(account.prices) == 'table' and account.prices or {}
-        account.scans = type(account.scans) == 'table' and account.scans or {}
-        account.empty = type(account.empty) == 'table' and account.empty or {}
+        -- Left by the one-item-at-a-time profession scan (before vendor-flips 01).
+        account.scans, account.empty, account.characters = nil, nil, nil
     end
     return account
 end
@@ -55,36 +66,16 @@ function A.Prices()
     return a.prices[key]
 end
 
--- Items whose last search found no listings, by realm and faction: {[itemID] = time searched}.
-local function emptyItems()
-    local a, key = A.Account(), A.Key()
-    if type(a.empty[key]) ~= 'table' then a.empty[key] = {} end
-    return a.empty[key]
-end
-function A.RecentlyEmpty(itemID)
-    local t = num(emptyItems()[itemID])
-    return t ~= nil and (call(time) or 0) - t < EMPTY_DAYS * 86400
-end
-local function noteEmpty(itemID) if num(itemID) then emptyItems()[itemID] = call(time) or 0 end end
-
-local function trim(prices)
-    local count, oldest, oldestT = 0, nil, nil
-    for item, v in pairs(prices) do
-        count = count + 1
-        if not oldestT or (v.t or 0) < oldestT then oldest, oldestT = item, v.t or 0 end
-    end
-    if count > MAX_PRICES and oldest then prices[oldest] = nil end
+-- New prices: the plan and the crafting lists recompute.
+local function pricesChanged()
+    local plan = ns.QuestPlan
+    if plan then plan.priceStamp, plan.cache, plan.road = (plan.priceStamp or 0) + 1, nil, nil end
 end
 function A.Record(itemID, unit)
     itemID, unit = num(itemID), num(unit)
     if not itemID or not unit or A.StepAside() then return end
-    local prices = A.Prices()
-    local fresh = prices[itemID] == nil
-    prices[itemID] = {p = math.floor(unit + 0.5), t = call(time) or 0}
-    emptyItems()[itemID] = nil
-    if fresh then trim(prices) end
-    local plan = ns.QuestPlan
-    if plan then plan.priceStamp, plan.cache, plan.road = (plan.priceStamp or 0) + 1, nil, nil end
+    A.Prices()[itemID] = {p = math.floor(unit + 0.5), t = call(time) or 0}
+    pricesChanged()
 end
 
 -- GF's readers (QuestPlan, ProfessionProgression) look in E.db.auctionPrices: point it at the shared table, and take
@@ -101,130 +92,7 @@ local function linkCharacterData()
     return true
 end
 
--- This character's professions, so a scan on any character covers them all.
-local professionIDs = {Alchemy = 171, Blacksmithing = 164, Cooking = 185, Enchanting = 333, Engineering = 202,
-    ['First Aid'] = 129, Leatherworking = 165, Tailoring = 197}
-function A.RecordCharacter()
-    local name = call(UnitName, 'player')
-    if type(name) ~= 'string' then return end
-    local skills = E and type(E.state) == 'table' and type(E.state.skills) == 'table' and E.state.skills
-    if not skills then return end
-    local professions = {}
-    for profession in pairs(professionIDs) do
-        local skill = skills[profession]
-        if type(skill) == 'table' and num(skill.rank) then professions[profession] = {rank = skill.rank, cap = skill.cap} end
-    end
-    -- The recipes this character knows, so a scan on another character still covers them.
-    local known = {}
-    local isKnown = E and E.Known
-    if type(isKnown) == 'function' then
-        for id, recipe in pairs(type(E.recipes) == 'table' and E.recipes or {}) do
-            if type(recipe) == 'table' and professions[recipe.profession] and isKnown(recipe) == true then known[id] = true end
-        end
-    end
-    local realms = A.Account().characters
-    realms[realm()] = type(realms[realm()]) == 'table' and realms[realm()] or {}
-    realms[realm()][name] = {faction = faction(), professions = professions, known = known}
-end
-
--- ---------------------------------------------------------------- what a scan covers
--- What GF uses for the player's characters on this realm (crafting plan ticket 14):
--- * a recipe a character knows (Worth buying prices any known recipe), whatever its skill;
--- * a recipe it can learn up to its skill cap that isn't gray at its rank (the skill-up path prices those);
--- * a crafted item of those professions in the bags (the Auction list prices it), without its reagents;
--- * the Craftsman's Writs once any character has a profession.
--- A character saved before skill caps were remembered keeps every recipe of its professions.
-local function inScope(character, profession, id, required)
-    local skill = type(character.professions) == 'table' and character.professions[profession]
-    if type(skill) ~= 'table' then return false end
-    if character.live then
-        local recipe = E and type(E.recipes) == 'table' and E.recipes[id]
-        if recipe and type(E.Known) == 'function' and E.Known(recipe) == true then return true end
-    elseif type(character.known) == 'table' and character.known[id] then return true end
-    local cap, rank = num(skill.cap), num(skill.rank) or 0
-    if not cap then return true end
-    if (num(required) or 1) > cap then return false end
-    local progression = ns.ProfessionProgression
-    local threshold = progression and progression.Thresholds and call(progression.Thresholds, id)
-    local gray = type(threshold) == 'table' and num(threshold.gray)
-    return not gray or gray > rank
-end
-local function bagCount(id)
-    local count = (C_Item and C_Item.GetItemCount) or GetItemCount
-    return num(call(count, id)) or 0
-end
-function A.ScanItems()
-    local characters, me = {}, call(UnitName, 'player')
-    for name, character in pairs(A.Account().characters[realm()] or {}) do
-        if type(character) == 'table' and type(character.professions) == 'table' and next(character.professions) then
-            characters[#characters + 1] = {professions = character.professions, known = character.known, live = name == me}
-        end
-    end
-    local function wanted(profession, id, required)
-        for _, character in ipairs(characters) do
-            if inScope(character, profession, id, required) then return true end
-        end
-        return false
-    end
-    local function anyHas(profession)
-        for _, character in ipairs(characters) do if character.professions[profession] then return true end end
-        return false
-    end
-    local items, seen = {}, {}
-    local function add(id) id = num(id) if id and not seen[id] then seen[id] = true; items[#items + 1] = id end end
-    local inBags = {}
-    local function product(id) id = num(id) if id and inBags[id] == nil then inBags[id] = bagCount(id) > 0 end; if id and inBags[id] then add(id) end end
-    local facts = ns.RecipeSourceFacts
-    local ingredients = facts and facts.ingredients or {}
-    for _, row in ipairs(facts and facts.recipes or {}) do
-        local profession = facts.professions[row[1]]
-        if profession and anyHas(profession) then
-            if wanted(profession, row[2], row[4]) then
-                add(row[6])
-                for _, entry in ipairs(ingredients[row[2]] or {}) do add(entry[1]) end
-            else
-                product(row[6])
-            end
-        end
-    end
-    for id, recipe in pairs(E and E.recipes or {}) do
-        if type(recipe) == 'table' and recipe.profession and anyHas(recipe.profession) then
-            if wanted(recipe.profession, id, recipe.requiredSkill) then
-                add(recipe.productID)
-                for item in pairs(type(recipe.reagents) == 'table' and recipe.reagents or {}) do add(item) end
-                for _, entry in ipairs(ingredients[id] or {}) do add(entry[1]) end
-            else
-                product(recipe.productID)
-            end
-        end
-    end
-    -- Craftsman's Writs for the Farming tab's Writs section (repeatables 09): the writs this character can still hand
-    -- in; a writ's crafted item is a follow-up, searched only once the writ turns out to be listed (crafting-plan 17).
-    local follow = {}
-    local writs = ns.Writs
-    if #characters > 0 and writs and writs.ScanItems then
-        local state
-        if writs.LiveState then
-            local ok, live = pcall(writs.LiveState)
-            state = ok and live or nil
-        end
-        local writItems, writFollow = writs.ScanItems(state)
-        for _, id in ipairs(writItems or {}) do add(id) end
-        for writ, item in pairs(writFollow or {}) do if not seen[item] then follow[writ] = item end end
-    end
-    table.sort(items)
-    return items, follow
-end
-
--- ---------------------------------------------------------------- reading results
-local PRICE_SORT
-local function priceSort()
-    if not PRICE_SORT then
-        local order = Enum and Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price or 0
-        PRICE_SORT = {{sortOrder = order, reverseSort = false}}
-    end
-    return PRICE_SORT
-end
+-- ---------------------------------------------------------------- searches the player makes
 -- The lowest price per unit among an item's search results.
 function A.LowestItemResult(itemKey)
     local house = C_AuctionHouse
@@ -252,139 +120,123 @@ function A.LowestCommodityResult(itemID)
     return low
 end
 
--- ---------------------------------------------------------------- the scan
-local scan -- {items, index, waiting, sentAt}
+-- ---------------------------------------------------------------- the whole-house read
+-- read: {phase = 'asked' | 'reading' | 'loading', at, total, index, low = {[item] = unit}, listings, pending, ...}
+local read, listings
 local button
-local function savedScan()
-    local scans, key = A.Account().scans, A.Key()
-    return scans[key], scans, key
+
+-- Seconds until the next read is allowed (0: now).
+function A.ReadyIn()
+    local last = num(A.Account().lastRead)
+    if not last then return 0 end
+    return math.max(0, last + A.READ_EVERY - (call(time) or 0))
+end
+function A.Reading() return read end
+-- The latest read's buyout listings {{item, count, buyout}}, or nil once the auction house closed.
+function A.Listings() return listings end
+
+local function buttonState()
+    if read then
+        if read.phase == 'reading' then return ('Reading the auction house... %d%%'):format(math.floor(100 * read.index / math.max(1, read.total))), false end
+        return 'Reading the auction house...', false
+    end
+    local wait = A.ReadyIn()
+    if wait > 0 then return ('Scan auction house (ready in %d min)'):format(math.ceil(wait / 60)), false end
+    return 'Scan auction house', true
 end
 local function updateButton()
     if not button then return end
-    if scan then button:SetText(('Scanning %d / %d (click to stop)'):format(math.min(scan.index, #scan.items), #scan.items))
-    else
-        local saved = savedScan()
-        button:SetText(saved and saved.index <= #saved.items and ('Resume price scan (%d / %d)'):format(saved.index - 1, #saved.items)
-            or 'Scan profession prices')
-    end
-end
-local function finish(done)
-    if not scan then return end
-    local _, scans, key = savedScan()
-    if done then
-        scans[key] = nil
-        say(('Price scan done: %d items checked.'):format(#scan.items))
-    else
-        scans[key] = {items = scan.items, index = scan.index}
-    end
-    scan = nil
-    updateButton()
-end
--- Skipped without a search: never on the auction house (bind on pickup, quest items), or no listings lately.
-local function skip(itemID) return A.Unsellable(itemID) or A.RecentlyEmpty(itemID) end
--- A writ's crafted item is searched right after the writ, once the writ has a price the Writs card doesn't call old
--- (14 days or newer): one just found in this scan, or one saved earlier (crafting-plan 17). Returns that item, now
--- marked queued, or nil. follow = {[writ] = crafted item}; queued = {[item] = true} for items already in the scan.
-local function writFollowUp(writ, follow, queued)
-    local item = follow and follow[writ]
-    if not item or queued[item] or skip(item) then return nil end
-    local seen = A.Prices()[writ]
-    local days = ns.Writs and ns.Writs.OLD_DAYS or 14
-    if not seen or ((call(time) or 0) - (num(seen.t) or 0)) / 86400 > days then return nil end
-    queued[item] = true
-    return item
-end
-local function advance()
-    if not scan then return end
-    local item = writFollowUp(scan.items[scan.index], scan.follow, scan.queued)
-    if item then table.insert(scan.items, scan.index + 1, item) end
-    scan.index, scan.waiting = scan.index + 1, nil
-    local _, scans, key = savedScan()
-    scans[key] = {items = scan.items, index = scan.index}
-    if scan.index > #scan.items then finish(true) else updateButton() end
-end
--- Items that can never be on the auction house (bind on pickup, quest items): no search needed.
--- Unknown until the game has the item's details; then it is searched like any other.
-function A.Unsellable(itemID)
-    if type(GetItemInfo) ~= 'function' then return false end
-    local info = {pcall(GetItemInfo, itemID)}
-    local bind = info[1] and info[15]
-    return bind == 1 or bind == 4
-end
-local function ready()
-    local house = C_AuctionHouse
-    return house and (not house.IsThrottledMessageSystemReady or call(house.IsThrottledMessageSystemReady) == true)
-end
-function A.Tick(now)
-    if not scan then return end
-    now = now or call(GetTime) or 0
-    if scan.waiting then
-        if now - scan.sentAt > WAIT_SECONDS then noteEmpty(scan.waiting); advance() end
-        return
-    end
-    if not ready() then return end
-    local itemID = scan.items[scan.index]
-    if itemID and skip(itemID) then advance() return end
-    local house = C_AuctionHouse
-    local key = itemID and call(house.MakeItemKey, itemID)
-    if not key then advance() return end
-    scan.waiting, scan.sentAt, scan.key = itemID, now, key
-    call(house.SendSearchQuery, key, priceSort(), true)
+    local text, enabled = buttonState()
+    if button.shownText ~= text then button.shownText = text; button:SetText(text) end
+    if button.SetEnabled then button:SetEnabled(enabled) end
 end
 
-function A.StartScan()
-    if scan or A.StepAside() then return false end
-    A.RecordCharacter()
-    local saved, scans, key = savedScan()
-    local wanted, follow = A.ScanItems()
-    -- Every item in the list is a real search: ones the scan would skip at once are left out of its count. A skipped
-    -- writ's crafted item still goes in its place when the writ's saved price counts. Fills `queued` as it goes.
-    local queued = {}
-    local function realSearches(list)
-        local out = {}
-        for _, id in ipairs(list) do
-            if skip(id) then
-                local item = writFollowUp(id, follow, queued)
-                if item then out[#out + 1] = item end
-            elseif not queued[id] then
-                out[#out + 1] = id; queued[id] = true
-            end
-        end
-        return out
-    end
-    if saved and type(saved.items) == 'table' and num(saved.index) and saved.index <= #saved.items then
-        -- Resume with what is still to do and still wanted (a scan saved before ticket 14 held every recipe), writs'
-        -- crafted items already queued included.
-        local stillWanted = {}
-        for _, id in ipairs(wanted) do stillWanted[id] = true end
-        for _, item in pairs(follow) do stillWanted[item] = true end
-        local items = {}
-        for i = saved.index, #saved.items do
-            if stillWanted[saved.items[i]] then items[#items + 1] = saved.items[i] end
-        end
-        items = realSearches(items)
-        if #items == 0 then scans[key] = nil; say('Price scan done.'); updateButton(); return false end
-        scan = {items = items, index = 1, follow = follow, queued = queued}
-        scans[key] = {items = items, index = 1}
-    else
-        local items = realSearches(wanted)
-        if #items == 0 then
-            say(#wanted == 0 and 'No professions to scan prices for yet.' or 'Price scan done: no items need a search today.')
-            return false
-        end
-        scan = {items = items, index = 1, follow = follow, queued = queued}
-        scans[key] = {items = items, index = 1}
-    end
+local function stop(message)
+    read = nil
+    if message then say(message) end
+    updateButton()
+end
+function A.StartRead()
+    if read or A.StepAside() or A.ReadyIn() > 0 then return false end
+    local house = C_AuctionHouse
+    if not house or type(house.ReplicateItems) ~= 'function' then return false end
+    A.Account().lastRead = call(time) or 0
+    read = {phase = 'asked', at = clock()}
+    call(house.ReplicateItems)
     updateButton()
     return true
 end
-function A.StopScan() finish(false) end
-function A.Scanning() return scan end
 
-local function onResults(itemID, unit)
-    if unit then A.Record(itemID, unit)
-    elseif scan and scan.waiting == itemID then noteEmpty(itemID) end
-    if scan and scan.waiting == itemID then advance() end
+-- One row: false while its item details are still loading.
+local function readRow(index)
+    local house = C_AuctionHouse
+    local _, _, count, _, _, _, _, _, _, buyout, _, _, _, owner, _, _, item, loaded = callAll(house.GetReplicateItemInfo, index)
+    item = num(item)
+    if not item then return true end
+    if not loaded then
+        local exists = C_Item and C_Item.DoesItemExistByID and call(C_Item.DoesItemExistByID, item)
+        if exists == false then return true end
+        return false, item
+    end
+    count, buyout = num(count), num(buyout)
+    if not count or not buyout or (owner ~= nil and owner == call(UnitName, 'player')) then return true end
+    local unit = buyout / count
+    if not read.low[item] or unit < read.low[item] then read.low[item] = unit end
+    read.listings[#read.listings + 1] = {item = item, count = count, buyout = buyout}
+    return true
+end
+local function askLoad(item)
+    if C_Item and C_Item.RequestLoadItemDataByID then call(C_Item.RequestLoadItemDataByID, item) end
+end
+
+local function finish()
+    local prices, t, n = A.Prices(), call(time) or 0, 0
+    for item, unit in pairs(read.low) do
+        prices[item] = {p = math.floor(unit + 0.5), t = t}
+        n = n + 1
+    end
+    listings = read.listings
+    pricesChanged()
+    stop(('Auction house read: %d items priced.'):format(n))
+end
+
+-- One frame of the read.
+function A.Step(now)
+    if not read then return end
+    now = now or clock()
+    if read.phase == 'asked' then
+        if now - read.at > ANSWER_WAIT then stop('The auction house sent no listings; prices unchanged.') end
+        return
+    end
+    if read.phase == 'reading' then
+        local last = math.min(read.index + BATCH, read.total) - 1
+        for index = read.index, last do
+            local done, item = readRow(index)
+            if not done then read.pending[#read.pending + 1] = index; askLoad(item) end
+        end
+        read.index = last + 1
+        if read.index >= read.total then read.phase, read.deadline, read.asked = 'loading', now + LOAD_WAIT, now end
+        updateButton()
+        return
+    end
+    -- loading: rows whose item details weren't there yet, asked for again now and then until the wait is over.
+    if now - read.asked >= RETRY or now >= read.deadline then
+        local again = now - read.asked >= RETRY
+        if again then read.asked = now end
+        local still = {}
+        for _, index in ipairs(read.pending) do
+            local done, item = readRow(index)
+            if not done then still[#still + 1] = index; if again then askLoad(item) end end
+        end
+        read.pending = still
+    end
+    if #read.pending == 0 or now >= read.deadline then finish() end
+end
+
+local function houseArrived()
+    if not read or read.phase ~= 'asked' then return end
+    read.phase, read.index, read.low, read.listings, read.pending = 'reading', 0, {}, {}, {}
+    read.total = num(call(C_AuctionHouse.GetNumReplicateItems)) or 0
 end
 
 -- ---------------------------------------------------------------- the button on the auction house
@@ -396,26 +248,119 @@ local function showButton()
     if not house then return end
     if not button then
         button = CreateFrame('Button', nil, house, 'UIPanelButtonTemplate')
-        button:SetSize(230, 22)
+        button:SetSize(260, 22)
         -- Just below the window's bottom-right edge, in line with the Buy/Sell/Auctions tabs:
         -- clear of Filter and Search, and of every tab's own controls.
         button:SetPoint('TOPRIGHT', house, 'BOTTOMRIGHT', -6, -2)
-        button:SetScript('OnClick', function() if scan then A.StopScan() else A.StartScan() end end)
-        button:SetScript('OnUpdate', function(_, elapsed)
-            A.elapsed = (A.elapsed or 0) + elapsed
-            if A.elapsed >= TICK then A.elapsed = 0; A.Tick() end
-        end)
+        button:SetScript('OnClick', function() if wanted() then A.StartRead() end end)
     end
     button:SetShown(wanted())
     updateButton()
 end
 A.ShowButton = showButton
 
+-- ---------------------------------------------------------------- the tooltip line
+-- "1g 23s 45c", as the crafting lists write coin.
+local function coin(copper)
+    copper = math.floor(copper + 0.5)
+    local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+    local parts = {}
+    if g > 0 then parts[#parts + 1] = g .. 'g' end
+    if s > 0 then parts[#parts + 1] = s .. 's' end
+    if c > 0 or #parts == 0 then parts[#parts + 1] = c .. 'c' end
+    return table.concat(parts, ' ')
+end
+-- "AH: 1s 20c each, 14s 40c for 12", "AH: 1s 20c", "AH: not seen".
+function A.TooltipText(item, count)
+    local seen = A.Prices()[item]
+    local p = type(seen) == 'table' and num(seen.p)
+    if not p then return 'AH: not seen' end
+    count = num(count) or 1
+    if count <= 1 then return 'AH: ' .. coin(p) end
+    return ('AH: %s each, %s for %d'):format(coin(p), coin(p * count), count)
+end
+
+local BOUND_TEXT = {'ITEM_SOULBOUND', 'ITEM_BIND_ON_PICKUP', 'ITEM_BIND_QUEST', 'ITEM_ACCOUNTBOUND',
+    'ITEM_BNETACCOUNTBOUND', 'ITEM_BIND_TO_ACCOUNT', 'ITEM_BIND_TO_BNETACCOUNT'}
+local function boundLine(text)
+    if type(text) ~= 'string' or not public(text) then return false end
+    for _, name in ipairs(BOUND_TEXT) do
+        local s = _G[name]
+        if type(s) == 'string' and s ~= '' and text == s then return true end
+    end
+    return false
+end
+-- The tooltip says the item is bound (soulbound in that slot, bind on pickup, quest item).
+local function saysBound(tip, data)
+    if type(data) == 'table' and type(data.lines) == 'table' then
+        for _, line in ipairs(data.lines) do
+            if type(line) == 'table' and boundLine(line.leftText) then return true end
+        end
+    end
+    local name = type(tip.GetName) == 'function' and call(tip.GetName, tip)
+    if type(name) == 'string' then
+        for i = 2, math.min(num(call(tip.NumLines, tip)) or 0, 8) do
+            local left = _G[name .. 'TextLeft' .. i]
+            if left and left.GetText and boundLine(call(left.GetText, left)) then return true end
+        end
+    end
+    return false
+end
+-- The hovered stack's count and whether that very item is bound, when the game says.
+local function stack(tip, data)
+    local guid = type(data) == 'table' and data.guid
+    if guid and C_Item and C_Item.GetItemLocation then
+        local location = call(C_Item.GetItemLocation, guid)
+        if location then
+            return num(C_Item.GetStackCount and call(C_Item.GetStackCount, location)),
+                C_Item.IsBound and call(C_Item.IsBound, location) == true
+        end
+    end
+    local info = type(tip.GetPrimaryTooltipInfo) == 'function' and call(tip.GetPrimaryTooltipInfo, tip)
+    local args = type(info) == 'table' and type(info.getterArgs) == 'table' and info.getterArgs
+    if args and info.getterName == 'GetBagItem' and C_Container and C_Container.GetContainerItemInfo then
+        local slot = call(C_Container.GetContainerItemInfo, args[1], args[2])
+        if type(slot) == 'table' then return num(slot.stackCount), slot.isBound == true end
+    end
+end
+local function tooltipItem(tip, data)
+    if type(data) == 'table' and num(data.id) then return data.id end
+    local _, link = call(tip.GetItem, tip)
+    if type(link) ~= 'string' or not public(link) then return nil end
+    return tonumber(link:match('item:(%d+)'))
+end
+-- Never on the auction house whatever the slot: bind on pickup (1) or quest item (4).
+local function neverListed(item)
+    local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local bind = select(14, callAll(info, item))
+    return bind == 1 or bind == 4
+end
+function A.AddToTooltip(tip, data)
+    if type(tip) ~= 'table' or type(tip.AddLine) ~= 'function' or A.StepAside() then return end
+    local item = tooltipItem(tip, data)
+    if not item or neverListed(item) then return end
+    local count, bound = stack(tip, data)
+    if bound or saysBound(tip, data) then return end
+    tip:AddLine(A.TooltipText(item, count), 1, 1, 1)
+end
+
+do
+    local processor = _G.TooltipDataProcessor
+    if processor and processor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+        pcall(processor.AddTooltipPostCall, Enum.TooltipDataType.Item, A.AddToTooltip)
+    else
+        for _, name in ipairs({'GameTooltip', 'ItemRefTooltip'}) do
+            local tip = _G[name]
+            if tip and tip.HookScript then pcall(tip.HookScript, tip, 'OnTooltipSetItem', A.AddToTooltip) end
+        end
+    end
+end
+
+-- ---------------------------------------------------------------- events
 local events = type(CreateFrame) == 'function' and CreateFrame('Frame')
 if events then
-    for _, event in ipairs({'ADDON_LOADED', 'PLAYER_LOGIN', 'PLAYER_LOGOUT', 'SKILL_LINES_CHANGED', 'AUCTION_HOUSE_SHOW',
-        'AUCTION_HOUSE_CLOSED', 'ITEM_SEARCH_RESULTS_UPDATED', 'COMMODITY_SEARCH_RESULTS_UPDATED',
-        'AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED'}) do
+    for _, event in ipairs({'ADDON_LOADED', 'PLAYER_LOGIN', 'PLAYER_LOGOUT', 'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED',
+        'REPLICATE_ITEM_LIST_UPDATE', 'ITEM_SEARCH_RESULTS_UPDATED', 'COMMODITY_SEARCH_RESULTS_UPDATED'}) do
         pcall(events.RegisterEvent, events, event)
     end
     events:SetScript('OnEvent', function(_, event, arg)
@@ -424,27 +369,34 @@ if events then
         elseif event == 'PLAYER_LOGIN' then
             -- GF's character data is set up on this same event; link once it is there.
             local function link(tries)
-                if linkCharacterData() then A.RecordCharacter()
-                elseif tries > 0 and C_Timer and C_Timer.After then C_Timer.After(1, function() link(tries - 1) end) end
+                if not linkCharacterData() and tries > 0 and C_Timer and C_Timer.After then
+                    C_Timer.After(1, function() link(tries - 1) end)
+                end
             end
             link(10)
         elseif event == 'PLAYER_LOGOUT' then
-            if scan then finish(false) end
-            A.RecordCharacter()
+            read, listings = nil, nil
             if E and type(E.db) == 'table' and E.db.auctionPrices == A.Prices() then E.db.auctionPrices = nil end
-        elseif event == 'SKILL_LINES_CHANGED' then
-            A.RecordCharacter()
         elseif event == 'AUCTION_HOUSE_SHOW' then
             showButton()
         elseif event == 'AUCTION_HOUSE_CLOSED' then
-            if scan then finish(false) end
+            -- A read cut short is thrown away (its lowest prices would be wrong); the 15-minute wait still runs.
+            if read then stop('Auction house closed before the read finished; prices unchanged.') end
+            listings = nil
+        elseif event == 'REPLICATE_ITEM_LIST_UPDATE' then
+            houseArrived()
         elseif event == 'ITEM_SEARCH_RESULTS_UPDATED' then
             local itemID = type(arg) == 'table' and arg.itemID
-            if itemID then onResults(itemID, A.LowestItemResult(arg)) end
+            if itemID then A.Record(itemID, A.LowestItemResult(arg)) end
         elseif event == 'COMMODITY_SEARCH_RESULTS_UPDATED' then
-            if num(arg) then onResults(arg, A.LowestCommodityResult(arg)) end
-        elseif event == 'AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED' then
-            if scan and scan.waiting then scan.waiting = nil end -- send the same item again
+            if num(arg) then A.Record(arg, A.LowestCommodityResult(arg)) end
         end
+    end)
+    -- Reads a batch of rows each frame during a read; keeps "ready in N min" current while the button shows.
+    local wait = 0
+    events:SetScript('OnUpdate', function(_, elapsed)
+        if read then A.Step() end
+        wait = wait + (elapsed or 0)
+        if wait >= 1 then wait = 0; if button and not read then updateButton() end end
     end)
 end
