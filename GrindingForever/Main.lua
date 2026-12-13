@@ -2351,7 +2351,7 @@ function GuideView.New()
   local current=self:Current(visible)
   local first=visible[1]
   if not self.browsing and first then
-   local saferQuest=(first.questStep or first.groupObjectives or first.questSafetyNotice)
+   local saferQuest=(first.questStep or first.groupObjectives)
     and not first._questRisk and current and current._questRisk
     if first.overworldTravel or first.starterTurnIn or first.localQuestTurnIn
     or first.localCampIntro or first.kind=='train' or first.dungeonPrep and first.kind=='dungeonRun' or saferQuest then
@@ -5902,120 +5902,6 @@ function Q.JournalHasExcitableSlime()
  end
  return false
 end
-local successors={}
-for id,q in pairs(D.quests)do
- local function index(parent)
-  if parent and parent>0 then
-   successors[parent]=successors[parent] or {}
-   successors[parent][id]=true
-  end
- end
- for _,requirement in ipairs(q.prerequisites or {})do if not requirement.breadcrumb then index(requirement.pre)end end
- for _,parent in ipairs(locations[id] and locations[id].requiredQuests or {})do index(parent)end
- index(q.availableStartingWith)
-end
-local function safeSuccessor(row,s,greenRange)
- local function rewarded(id)
-  local live=qs(id,s)
-  return s.completed[id] or live.rewarded==true or live.rewarded==1
- end
- local function afterTurnIn(id)return id==row.quest or rewarded(id)end
- local function opens(id,q)
-  if q.availableStartingWith and not(afterTurnIn(q.availableStartingWith) or qs(q.availableStartingWith,s).inLog==true)then return false end
-  if q.availableUntilCompleted and afterTurnIn(q.availableUntilCompleted) or q.disabledByQuest and qs(q.disabledByQuest,s).inLog==true then return false end
-  for _,parent in ipairs(locations[id] and locations[id].requiredQuests or {})do if not afterTurnIn(parent)then return false end end
-  local any,matched=false,false
-  for _,requirement in ipairs(q.prerequisites or {})do
-   if not requirement.breadcrumb then
-    local parent=requirement.pre
-    local done=parent>0 and afterTurnIn(parent) or parent<0 and -parent~=row.quest and qs(-parent,s).inLog==true
-    if requirement.mode=='all'then
-     if not done then return false end
-    else any=true;matched=matched or done end
-   end
-  end
-  return not any or matched
- end
- local examined=0
- for id in pairs(successors[row.quest] or {})do
-  examined=examined+1
-  if examined>8 then break end
-  local q=D.quests[id]
-  local procedures=ns.QuestProcedures
-  local suggested=q and ((q.type or 0)==0 or procedures and procedures.SuggestPickup(id))
-  if suggested and not q.catalogOnly and not q.repeatable and not Q.professionQuests[id] and not rewarded(id)
-   and not (s.quests[id] and s.quests[id].inLog) and Q.CharacterAllows(id,s)
-   and not levelRisk(q.level or q.min_level,s,greenRange) and opens(id,q)then
-   local target=questContact(id,'accept',s,true)
-   local distance=target and target.mapID==row.destination.mapID and E.Distance(row.destination,target)
-   if distance and distance<=750 then return true end
-  end
- end
- return false
-end
--- GF's plan leads (QuestPlan.lua, with the Zone rings): its order is the only order.
-function Q.PlanLeads(s)
- return ns.QuestPlan and E.db and(E.db.journey~='Completionist'or ns.RingPlan and ns.RingPlan.Completionist(s))and true or false
-end
--- The old safer quest hub (from before Zone rings): its pickups are marked, and rankQuestWork lifts the hub's own quest
--- (the lead) with "Head to this hub for safer questing." With GF's plan leading there is no safer hub at all (Q.SaferHub
--- below, live-audit 09): the ring places every pickup, so no fixed score moves one as the player walks (zone-rings 20).
-function Q.MarkSaferHub(out,hub,s)
- if Q.PlanLeads(s)then return end
- for _,row in ipairs(out)do
-  if row.kind=='accept' and hub.members[row.quest] then row.safeQuestHub=row.quest==hub.id and 'lead' or 'member' end
- end
-end
--- The safer-hub search, whose pickups Q.Build adds as steps. With GF's plan leading there is none: the ring places
--- every pickup, and no hub elsewhere adds its own (live-audit 09).
-function Q.SaferHub(candidates,s,...)
- if Q.PlanLeads(s)then return nil end
- return Q.FindNearbyQuestHub(candidates,s,...)
-end
-function Q.FindNearbyQuestHub(candidates,s,canSuggestPickup,greenRange,minimum)
- local position=s.position
- -- In a snapshot scope, an unreadable player projection stays unreadable for
- -- this build. A nearby hub needs a real distance from that position.
- if E.snapshotScope and E.Distance==nativeDistance and E.Distance(position,position)==nil then return end
- local sites={}
- local level=s.level
- local minDifficulty=level-(greenRange and math.max(2,greenRange) or 3)
- local maxDistance=minimum==1 and 6000 or 3000
- for id,q in pairs(D.quests)do
-  local required=q.min_level
-  local difficulty=q.level or required
-  if not candidates[id] and required and required<=level and difficulty>0 and difficulty<=level+2
-   and difficulty>=minDifficulty
-   and canSuggestPickup(id,q) and Q.Eligible(id,s)then
-   local loc=questContact(id,'accept',s,true)
-   local distance=loc and E.Distance(position,loc)
-   if distance and distance<=maxDistance then
-    local list=sites[loc.mapID] or {};sites[loc.mapID]=list
-    list[#list+1]={id=id,location=loc,distance=distance}
-   end
-  end
- end
- local winner,best
- for _,list in pairs(sites)do
-  table.sort(list,function(a,b)return a.distance<b.distance or a.distance==b.distance and a.id<b.id end)
-  for i=1,math.min(3,#list)do
-   local first=list[i]
-   local members={}
-   local count=0
-   for _,site in ipairs(list)do
-    local distance=first~=site and E.Distance(first.location,site.location)
-    if first==site or distance and distance<=750 then members[site.id]=true;count=count+1 end
-   end
-   if count>=minimum and (first.distance<=3000 or count>=2)then
-    local score=math.min(count,5)*450-first.distance+(Q.HubValueBonus and Q.HubValueBonus(members,s) or 0)
-    if not best or score>best or score==best and first.id<winner.id then
-     best=score;winner={id=first.id,mapID=first.location.mapID,members=members}
-    end
-   end
-  end
- end
- return winner
-end
 function Q.EmitQuestCandidates(candidates,prepCandidates,emit)
  local ids={}
  for id in pairs(candidates)do ids[#ids+1]=id end
@@ -6061,7 +5947,6 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
  if current==1458 then candidates[97583]=true end
  for id in pairs(prepCandidates)do candidates[id]=true end
  local out,keys={},{}
- local hubMembers
  local procedures=ns.QuestProcedures
  if procedures then procedures.Sync(s) end
  local function add(id,kind,slot,loc,title,points,catalogObjective)
@@ -6298,7 +6183,7 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
     local loc=questContact(id,'accept',s,true,completionist)
     local distance=not completionist and loc and E.Distance(s.position,loc)
     local explicit=trustedTravel and loc and loc.mapID==legMap
-    local reachable=completionist or prepCandidates[id] or explicit or hubMembers and hubMembers[id] or distance and distance<=3000
+    local reachable=completionist or prepCandidates[id] or explicit or distance and distance<=3000
      or not distance and loc and loc.mapID==current
     if Q.seasonalQuests[id] and liveSeasonal(id)=='offer' then
      add(id,'accept',nil,loc and loc.mapID==current and loc or nil,'Accept '..q.title)
@@ -6319,55 +6204,6 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
   for _,row in ipairs(out)do
    if row.completionistPickup and not row.dungeonPrep and row.destination.mapID~=current then
     remotePickups[#remotePickups+1]=row
-   end
-  end
- end
- if s.position and not (leg and leg.explicit)
-  and (not prepPlan or prepPlan.phase=='Complete' or prepPlan.phase=='Unavailable')
-  and not completionist then
-  local greenRange=Q.GreenRange()
-  local safe,seen,emitted={},{},{}
-  local deferred=E.db and E.db.deferred or {}
-  local manual=E.db and E.db.manual or {}
-  local now=E.Time()
-  local clustered,closest,bestDistance,hardQuest=false,nil,nil,false
-  for _,row in ipairs(out)do
-   emitted[row.quest]=true
-   local loc=row.destination
-   local risk=Q.QuestRisk(row,s,greenRange)
-   if risk=='orange' or risk=='red'then hardQuest=true end
-   if loc and (loc.mapID==current or loc.mapID==anchor or loc.mapID==legMap)
-    and not manual[row.id] and (not deferred[row.id] or deferred[row.id]<=now)
-    and not seen[row.quest] and not risk then
-    seen[row.quest]=true
-    local distance=E.Distance(s.position,loc)
-    if not closest or distance and (not bestDistance or distance<bestDistance)then closest,bestDistance=row,distance end
-    for _,other in ipairs(safe)do
-     local separation=loc.mapID==other.mapID and E.Distance(loc,other)
-     if separation and separation<=750 then clustered=true;break end
-    end
-    if clustered then break end
-    if #safe<8 then safe[#safe+1]=loc end
-   end
-  end
-  if not clustered and (not closest or not safeSuccessor(closest,s,greenRange)) then
-   local function canStart(id,q)
-    local key='fq:'..id..':accept:0'
-    return not manual[key] and (not deferred[key] or deferred[key]<=now)
-     and not hasActiveAtGiver(q) and canSuggestPickup(id,q)
-   end
-   local hub=Q.SaferHub(emitted,s,canStart,greenRange,closest and 2 or 1)
-   if hub then
-    hubMembers=hub.members
-    local ordered={}
-    for id in pairs(hub.members)do ordered[#ordered+1]=id end
-    table.sort(ordered)
-    for _,id in ipairs(ordered)do emit(id,true)end
-    Q.MarkSaferHub(out,hub,s)
-   elseif hardQuest and not closest then
-    out[#out+1]={id='gf-quest-safety',kind='information',category='Questing',priority=1090,
-     title='Look for safer questing',body='The guide found high-level quests here. Look for a dungeon offer, group up, or gain a level before taking these on alone.',
-     questSafetyNotice=true}
    end
   end
  end
@@ -6502,66 +6338,15 @@ E.Priority=function(row,s)
  return v
 end
 
--- Check the actual separation between eligible, unfinished quest objectives.
--- Restrict the pass to nearby objectives so a dense distant cluster cannot
--- pull the player out of the current questing area.
-local clusterRange=150
-local function clusterObjectives(rows,s)
- local nearby={}
- local player=s.position
- if not player then return end
- local playerWorld,playerX,playerY=E.World(player.mapID,player.x,player.y)
- if not playerWorld then return end
- local leg=Q.TravelLeg()
- for _,row in ipairs(rows)do
-  local d=row._questDistance
-  if row.questStep and row.kind=='objective'and not (leg and leg.stepID==row.id) and not row._questRisk and d and d<=650 then
-   for _,goal in ipairs(row.objectives or {row})do
-     local p=(not goal.procedure or goal.procedure.groupable) and goal.destination
-    if p then
-     local world,x,y=E.World(p.mapID,p.x,p.y)
-     if world==playerWorld then
-      local distance=math.sqrt((x-playerX)^2+(y-playerY)^2)
-      if distance<=math.min(650,d+clusterRange)then
-       nearby[#nearby+1]={row=row,point=p,x=x,y=y,distance=distance}
-      end
-     end
-    end
-   end
-  end
- end
- for i,a in ipairs(nearby)do
-  for j=i+1,#nearby do
-   local b=nearby[j]
-   if a.row.quest~=b.row.quest and (a.x-b.x)^2+(a.y-b.y)^2<=clusterRange^2 then
-    a.matches=a.matches or {};a.matches[b.row.quest]=true
-    b.matches=b.matches or {};b.matches[a.row.quest]=true
-   end
-  end
-  if a.matches and not a.row._questPriority then
-   local count=0;for _ in pairs(a.matches)do count=count+1 end
-   local score=860+math.min(32,count*8)-a.distance/12
-   if score>a.row._priority then
-    a.row._questCluster=true;a.row._priority=score;a.row._questDistance=a.distance
-    a.row.recommendationReason='This objective is near other unfinished quests.'
-    a.row.destination=a.point;a.row.zone=a.point.zone
-   end
-  end
- end
-end
-
--- Prefer level-appropriate work before dangerous or trivial quests. Keep the
--- secondary choices visible and retain the existing travel ranking within each tier.
-local function rankQuestWork(rows,s)
+-- Each quest step's risk (red, orange, gray) for GF's plan to read (QuestPlan.lua reads row._questRisk); a gray quest
+-- a pending dungeon needs first is no risk. GF's plan alone orders the steps (live-audit 09 and 17): no clusters, no
+-- penalties, no rewritten destinations or reason lines.
+local function markQuestRisk(rows,s)
  local greenRange=Q.GreenRange()
- local safestFloor,highestDeferred,hasGray
+ local hasGray
  for _,row in ipairs(rows)do
   row._questRisk,row.dungeonPrerequisite=Q.QuestRisk(row,s,greenRange),nil
   hasGray=hasGray or row._questRisk=='gray'
-  if row.safeQuestHub=='lead' and not row._questRisk then
-   row._priority=math.max(row._priority,1170)
-   row.recommendationReason='Head to this hub for safer questing.'
-  end
  end
  if hasGray then
   local prerequisites=Q.PendingDungeonPrerequisites(s)
@@ -6572,111 +6357,46 @@ local function rankQuestWork(rows,s)
    end
   end
  end
- -- With GF's plan leading the ring alone orders the steps (live-audit 09, zr21): only the risk is kept (the plan reads
- -- row._questRisk); no clusters, no penalties, no rewritten destinations or reason lines.
- if Q.PlanLeads(s) then return end
- clusterObjectives(rows,s)
- for _,row in ipairs(rows)do
-  local risk=row._questRisk
-  if risk then
-   local penalty=risk=='red' and 280 or risk=='gray' and 240 or 120
-   row._priority=row._priority-penalty
-   highestDeferred=math.max(highestDeferred or row._priority,row._priority)
-  elseif row.questStep and (row.destination or row.questStarterItem or row.procedure) then
-   safestFloor=math.min(safestFloor or row._priority,row._priority)
-  end
- end
- if safestFloor and highestDeferred and highestDeferred>=safestFloor then
-  local offset=highestDeferred-safestFloor+1
-  for _,row in ipairs(rows)do
-   if row._questRisk then row._priority=row._priority-offset end
-  end
- end
 end
 
--- Keep the real selected step across zone updates. Once it finishes, any
--- other eligible work at the destination can follow without starting a new trip.
+-- A step the player chose to travel to (an explicit leg) leads until it is reached or gone. Otherwise GF's plan is the
+-- only order (owner, 2026-12-07: a leg GF set by itself never lifts a step over the plan's first), and its first step
+-- is marked as travel when it is in another zone.
 local function continueOverworldTravel(rows,s)
  for _,row in ipairs(rows)do row.overworldTravel=nil end
  if not travelEnabled() then return end
  local current=s.position and s.position.mapID
- local region=regionFor(current)
- local preference=Q.PreferredContinent()
- local maxDetour=preference and preference==region and 3000 or 650
  local leg=Q.TravelLeg()
- -- With GF's plan leading its order is the only order: a leg GF set by itself never lifts a step over the plan's first
- -- (owner, 2026-12-07: a leg left on Arathi put The Hammer May Fall above Defending the Dead in Thunder Bluff and over
- -- the Stonetalon border). A step the player chose to travel to (an explicit leg) still leads.
- if Q.PlanLeads(s) and not (leg and leg.explicit) then
-  if leg then Q.ClearTravelLeg() end
-  local target=travelDestination(rows[1])
-  if target and current and target~=current then rows[1].overworldTravel=true end
-  return
- end
- if leg then
+ if leg and leg.explicit then
   local at
   for i,row in ipairs(rows)do
-   if travelDestination(row,leg.explicit and row.id==leg.stepID)==leg.mapID then
+   if travelDestination(row,row.id==leg.stepID)==leg.mapID then
     at=at or i
     if row.id==leg.stepID then at=i;break end
    end
   end
   if at then
    local row,first=rows[at],rows[1]
-   local reconsider=not leg.explicit and preference==region and regionFor(leg.mapID)~=region
-   if not reconsider then
-    leg.stepID=row.id
-    row.overworldTravel=true
-    if at>1 and not (first.starterTurnIn or first.urgentBags or first.localCampIntro or first.kind=='train' or first.professionChoice) then
-     table.remove(rows,at);table.insert(rows,1,row)
-    end
-    return
+   leg.stepID=row.id
+   row.overworldTravel=true
+   if at>1 and not (first.starterTurnIn or first.urgentBags or first.localCampIntro or first.kind=='train' or first.professionChoice) then
+    table.remove(rows,at);table.insert(rows,1,row)
    end
+   return
   end
   -- Loading and transport can briefly hide quest or map data.
   if not current or s.questLogAvailable==false then return end
-  Q.ClearTravelLeg()
  end
- local model=ns.NormalUI and ns.NormalUI.model
- if not current or continentMaps[current] or model and model.browsing then return end
+ if leg then Q.ClearTravelLeg() end
  local target=travelDestination(rows[1])
- if not region or not target or target==current then return end
- if regionFor(target)~=region then
-  for i,row in ipairs(rows)do
-   local nearby=travelDestination(row)
-    if nearby==current or nearby and regionFor(nearby)==region and row._questDistance and row._questDistance<=maxDetour then
-    table.remove(rows,i);table.insert(rows,1,row)
-    target=nearby
-    break
-   end
-  end
- end
- if target==current then return end
- E.db.questTravelLeg={mapID=target,stepID=rows[1].id}
- rows[1].overworldTravel=true
+ if target and current and target~=current then rows[1].overworldTravel=true end
 end
 
 local order=E.Order
 E.Order=function(rows,s)
  s=s or E.state or E.Snapshot()
- local out=order(rows,s,rankQuestWork)
+ local out=order(rows,s,markQuestRisk)
  continueOverworldTravel(out,s)
- local held=Q.held or E.db and E.db.questHeld;local heldRow,heldIndex
- for i,r in ipairs(out)do if r.id==held then heldRow,heldIndex=r,i;break end end
- local first=out[1];local service=first and(first.urgentBags or first.kind=='train'or first.professionChoice or first.kind=='farm')
- -- Keep the current objective only when both choices are comparable and
- -- close together. It must yield to a higher tier or a new local hub.
- -- While GF's plan leads, its order is the only order (it holds by itself, QuestPlan.lua): no second hold here. This hold
- -- is for Completionist off a ring (GF's world-wide order) until live-audit 17.
- local planLeads=Q.PlanLeads(s)
- if not planLeads and heldIndex and heldIndex>1 and not first.overworldTravel and not first.localCampIntro and first.questStep and first.kind=='objective'
-    and heldRow.questStep and heldRow.kind=='objective' and first._questRisk==heldRow._questRisk and first._questPriority==heldRow._questPriority
-    and first._questCluster==heldRow._questCluster
-    and first._questDistance and heldRow._questDistance and heldRow._questDistance<=first._questDistance+40 then
-  local between=E.Distance(first.destination,heldRow.destination)
-  if between and between<=clusterRange then table.remove(out,heldIndex);table.insert(out,1,heldRow)end
- end
- if not service then Q.held=out[1]and out[1].kind=='objective'and out[1].id or nil;if E.db then E.db.questHeld=Q.held end end
  return out
 end
 
@@ -6718,14 +6438,12 @@ function Q.Fresh()
  if travelEnabled() then Q.ClearTravelLeg() end
  local steps=ns.GroupedQuestSteps
  if steps and steps.ResetRoute then steps.ResetRoute() end
- local p=E.CurrentPosition();if E.db then if p then E.db.questAnchor=p.mapID end;E.db.questHeld=nil end;Q.held=nil
+ local p=E.CurrentPosition();if E.db and p then E.db.questAnchor=p.mapID end
  if ns.NormalUI then ns.NormalUI.Resync()else ns.ProfessionGuide.Refresh()end
 end
 local skip=ns.ProfessionGuide.Skip
 ns.ProfessionGuide.Skip=function(...)
  if travelEnabled() then Q.ClearTravelLeg() end
- Q.held=nil
- if E.db then E.db.questHeld=nil end
  return skip(...)
 end
 Q.Source='Bundled Forever quest catalog, QuestieDB location evidence and live quest log'
@@ -14430,14 +14148,9 @@ function prep.Status(value)
   phase=plan.phase,done=plan.done,total=plan.total,message=plan.message,availability=plan.availability,matches=not value or key(type(value)=='table' and value.name or value)==key(instance.name)}
 end
 local function canOffer()
- local g=goal()
- local finished=g and not g.paused and prep.planGoal==g and prep.plan and prep.plan.phase=='Complete'
- -- Dungeons are never recommended while GF's plan leads (Stage 1): only its level reminder. Preparing one stays the
- -- player's own choice in the Dungeons tab.
- local planner=ns.ForeverQuestPlanner;local planLeads=planner and planner.PlanLeads and planner.PlanLeads() or false
- return not planLeads and N.model and N.model.goals.Dungeons and (not g or finished) and not E.Call(IsInInstance)
-  and not (ns.FarmingPlanner and ns.FarmingPlanner.route)
-  and (N.model.view=='All' or N.model.view=='Questing' or N.model.view=='Dungeons')
+ -- Dungeons are never recommended: GF's plan always leads (Stage 1; live-audit 17), with only its level reminder.
+ -- Preparing one stays the player's own choice in the Dungeons tab. (The offer code left behind: live-audit 14.)
+ return false
 end
 function prep.VisibleOffer()if canOffer()then return prep.offer end end
 local function offerSignature(offer)

@@ -57,14 +57,6 @@ function R.HostMap(mapID)
     end
     return byCapital[mapID] or mapID
 end
--- The Completionist journey on a ring (ticket 09): GF's planner walks the ring of the zone the player stands in (gray
--- quests kept); like any ring it is left when it has no Petal for the player at their level (zone-rings 27); elsewhere
--- Completionist keeps its world-wide order.
-function R.Completionist(s)
-    s = s or E.state
-    local pos = type(s) == 'table' and s.position
-    return E.db ~= nil and E.db.journey == 'Completionist' and type(pos) == 'table' and R.Has(R.HostMap(pos.mapID))
-end
 local function yards(a, b)
     local p, q = P.World(a), P.World(b)
     if p and q and p[1] == q[1] then return math.sqrt((p[2] - q[2]) ^ 2 + (p[3] - q[3]) ^ 2) end
@@ -1539,6 +1531,119 @@ function R.InsideLine(b)
     return format('Plan: inside %s: %s.', d.name, table.concat(list.titles, '; '))
 end
 
+-- ---------------------------------------------------------------- Completionist (live-audit 17)
+-- The Completionist journey works the zone the player chose by going there (owner, 2026-12-11): the ring of the zone
+-- they stand in (a Capital, or a zone whose Petals another ring carries, counts as that ring), or of the Petal they are
+-- locked into while it is under way (zone-rings 26). Gray quests count. That ring leads while it has anything the
+-- player can take now (it has a block in the plan): the Band never pulls them to another ring, and nothing plans a
+-- return to a ring already left (no saved place, no finished lock). Off every ring the Band picks, as for Leveling.
+-- R.ZoneTarget: the ring map Completionist works now, or nil (Leveling, or off every ring).
+function R.ZoneTarget(s)
+    if not completionist() then return nil end
+    local lock = currentLock()
+    if lock and not lock.done then return lock.map end
+    local pos = type(s) == 'table' and s.position
+    local map = type(pos) == 'table' and R.HostMap(pos.mapID)
+    if map and R.Has(map) then return map end
+end
+-- For a plan from scratch (QuestPlan's P.Build): the index in `blocks` of the ring Completionist works; or nil and
+-- that ring's map when it has nothing the player can take now (Zone complete); nil, nil off every ring.
+function R.CompletionistRing(blocks, s)
+    local function find(map)
+        for i, b in ipairs(blocks or NONE) do
+            -- A ring's block before R.Explode (b.ring), or one of its Petals after it (b.ringData).
+            if (b.ring or b.ringData) and b.mapID == map and not b.bagRun then return i end
+        end
+    end
+    local target = R.ZoneTarget(s)
+    if not target then return nil, nil end
+    local i = find(target)
+    if i then return i end
+    -- Locked into a Petal with nothing left in it to take: the zone the player is in.
+    local pos = s.position
+    local here = R.HostMap(pos and pos.mapID)
+    if here ~= target and R.Has(here) then
+        i = find(here)
+        if i then return i end
+        target = here
+    end
+    return nil, target
+end
+-- Kept with the order held (QuestPlan's P.locked.zone): the ring Completionist works, and which of its quests the
+-- player's steps held when the order was made. nil on Leveling or off every ring.
+function R.ZoneMark(rows, s)
+    local target = R.ZoneTarget(s)
+    if not target then return nil end
+    local set, held = questSet(target) or NONE, {}
+    for _, row in ipairs(rows or NONE) do
+        if type(row.quest) == 'number' and set[row.quest] then held[row.quest] = true end
+    end
+    return {map = target, quests = held}
+end
+-- Stage 2 (QuestPlan's S2.decision): plan afresh for Completionist when the order held was made for another zone than
+-- the one they work now (the zone just entered leads), or when that zone has a quest of theirs it didn't have then
+-- (Zone complete, then a level-up opens one there). Never inside a dungeon: the order under way waits for them.
+function R.ZoneMoved(lock, rows, s)
+    local target = R.ZoneTarget(s)
+    if not target or R.Inside(s) then return false end
+    local mark = lock.zone
+    if not mark or mark.map ~= target then return true end
+    local set = questSet(target) or NONE
+    for _, row in ipairs(rows or NONE) do
+        if type(row.quest) == 'number' and set[row.quest] and not mark.quests[row.quest] then return true end
+    end
+    return false
+end
+-- The quests a ring opens above the player's level that they could take once there: how many open first, and at
+-- which level (the lowest one above theirs). Never the real-money quests; a Class trip's quests aren't the ring's.
+local function openLater(map, s)
+    local all = rings()
+    local ring = all and all[map]
+    local level, seen, count, at = tonumber(s.level) or 0, {}, 0, nil
+    local planner = ns.ForeverQuestPlanner
+    local function consider(q)
+        if type(q) ~= 'number' or seen[q] or NEVER[q] or R.ClassQuest(q) then return end
+        seen[q] = true
+        local f = questFacts(q)
+        local lv = f and tonumber(f.min_level)
+        if not lv or lv <= level or f.catalogOnly or f.notOnForever or s.completed and s.completed[q] then return end
+        -- Whether the character could take it at that level (faction, class, race, chain): Main.lua's Q.Eligible.
+        if planner and planner.Eligible then
+            local ok, yes = pcall(planner.Eligible, q, setmetatable({level = lv}, {__index = s}))
+            if not (ok and yes == true) then return end
+        end
+        if not at or lv < at then count, at = 1, lv elseif lv == at then count = count + 1 end
+    end
+    local function picks(work) for _, w in ipairs(work or NONE) do if w[2] == 'pickup' then consider(w[1]) end end end
+    for _, h in ipairs(type(ring) == 'table' and ring.hubs or NONE) do
+        for _, q in ipairs(h.pickup or NONE) do consider(q) end
+        picks(h.work)
+        for _, petal in ipairs(h.petals or NONE) do for _, st in ipairs(petal.stops or NONE) do picks(st.work) end end
+    end
+    return count, at
+end
+-- Zone complete: the Completionist's ring has nothing they can take now. A note row naming the Band's next ring (the
+-- first ring of the plan) as a suggestion, and how many quests open later there; nil while the ring has work.
+function R.ZoneNote(blocks, s)
+    if not completionist() then return nil end
+    local i, map = R.CompletionistRing(blocks, s)
+    if i or not map then return nil end
+    local all = rings()
+    local name = all[map].zone or 'This zone'
+    local nextName
+    for _, b in ipairs(blocks or NONE) do
+        if b.ringData and not b.bagRun and b.mapID ~= map then nextName = b.ringData.zone break end
+    end
+    local count, at = openLater(map, s)
+    local parts = {}
+    if count > 0 then parts[1] = format('%d %s at level %d.', count, count == 1 and 'quest opens' or 'quests open', at) end
+    parts[#parts + 1] = nextName and format('Next: %s? Go there, or to any zone you like: GF works the zone you are in.', nextName)
+        or 'Go to any zone you like: GF works the zone you are in.'
+    return {id = 'gf-plan:zone-complete', kind = 'information', category = 'Questing',
+        title = count > 0 and format('%s: done for now', name) or format('%s complete', name),
+        body = table.concat(parts, ' '), questStep = false, planZoneComplete = true}
+end
+
 -- ---------------------------------------------------------------- a ticked Holiday (holiday rings ticket 05)
 -- A Holiday the player ticked in GF's options (saved as holidays[name]) that is live (Main.lua's Q.SeasonalAvailable:
 -- the calendar, or live proof for the marked quests) and has a doable Stop on its ring (HolidayRings.lua, the player's
@@ -1590,8 +1695,8 @@ local function holidayLive(name)
 end
 -- Ticket 08: a holiday quest (Main.lua's Q.seasonalQuests) is a step only as one of the Holiday's own rows
 -- (row._holiday). Whatever else brought it (an NPC offering it, a zone loop, the quest log, a dungeon's steps, another
--- Leg or an unticked Holiday) leaves the step list. `all`: GF's plan doesn't lead (Completionist off a ring), so no Holiday runs and none stays.
-function R.DropHolidayQuests(out, all)
+-- Leg or an unticked Holiday) leaves the step list.
+function R.DropHolidayQuests(out)
     local Q = ns.ForeverQuestPlanner
     local holiday = Q and Q.seasonalQuests
     if not holiday then return end
@@ -1599,7 +1704,7 @@ function R.DropHolidayQuests(out, all)
     for i = 1, #out do
         local row = out[i]
         out[i] = nil
-        local stray = type(row) == 'table' and holiday[row.quest] and (all or not row._holiday)
+        local stray = type(row) == 'table' and holiday[row.quest] and not row._holiday
         if not stray then
             n = n + 1
             out[n] = row

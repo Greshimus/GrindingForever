@@ -937,8 +937,9 @@ function Steps.RouteGroups(rows, state)
 end
 function routeGroups(rows, state)
  local view = N.model and N.model.view
- if not state or not state.position or state.questLogAvailable == false or (view and view ~= 'All' and view ~= 'Questing')
-  or E.db and E.db.journey == 'Completionist' and not (ns.RingPlan and ns.RingPlan.Completionist(state)) then return rows end
+ if not state or not state.position or state.questLogAvailable == false or (view and view ~= 'All' and view ~= 'Questing') then
+  return rows
+ end
  -- A ticked Holiday under way (RingPlan.lua, holiday rings ticket 05): its card, ahead of the ring's.
  local holiday = ns.RingPlan and ns.RingPlan.HolidayCard and ns.RingPlan.HolidayCard()
  if holiday then

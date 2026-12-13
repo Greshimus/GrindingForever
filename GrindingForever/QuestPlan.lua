@@ -45,11 +45,6 @@ for _, span in ipairs(NOT_ON_FOREVER) do
 end
 
 local function num(v) if public(v) and type(v) == 'number' then return v end end
--- Leveling, and Completionist in a zone with a Zone ring (ticket zone-rings 09, RingPlan.lua R.Completionist); elsewhere
--- Completionist mode keeps its own world-wide order.
-local function enabled(s)
-    return not (E.db and E.db.journey == 'Completionist' and not (ns.RingPlan and ns.RingPlan.Completionist(s)))
-end
 local function dismissed(id)
     if E.db and E.db.manual and E.db.manual[id] then return true end
     local untilTime = E.StepDeferredUntil and E.StepDeferredUntil(id)
@@ -1325,10 +1320,10 @@ local function questTitle(id, row)
 end
 -- A quest window opened (GF_OPT_IN in Main.lua): true for a quest that no longer helps leveling, which auto-accept
 -- leaves to the player. GF says nothing about it (owner, 2026-12-04): WoW already shows it gray in the giver's list and
--- the quest log. Completionist mode (planner off) accepts every quest; Critical quests never count as obsolete.
+-- the quest log. Completionist accepts every quest; Critical quests never count as obsolete.
 function P.SkipAutoAccept(id)
     local s = E.state
-    if not (enabled() and num(id) and type(s) == 'table' and questFacts(id)) or E.db.journey == 'Completionist' then return false end
+    if not (num(id) and type(s) == 'table' and questFacts(id)) or E.db.journey == 'Completionist' then return false end
     local live = s.quests and s.quests[id]
     if type(live) == 'table' and (live.inLog == true or live.inLog == 1) then return false end
     return P.Obsolete(id, s, P.IsGray(id, s), P.Pace(s)) ~= nil
@@ -1337,7 +1332,7 @@ end
 -- Quests the plan set aside get no note (owner, 2026-12-04); the Completionist list still names them.
 function P.LogStatus(id)
     id = num(id)
-    if not (id and enabled()) then return nil end
+    if not id then return nil end
     for name, list in pairs(P.awaiting or EMPTY) do
         if list.seen[id] then return format('Waits for your %s run.', name) end
     end
@@ -1552,7 +1547,7 @@ function P.SyncWatches(plan, s)
     local skip = type(E.db.planUnwatched) == 'table' and E.db.planUnwatched or {}
     E.db.planWatched, E.db.planUnwatched = mine, skip
     local want, count = {}, 0
-    if enabled() and not E.db.planWatchOff then
+    if not E.db.planWatchOff then
         local b = plan and plan.blocks and plan.blocks[1]
         for _, st in ipairs(b and b.route or {}) do
             local q = st.row.quest
@@ -1978,20 +1973,20 @@ function P.Build(rows, s, pace, bags)
     -- ring the player is on leads (the Petal lock, zone-rings 26; else the zone-rings 24 finder): after a reload or a
     -- Hub return it keeps going until a leave condition lets it go. Else the trip under way keeps going. Else the
     -- Band picks the next ring: a Branch held, the nearest ring with quests at their level, the first in questing order.
-    local first = ns.RingPlan and ns.RingPlan.Current(blocks, s)
-    if not first and committed then
+    -- Completionist (live-audit 17): the ring of the zone the player is in, or of the Petal locked into, leads while it
+    -- has anything they can take; with nothing there (Zone complete) or off every ring, the Band picks. No saved place
+    -- or finished lock brings them back to a ring already left.
+    local first, zoneDone
+    if E.db and E.db.journey == 'Completionist' then
+        if ns.RingPlan then first, zoneDone = ns.RingPlan.CompletionistRing(blocks, s) end
+    else
+        first = ns.RingPlan and ns.RingPlan.Current(blocks, s)
+    end
+    if not first and not zoneDone and committed then
         for i, b in ipairs(blocks) do if b.mapID == committed then first = i break end end
     end
     first = first or ns.RingPlan and ns.RingPlan.Next(blocks, s, start, speed, faction)
     if first then table.insert(blocks, 1, table.remove(blocks, first)) end
-    -- Completionist: the ring of the zone the player is in goes first (ticket zone-rings 09), while it has a Petal for
-    -- them, like any ring (zone-rings 27); nothing else outscores it.
-    local hereRing = here and ns.RingPlan and ns.RingPlan.HostMap(here) or here
-    if hereRing and E.db and E.db.journey == 'Completionist' then
-        for i, b in ipairs(blocks) do
-            if b.ring and b.mapID == hereRing then table.insert(blocks, 1, table.remove(blocks, i)) break end
-        end
-    end
     -- The dungeon trips go first (ticket zone-rings 08).
     if ns.RingPlan then ns.RingPlan.CriticalFirst(blocks) end
     -- The bag trip goes first; the other trips follow from where it ends.
@@ -2253,11 +2248,11 @@ local function markTrips(out, plan, afterRows)
     P.trips = {gen = tripGen, now, tripLine('Then', blocks[2]), laterLine(blocks)}
 end
 -- The group of each step shown (1 Now, 2 Then, 3 Later) and the heading lines, or nil when the list isn't the plan's
--- (Completionist off a ring, the Gathering or Crafting view, a farming circuit). Steps GF builds after the plan (a group of nearby
+-- (the Gathering or Crafting view, a farming circuit). Steps GF builds after the plan (a group of nearby
 -- objectives, a route card) take the group of the step before them.
 -- Bag spaces the ready hand-ins in the list free while the bags are nearly full (Main.lua's bag warning sends you to a
 -- vendor only when they don't free enough).
-function P.BagFrees() return enabled() and P.bagFrees or nil end
+function P.BagFrees() return P.bagFrees end
 function P.TripGroups(visible, view)
     local trips = P.trips
     if not trips or type(visible) ~= 'table' or view ~= nil and view ~= 'All' and view ~= 'Questing' then return nil end
@@ -2475,6 +2470,9 @@ function S2.decision(rows, s, bags, elsewhere)
     local holiday = ns.RingPlan and ns.RingPlan.HolidayTurn(lock, rows)
     if holiday then return holiday end
     if elsewhere then return 'elsewhere' end
+    -- Completionist in another zone than the one the order held was made for, or with new work in theirs: plan afresh
+    -- so that zone's ring leads (live-audit 17).
+    if ns.RingPlan and ns.RingPlan.ZoneMoved(lock, rows, s) then return 'zone' end
     -- On a Zone ring the order is planned afresh only back at a Hub (RingPlan.lua, the Hub rules).
     local ring = ns.RingPlan and ns.RingPlan.Decide(lock, rows, s)
     if ring ~= nil then return ring or nil end
@@ -2611,7 +2609,7 @@ end
 function P.Apply(out, s)
     P.trips, P.bagFrees, P.recipesNearby = nil, nil, nil
     s = s or E.state
-    if not enabled(s) or type(out) ~= 'table' then return out end
+    if type(out) ~= 'table' then return out end
     if type(s) ~= 'table' then return out end
     P.flightState = s
     if not P.offersMerged and E.db then P.MergeOffers() end
@@ -2697,7 +2695,8 @@ function P.Apply(out, s)
                 else plan.pointBack = {zone = zoneName(s.position), to = plan.blocks[1] and plan.blocks[1].zone} end
             end
         end
-        P.locked = {plan = plan, bagsLow = bags and bags.low or false, clears = P.clears or 0, ring = ns.RingPlan and ns.RingPlan.Lock(plan, rows, s)}
+        P.locked = {plan = plan, bagsLow = bags and bags.low or false, clears = P.clears or 0, ring = ns.RingPlan and ns.RingPlan.Lock(plan, rows, s),
+            zone = ns.RingPlan and ns.RingPlan.ZoneMark(rows, s)}
         P.cache = {sig = sig, plan = plan}
     end
     P.last = plan
@@ -2752,6 +2751,12 @@ function P.Apply(out, s)
     for i, row in ipairs(insideSteps or EMPTY) do table.insert(out, i, row) end
     local at = 1
     while out[at] and (out[at].insideStep or out[at].urgentBags or out[at].kind == 'train' or out[at].trainingRequired) do at = at + 1 end
+    -- Zone complete (Completionist, live-audit 17): the note leads, naming the Band's next ring as a suggestion.
+    local zoneNote = ns.RingPlan and ns.RingPlan.ZoneNote(plan.blocks, s)
+    if zoneNote and not dismissed(zoneNote.id) then
+        table.insert(out, at, zoneNote)
+        at = at + 1
+    end
     local rider = riderRow(s, pace)
     if rider then
         table.insert(out, at, rider)
@@ -2843,15 +2848,14 @@ function P.Apply(out, s)
 end
 
 local baseOrder = E.Order
--- Holiday quests stay only on a ticked Holiday's ring, whatever path the list took (holiday rings ticket 08): the plan
--- not leading, a dungeon's steps put back after the Holiday's rows, or the paused plan after an error.
-local function holidayRingOnly(list, all)
-    if ns.RingPlan and ns.RingPlan.DropHolidayQuests then ns.RingPlan.DropHolidayQuests(list, all) end
+-- Holiday quests stay only on a ticked Holiday's ring, whatever path the list took (holiday rings ticket 08): a
+-- dungeon's steps put back after the Holiday's rows, or the paused plan after an error.
+local function holidayRingOnly(list)
+    if ns.RingPlan and ns.RingPlan.DropHolidayQuests then ns.RingPlan.DropHolidayQuests(list) end
     return list
 end
 E.Order = function(rows, s, ...)
     local out = baseOrder(rows, s, ...)
-    if not enabled(s or E.state) then P.trips, P.lastGood, P.paused = nil, nil, nil return holidayRingOnly(out, true) end
     -- P.Apply changes the list in place; on an error the plan is paused (live-audit 16), never the usual order.
     local eligible = {}
     for i, row in ipairs(out) do eligible[i] = row end
@@ -3293,7 +3297,6 @@ function P.ReportSections()
         if page ~= false then sec.lines[#sec.lines + 1] = page or line end
     end
     local s, plan = E.state, P.last
-    if not enabled() then say('The plan', 'Completionist: GF plans trips in a zone with a Zone ring. Here GF uses its world-wide order.') return sections end
     if not plan or type(s) ~= 'table' then
         say('The plan', 'No plan yet. Open the Grinding Forever window once, then try again.')
         if P.paused then say('Notes', P.PausedNote()) end

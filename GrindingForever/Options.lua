@@ -140,7 +140,7 @@ local function build()
     category = Settings.RegisterVerticalLayoutCategory(TITLE)
 
     O.Section('Guide')
-    O.Choice('journey', 'Journey', 'Leveling: the quests and steps that level you fastest. Completionist: every quest, in GF\'s own world-wide order.',
+    O.Choice('journey', 'Journey', 'Leveling: the quests and steps that level you fastest. Completionist: every quest in the zone you are in, gray ones too; then GF suggests the next zone.',
         {{'Leveling', 'Leveling'}, {'Completionist', 'Completionist'}},
         function() return saved('journey', 'Completionist')() and 'Completionist' or 'Leveling' end, panelChoice('journey', 'journeySwitch'))
     O.Choice('pace', 'Pace', 'Grinding: as fast as possible. Relaxed: gentler steps, with more time for fishing and gathering.',

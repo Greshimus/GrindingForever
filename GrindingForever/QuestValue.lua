@@ -2,8 +2,8 @@
 -- Owner decisions: gear beats XP; then big XP, profession gains and gold.
 -- Reward lists come from QuestRewardData.lua (open, credited sources). Item names, levels,
 -- slots and stats are read live from the game client, so nothing here guesses item stats.
--- GF's step order gets a bounded bonus for valuable quests (never above urgent steps),
--- and the step shows why. "/gfp value" lists what GF values most right now.
+-- GF's plan orders the steps by Band, Ring and Petal; the value feeds rewards, gear and the
+-- plan's trip values, never a step's place (live-audit 09 and 17). "/gfp value" lists what GF values most right now.
 local _, ns = ...
 local E = ns.Forever
 local V = {}
@@ -836,46 +836,6 @@ function V.Score(quest, s)
     if not waiting then cache[key] = result end
     return result
 end
-
--- Step order: a bounded bonus for quest steps below the urgent tiers (1100+ stays untouched). With GF's plan leading
--- the ring alone orders the steps: no bonus and no reason line (live-audit 09; V.Score still feeds rewards and gear).
-local basePriority = E.Priority
-if type(basePriority) == 'function' then
-    E.Priority = function(row, s, ...)
-        local value = basePriority(row, s, ...)
-        local planner = ns.ForeverQuestPlanner
-        if planner and planner.PlanLeads and planner.PlanLeads(s or E.state) then return value end
-        if type(value) == 'number' and value < 1100 and type(row) == 'table' and type(row.quest) == 'number' then
-            local ok, qv = pcall(V.Score, row.quest, s or E.state)
-            if ok and type(qv) == 'table' and qv.bonus > 0 then
-                value = math.min(1099, value + qv.bonus)
-                row.questValue = qv
-                local reason = qv.reason
-                if reason then
-                    local current = row.recommendationReason
-                    if type(current) ~= 'string' then
-                        row.recommendationReason = reason
-                    elseif not current:find(reason, 1, true) then
-                        row.recommendationReason = current .. '\n' .. reason
-                    end
-                end
-            end
-        end
-        return value
-    end
-end
-
--- Quest hubs: valuable quests make a hub worth the trip (called from Q.FindNearbyQuestHub).
-local planner = ns.ForeverQuestPlanner
-function V.HubBonus(members, s)
-    local total = 0
-    for id in pairs(members or {}) do
-        local ok, qv = pcall(V.Score, id, s)
-        if ok and type(qv) == 'table' then total = total + math.min(1.5, qv.total) end
-    end
-    return math.min(1000, math.floor(total * 500 + 0.5))
-end
-if planner then planner.HubValueBonus = V.HubBonus end
 
 -- Quest rewards in the game's quest window (owner, 2026-12-02): GF's green arrow and the gain on every reward that
 -- is an upgrade, and the stat changes in the reward's tooltip. No note under the window (owner, 2026-12-04: the
