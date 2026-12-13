@@ -3156,11 +3156,14 @@ function N.Refresh(skipTick)
  local visible=session:Visible();session:Reconcile(visible);N.visible=visible;N.step=session.index or 0
  local selected=1
  for i,s in ipairs(visible) do if s.id==session.index then selected=i end end
- local count=N.rowCount or 8
+ -- The list follows the selected step only when it changes (live-audit 21): a redraw keeps the player's scroll.
+ local count=math.max(1,N.displayedRowCount or N.rowCount or 8)
  N.rowStart=math.max(1,math.min(N.rowStart or 1,math.max(1,#visible-count+1)))
- if selected<N.rowStart then N.rowStart=selected elseif selected>=N.rowStart+count then N.rowStart=selected-count+1 end
  local shown=N.LayoutStepRows(visible,N.rowStart)
- if N.mode=="normal"and selected>=N.rowStart+shown and shown>0 then N.rowStart=selected;N.LayoutStepRows(visible,N.rowStart)end
+ if session.index~=N.followedStep and shown>0 then
+  if selected<N.rowStart or selected>=N.rowStart+shown then N.rowStart=selected;N.LayoutStepRows(visible,N.rowStart)end
+  N.followedStep=session.index
+ end
  local nextNode=visible[selected+1]
  root.compactNextID=nextNode and nextNode.id;root.compactNextHit:EnableMouse(nextNode~=nil)
  root.compactNext:SetText(nextNode and("Next: "..liveObjective(nextNode).title)or "No next step in this view")
@@ -3512,7 +3515,7 @@ function N.Resync(background)
   local workflow=ns.WindowWorkflow
   if workflow then workflow.selection='step' end
  end
- N.rowStart=1
+ N.rowStart=1;N.followedStep=nil
  N.Refresh()
 end
 local function chooseStep(row,id)
@@ -3549,17 +3552,17 @@ function N.SelectStep(id)
  return true
 end
 function N.SetView(value)
- N.view=(value-1)%#viewNames+1;session:SetView(viewNames[N.view]);N.rowStart=1;activate();N.Refresh()
+ N.view=(value-1)%#viewNames+1;session:SetView(viewNames[N.view]);N.rowStart=1;N.followedStep=nil;activate();N.Refresh()
 end
 function N.SetGoal(name,value)
- session:SetGoal(name,value);N.goals=session.goals;N.rowStart=1;activate();N.Refresh()
+ session:SetGoal(name,value);N.goals=session.goals;N.rowStart=1;N.followedStep=nil;activate();N.Refresh()
 end
 function N.RecoverQuestWindow()
  N.dimensions=nil;layout();centerRoot();defaultArrowPosition()
 end
 function N.Reset()
  N.dimensions=nil;layout()
- session=GuideView.New();N.model=session;N.goals=session.goals;N.view=1;N.rowStart=1
+ session=GuideView.New();N.model=session;N.goals=session.goals;N.view=1;N.rowStart=1;N.followedStep=nil
  for i,name in ipairs({"Questing","Dungeons","Gathering","Crafting"}) do root.playOptions[i]:SetCheckedVisual(N.goals[name]) end
  centerRoot();defaultArrowPosition()
  if ns.db then ns.db.normalFramePoint=nil;ns.db.normalArrowPoint=nil;ns.db.normalFrameSize=nil end
