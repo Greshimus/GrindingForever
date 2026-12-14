@@ -1,21 +1,21 @@
 -- Worth buying list, Auction list and the products to keep (crafting plan ticket 08, owner 2026-12-08).
--- * Worth buying (shown only while the Auction House is open): Vendor flips under "Turns a profit", then reagents
---   for recipes that make something really useful. A Vendor flip (vendor-flips 02, owner 2026-12-12; GLOSSARY.md):
---   a raw flip is any item listed (last "Scan auction house" read) with a buyout strictly under what a vendor pays
---   for the stack, greys too, bids never, no cut or deposit; one row per item, its listings' gains added up, gone
---   once its search shows none under the vendor price. A crafted flip is a known recipe whose missing reagents cost
---   no more than a vendor pays for the craft when it still gives a skill-up ("breaks even + skill-up"), at least 1c
---   less otherwise; a loss never. Raw and crafted flips sort together, the biggest gain in coin first. GF never buys.
---   Useful reagents: a gear upgrade first, a bag bigger than one worn, then
---   leveling consumables up to about 2 levels' worth from the best recipe known: stat buffs (food, potions and
---   weapon oils whose Use line gives a stat, health, HP5, a resistance or a Protection potion's absorb; no oils for
---   warriors and rogues, ticket 22), healing and mana potions, bandages only for a class that can't heal itself; no armor
---   kits or weapon stones (ticket 19, owner 2026-12-10). Never for skill-ups alone. A crafted flip's cost is what
---   buying its missing reagents costs now (ticket 18, owner 2026-12-10): what the bags and bank hold costs
---   nothing, vendor goods at the vendor, the rest at an auction price seen in the last 14 days; the product's auction
---   price never counts, an unknown price never counts. One row per auction house reagent, its crafts beneath it.
---   On the Leveling journey only crafts that still give skill-ups count as a profit; Completionist counts every
---   craft (ticket 21). Useful rows are the same on both.
+-- * Worth buying (shown only while the Auction House is open): only sales that turn a profit, the Vendor flips
+--   (crafting-plan 26, owner 2026-12-14: "just point me to any sale that will result in turning a profit"). A Vendor
+--   flip (vendor-flips 02, owner 2026-12-12; GLOSSARY.md): a raw flip is a listing (last "Scan auction house" read)
+--   whose buyout is strictly under what a vendor pays for its stack, any item, greys too, bids never, no cut or
+--   deposit. One row per listing, so each gain is seen on its own (crafting-plan 26 reverses vendor-flips 02's one
+--   row per item); each listing is priced as the very item listed, by its own link (a random-suffix sword), else by
+--   its item number. A row drops off once its search shows none under the vendor price, or only dearer ones (it was
+--   bought). A crafted flip is a known recipe whose missing reagents cost no more than a vendor pays for the craft
+--   when it still gives a skill-up ("breaks even + skill-up"), at least 1c less otherwise; a loss never. Raw and
+--   crafted flips sort together, the biggest gain in coin first. GF never buys. A crafted flip's cost is what buying
+--   its missing reagents costs now (ticket 18, owner 2026-12-10): what the bags and bank hold costs nothing, vendor
+--   goods at the vendor, the rest at an auction price seen in the last 14 days; the product's auction price never
+--   counts, an unknown price never counts. One row per auction house reagent, its crafts beneath it. On the Leveling
+--   journey only crafts that still give skill-ups count as a profit; Completionist counts every craft (ticket 21).
+--   "Useful to you" (gear upgrades, bags, leveling consumables; crafting-plan 19, 22, 23) is OFF by the owner's
+--   choice, not forgotten (crafting-plan 26: "nix the useful to me functionality for now"). Its last code is in the
+--   repo at 94140f8 (CraftingMarket.lua) should the owner want it back.
 -- * Products: crafted items in the bags are kept (upgrades, bags for a free slot, about 2 levels' worth of
 --   consumables, best first) or go on the Hub's sell errand, or on the Auction list when the auction price less the
 --   cut beats the vendor by at least 10% (a thinner gain isn't worth the deposit and the wait; ticket 14) and the
@@ -39,25 +39,6 @@ local KIND_WORD = {food = 'food', bandage = 'bandages', healpotion = 'potions', 
 -- Classes that heal themselves: bandages are pointless to them (owner, 2026-12-10; ticket 19). They buy none, and
 -- the ones in their bags are sold.
 local SELF_HEAL = {DRUID = true, PALADIN = true, SHAMAN = true, PRIEST = true}
--- "Useful to me boils down to statistical buffs" (owner, ticket 19): a food or other potion is suggested only when
--- its Use line (state.useText, the game's tooltip) gives a stat. Health counts, "even if it's HP5", and so do
--- resistances and weapon oils (owner, 2026-12-11); a food's "Restores 552 health over 21 sec" is healing, not a
--- buff. No line read yet: not a stat buff.
-local STAT_WORDS = {'strength', 'agility', 'stamina', 'intellect', 'spirit', 'armor', 'attack power', 'spell damage',
-    'damage done', 'healing done', 'critical', 'mana per 5', 'maximum health', 'health every 5',
-    'health per 5', 'resistance'}
--- Wordings that need a pattern: a mana oil's "restores 8 mana to the caster every 5 seconds", and a Protection
--- potion's "Absorbs 675 to 1125 fire damage" (owner, 2026-12-12: "yes prot pots"; ticket 22).
-local STAT_PATTERNS = {'mana[%a ]* every 5', 'absorbs [%d,]+ to [%d,]+ %a+ damage', 'absorbs [%d,]+ %a+ damage'}
-local STAT_BUFF_KIND = {food = true, potion = true, oil = true}
-local function statBuff(state, item)
-    local text = state.useText and state.useText(item)
-    if type(text) ~= 'string' then return false end
-    text = text:lower()
-    for _, word in ipairs(STAT_WORDS) do if text:find(word, 1, true) then return true end end
-    for _, pattern in ipairs(STAT_PATTERNS) do if text:find(pattern) then return true end end
-    return false
-end
 -- Healing and mana potions (Alchemy and Forever's First Aid potions), with their required levels (classic item
 -- facts; the healing ones match the client data in ProfessionPathFacts). Known even before the game loads the item,
 -- so the best potion for the character's level never waits on it (ticket 23).
@@ -190,23 +171,17 @@ function M.Kind(state, item, profession)
     end
     return nil
 end
--- GF's own facts for when the game hasn't loaded an item yet (ticket 23: a Healing Potion never seen read as level 0,
--- so Lesser won): a product's required level from the path facts (food, bandages, Forever's First Aid potions), and
--- the skill a recipe is learned at from the trainer facts.
-local factLevel, factSkill
+-- GF's own facts for when the game hasn't loaded an item yet (ticket 23: a Healing Potion never seen read as level 0):
+-- a product's required level from the path facts (food, bandages, Forever's First Aid potions).
+local factLevel
 local function readFacts()
     if factLevel then return end
-    factLevel, factSkill = {}, {}
+    factLevel = {}
     for item, lv in pairs(HEAL_MANA) do factLevel[item] = lv end
-    local F = ns.ProfessionPathFacts or NONE
-    for _, p in pairs(F.Pace or NONE) do
+    for _, p in pairs((ns.ProfessionPathFacts or NONE).Pace or NONE) do
         for _, row in ipairs(p.products or NONE) do
             if num(row[2]) and num(row[3]) then factLevel[row[2]] = row[3] end
-            if num(row[1]) and num(row[4]) then factSkill[row[1]] = row[4] end
         end
-    end
-    for id, t in pairs(F.Teach or NONE) do
-        if type(t) == 'table' and num(t[3]) and not factSkill[id] then factSkill[id] = t[3] end
     end
 end
 -- An item's required level: the game's, else GF's facts, else nil (not known).
@@ -218,15 +193,6 @@ local function knownLevel(state, item)
     return factLevel[item]
 end
 local function minLevel(state, item) return knownLevel(state, item) or 0 end
--- The skill a recipe is learned at: GF's trainer facts, else its orange band in GF's colour data, 0 when unknown.
-local function recipeSkill(r)
-    readFacts()
-    local sk = num(factSkill[r.id])
-    if sk then return sk end
-    local P = ns.ProfessionProgression
-    local bands = P and P.Thresholds and P.Thresholds(r)
-    return type(bands) == 'table' and num(bands.orange) or 0
-end
 local function target(state, kind)
     if kind == 'ammo' and state.class ~= 'HUNTER' then return 0 end
     if kind == 'bandage' and SELF_HEAL[state.class] then return 0 end
@@ -243,14 +209,6 @@ end
 local function usable(state, item, kind, level)
     return classCan(state, item, kind) and minLevel(state, item) <= level
 end
--- What Worth buying keeps a stock of: usable, and food or other potions only when they give a stat (ticket 19).
-local function worthStocking(state, item, kind, level)
-    return usable(state, item, kind, level) and (not STAT_BUFF_KIND[kind] or statBuff(state, item))
-end
--- Healing and mana potions share a kind and a keep of 6 but are stocked apart: a caster wants both (ticket 19 Q1).
-local function shelf(kind, item)
-    return kind == 'healpotion' and MANA[item] and 'manapotion' or kind
-end
 -- Upgrade check: state.upgrade(item) returns false/nil, true, or the gain as a fraction (0.18 = +18%).
 local function upgrade(state, item)
     local u = state.upgrade and state.upgrade(item)
@@ -258,14 +216,7 @@ local function upgrade(state, item)
     return false
 end
 -- Equipped ordinary bag slots: state.bagSlots = {size, ...} for the four bag slots (0 = empty; a special bag counts
--- as huge so it is never replaced). How many slots a bag of `size` would improve, after the bags already counted.
-local function slotsBeaten(state, size, taken)
-    local n = 0
-    for i, s in ipairs(state.bagSlots or NONE) do
-        if not taken[i] and (num(s) or 0) < size then n = n + 1 end
-    end
-    return n
-end
+-- as huge so it is never replaced). Takes the smallest slot a bag of `size` improves, after the bags already counted.
 local function takeSlot(state, size, taken)
     local best, bestSize
     for i, s in ipairs(state.bagSlots or NONE) do
@@ -379,22 +330,17 @@ end
 -- A leveling player won't stop to make crafts that teach nothing, so on Leveling "Turns a profit" keeps only crafts
 -- that still give skill-ups, by the colour the profession plan uses; no colour known counts as none (ticket 21, owner).
 local SKILL_UP = {orange = true, yellow = true, green = true}
--- Is candidate a ({r, level, skill}) a better recipe for a shelf than b? The highest required level, then the most
--- skill to learn (bandages have no required level: Heavy Wool before Linen), then the cheapest. A required level
--- nobody knows yet never decides: the skill does (ticket 23).
-local function beats(a, b, cost)
-    if a.level and b.level and a.level ~= b.level then return a.level > b.level end
-    if a.skill ~= b.skill then return a.skill > b.skill end
-    return (cost(a.r) or math.huge) < (cost(b.r) or math.huge)
-end
 local function completionist(state) return state.journey == 'Completionist' end
 local function givesSkillUp(standing, state, r)
     local s = standing(r, state)
     return type(s) == 'table' and SKILL_UP[s.kind] == true
 end
 -- Raw vendor flips (vendor-flips 02, owner 2026-12-12) from the last auction read's buyout listings (state.listings
--- {{item, count, buyout}}; nil before a read and while GF steps aside for Auctionator or TSM). No cut or deposit:
--- nothing is posted, the vendor buys it. One entry per item, its listings' gains added up.
+-- {{item, count, buyout, link}}; nil before a read and while GF steps aside for Auctionator or TSM). No cut or
+-- deposit: nothing is posted, the vendor buys it. One entry per listing (crafting-plan 26).
+-- What a vendor pays: the listing's own link first, as the game prices the very item listed (crafting-plan 26: GF
+-- read 13s 77c for an Edged Bastard Sword by its item number, where the owner's vendor pays 13s 75c), else the item
+-- number when there is no link or the game has no price for it.
 -- The read's listings never change once it is done, but the panel redraws every second something changes: the
 -- entries are worked out once per read, not once per redraw.
 local flipCache = setmetatable({}, {__mode = 'k'})
@@ -402,56 +348,43 @@ local function flipsOfRead(state)
     local listings = state.listings
     local cached = flipCache[listings]
     if cached then return cached end
-    local out, byItem, vendorOf = {}, {}, {}
+    local out, vendorOf = {}, {}
+    local function vendorUnit(key)
+        if vendorOf[key] == nil then vendorOf[key] = vendorSell(state, key) or false end
+        return vendorOf[key] or nil
+    end
     for _, l in ipairs(listings) do
         local item, count, buyout = num(l.item), num(l.count), num(l.buyout)
         if item and count and buyout and buyout > 0 then
-            if vendorOf[item] == nil then vendorOf[item] = vendorSell(state, item) or false end
-            local vendorUnit = vendorOf[item]
-            if vendorUnit and buyout < vendorUnit * count then
-                local e = byItem[item]
-                if not e then
-                    e = {reason = 'flip', item = item, vendorUnit = vendorUnit, count = 0, cost = 0, value = 0, gain = 0}
-                    byItem[item] = e
-                    out[#out + 1] = e
-                end
-                e.count, e.cost, e.value = e.count + count, e.cost + buyout, e.value + vendorUnit * count
-                e.gain = e.value - e.cost
+            local unit = type(l.link) == 'string' and vendorUnit(l.link) or vendorUnit(item)
+            if unit and buyout < unit * count then
+                out[#out + 1] = {reason = 'flip', item = item, link = l.link, vendorUnit = unit, count = count,
+                    cost = buyout, value = unit * count, gain = unit * count - buyout}
             end
         end
     end
     flipCache[listings] = out
     return out
 end
--- Clicking a row searches the item; GF never buys (the player does, with the auction house's own button). Once that
--- search shows no listing under the vendor price the row drops off. state.searched(item): the lowest unit price the
--- latest search since the read showed, false for none, nil when not searched.
+-- Clicking a row searches the item; GF never buys (the player does, with the auction house's own button).
+-- state.searched(item): the lowest unit price the latest search since the read showed, false for none, nil when not
+-- searched. A row drops off once that search shows none under the vendor price, or starts above the row's own price
+-- (that listing was bought).
 local function rawFlips(state)
     if type(state.listings) ~= 'table' then return {} end
     local out = {}
     for _, e in ipairs(flipsOfRead(state)) do
         local low = state.searched and state.searched(e.item)
-        if low == nil or (low and low < e.vendorUnit) then out[#out + 1] = e end
+        if low == nil or (low and low < e.vendorUnit and low <= ceil(e.cost / e.count)) then out[#out + 1] = e end
     end
     return out
 end
--- Entries, profit first (biggest profit first), then useful ones (upgrades, bags, consumables): one per reagent the
--- auction house sells, with how many to buy. Recipes come from state.recipes {id, product, output, reagents,
--- profession}; vendor reagents are counted in the cost but not listed.
+-- Entries that turn a profit, the biggest gain first: crafted flips (one per reagent the auction house sells, its
+-- crafts beneath it) and raw flips (one per listing). Recipes come from state.recipes {id, product, output,
+-- reagents, profession}; vendor reagents are counted in the cost but not listed.
 function M.WorthBuying(state)
-    local profit, useful = {}, {}
+    local profit = {}
     if type(state) ~= 'table' then return {} end
-    local bags, level = state.bags or NONE, num(state.level) or 1
-    local function cost(r)
-        local total, ah = 0, {}
-        for item, n in pairs(r.reagents or NONE) do
-            local unit, vendor = unitCost(state, item)
-            if not vendor then ah[#ah + 1] = item end
-            if not unit then total = nil elseif total then total = total + unit * n end
-        end
-        sort(ah)
-        return total, ah
-    end
     local recipes = {}
     for _, r in ipairs(state.recipes or NONE) do
         if r.product and type(r.reagents) == 'table' and next(r.reagents) then recipes[#recipes + 1] = r end
@@ -505,73 +438,14 @@ function M.WorthBuying(state)
     end
     -- Raw and crafted flips together under "Turns a profit", the biggest gain in coin first.
     for _, e in ipairs(rawFlips(state)) do profit[#profit + 1] = e end
+    -- Ties: one item's rows together, a raw flip before a crafted one, then the cheaper listing first.
     sort(profit, function(a, b)
         if a.gain ~= b.gain then return a.gain > b.gain end
         if a.item ~= b.item then return a.item < b.item end
-        return a.reason == 'flip' and b.reason ~= 'flip'
+        if a.reason ~= b.reason then return a.reason == 'flip' end
+        return (a.cost or 0) < (b.cost or 0)
     end)
-    -- Useful: how many crafts each recipe is worth, then the reagents beyond what the bags and bank hold.
-    local function addUseful(r, crafts, why, extra)
-        if crafts <= 0 then return end
-        local _, ah = cost(r)
-        for _, item in ipairs(ah) do
-            local need = crafts * (r.reagents[item] or 0) - owned(state, item)
-            if need > 0 then
-                local e = {reason = why, item = item, count = need, price = M.AuctionPrice(state, item), recipe = r.id,
-                    product = r.product, crafts = crafts}
-                for k, v in pairs(extra or NONE) do e[k] = v end
-                useful[#useful + 1] = e
-            end
-        end
-    end
-    local makers = producers(state)
-    local taken = {}
-    for item in pairs(bags) do
-        if M.BAGS[item] then for _ = 1, num(bags[item]) or 0 do takeSlot(state, M.BAGS[item], taken) end end
-    end
-    local best = {}
-    for _, r in ipairs(recipes) do
-        local profession = r.profession or (makers[r.product] ~= true and makers[r.product]) or nil
-        local kind = M.Kind(state, r.product, profession)
-        if kind == 'gear' then
-            local yes, gain = upgrade(state, r.product)
-            if yes and (num(bags[r.product]) or 0) == 0 and minLevel(state, r.product) <= level then
-                addUseful(r, 1, 'upgrade', {gain = gain})
-            end
-        elseif kind == 'bag' then
-            local free = slotsBeaten(state, M.BAGS[r.product], taken)
-            if free > 0 then addUseful(r, free, 'bag', {free = free}) end
-        elseif kind and worthStocking(state, r.product, kind, level) then
-            -- The best known recipe for the character's level (beats, above).
-            local key = shelf(kind, r.product)
-            local b = best[key]
-            local c = {r = r, kind = kind, level = knownLevel(state, r.product), skill = recipeSkill(r)}
-            if not b or beats(c, b, cost) then best[key] = c
-            end
-        end
-    end
-    local shelves = {}
-    for key in pairs(best) do shelves[#shelves + 1] = key end
-    sort(shelves)
-    for _, key in ipairs(shelves) do
-        local kind, r = best[key].kind, best[key].r
-        -- "You have N" counts what the character would stock: plain food is not stat food, a warrior's mana potions
-        -- are not healing potions.
-        local have = 0
-        for item, n in pairs(bags) do
-            local profession = makers[item] ~= true and makers[item] or nil
-            local k = M.Kind(state, item, profession)
-            if k and shelf(k, item) == key and worthStocking(state, item, k, level) then have = have + (num(n) or 0) end
-        end
-        local want = target(state, kind) - have
-        if want > 0 then
-            addUseful(r, ceil(want / (num(r.output) or 1)), 'consumable', {kind = kind, keep = target(state, kind), have = have})
-        end
-    end
-    local out = {}
-    for _, e in ipairs(profit) do out[#out + 1] = e end
-    for _, e in ipairs(useful) do out[#out + 1] = e end
-    return out
+    return profit
 end
 
 -- ---------------------------------------------------------------- text
@@ -587,29 +461,18 @@ end
 M.Plural = plural
 -- One Worth buying entry as the panel shows it: {title, price, lines}.
 function M.WorthText(e, name)
-    local product = e.product and name(e.product)
-    local price = e.price and (M.Coin(e.price) .. ' each') or 'no recent price'
-    local line
     if e.reason == 'flip' then
-        return {title = format('%s \195\151%d', name(e.item), e.count), lines = {format('Buy for %s, a vendor pays %s: %s gain',
+        -- The listing's own name when its link carries one ("Edged Bastard Sword of the Tiger").
+        local own = type(e.link) == 'string' and e.link:match('|h%[(.-)%]|h')
+        return {title = format('%s \195\151%d', own or name(e.item), e.count), lines = {format('Buy for %s, a vendor pays %s: %s gain',
             M.Coin(e.cost), M.Coin(e.value), M.Coin(e.gain))}}
-    elseif e.reason == 'profit' then
-        local lines = {}
-        for _, c in ipairs(e.crafts) do
-            lines[#lines + 1] = format('%d for %s: vendor pays %s, buying costs %s: %s', c.buy, name(c.product),
-                M.Coin(c.value), M.Coin(c.cost), c.gain < 1 and 'breaks even + skill-up' or (M.Coin(c.gain) .. ' gain'))
-        end
-        return {title = name(e.item), price = price, lines = lines}
-    elseif e.reason == 'upgrade' then
-        line = format('%d for %s: upgrade', e.count, product)
-            .. (e.gain and format(', +%d%% over what you wear', floor(e.gain * 100 + 0.5)) or '')
-    elseif e.reason == 'bag' then
-        line = format('%d for %s: a bag, %d bag %s free', e.count, product, e.free, e.free == 1 and 'slot' or 'slots')
-    else
-        line = format("%d for %s: %d is about 2 levels' worth, you have %d", e.count, plural(product, e.crafts),
-            e.keep, e.have)
     end
-    return {title = name(e.item), price = price, lines = {line}}
+    local lines = {}
+    for _, c in ipairs(e.crafts or NONE) do
+        lines[#lines + 1] = format('%d for %s: vendor pays %s, buying costs %s: %s', c.buy, name(c.product),
+            M.Coin(c.value), M.Coin(c.cost), c.gain < 1 and 'breaks even + skill-up' or (M.Coin(c.gain) .. ' gain'))
+    end
+    return {title = name(e.item), price = e.price and (M.Coin(e.price) .. ' each') or 'no recent price', lines = lines}
 end
 local KEPT_NAMES_SHOWN = 3 -- the sell row's kept line names this many items, then "+N more"
 -- The Hub's sell errand row, or nil when nothing crafted is for the vendor. The first line is the sale, as a
@@ -698,26 +561,6 @@ local function search(item)
     local bar = AuctionHouseFrame.SearchBar
     if bar.StartSearch then pcall(bar.StartSearch, bar) end
 end
--- Items the game hasn't loaded have no required level or Use line yet, so the best recipe can't be told (ticket 23).
--- Ask the game to load every known recipe's product; GET_ITEM_INFO_RECEIVED then redraws the panel.
--- An item asked for stays asked for: one that fails to load is not asked for again.
-local requested = {}
-local function askToLoad(state)
-    local api = C_Item
-    if type(api) ~= 'table' or type(api.RequestLoadItemDataByID) ~= 'function' then return end
-    local isCached = api.IsItemDataCachedByID
-    for _, r in ipairs(state.recipes or NONE) do
-        local item = num(r.product)
-        if item and not requested[item] then
-            local ok, cached = false, false
-            if isCached then ok, cached = pcall(isCached, item) end
-            if not (ok and cached) then
-                requested[item] = true
-                pcall(api.RequestLoadItemDataByID, item)
-            end
-        end
-    end
-end
 -- What the lists were drawn from: GF's prices, and what auction searches showed (a flip row drops off on a search).
 local function pricesStamp()
     local AP = ns.AuctionPrices
@@ -743,7 +586,7 @@ local function build()
         panel.wait = (panel.wait or 0) + (elapsed or 0)
         if panel.wait < 1 then return end
         panel.wait = 0
-        if pricesStamp() ~= panel.stamp or panel.dirty then panel.dirty = nil; M.Refresh() end
+        if pricesStamp() ~= panel.stamp then M.Refresh() end
     end)
     return panel
 end
@@ -779,7 +622,6 @@ function M.Refresh()
     -- read, or while GF steps aside for Auctionator or TSM).
     local AP = ns.AuctionPrices
     if AP and state.listings == nil then state.listings, state.searched = AP.Listings and AP.Listings(), AP.Searched end
-    askToLoad(state)
     local name = M.Name or function(id) return 'Item ' .. id end
     local lists = M.Lists(state, name)
     local i, y = 0, 0
@@ -829,13 +671,11 @@ function M.Refresh()
     panel.hideButton:ClearAllPoints()
     panel.hideButton:SetPoint('TOPRIGHT', head, 'TOPRIGHT', -6, -5)
     panel.hideButton:SetFrameLevel(head:GetFrameLevel() + 2)
-    local section
+    if #lists.worth > 0 then add('sec', 'Turns a profit') end
     for _, e in ipairs(lists.worth) do
-        local want = (e.reason == 'profit' or e.reason == 'flip') and 'Turns a profit' or 'Useful to you'
-        if want ~= section then section = want; add('sec', want) end
         add('row', e.title, e.price, e.lines, e.item)
     end
-    if #lists.worth == 0 then add('foot', nil, nil, {'Nothing worth buying for your recipes right now.'}) end
+    if #lists.worth == 0 then add('foot', nil, nil, {'Nothing on the auction house turns a profit right now.'}) end
     add('foot', nil, nil, {lists.foot})
     if #lists.auction > 0 or lists.held then
         y = y + 6
@@ -852,17 +692,11 @@ function M.PanelShown() return panel ~= nil and panel:IsShown() == true end
 
 local events = type(CreateFrame) == 'function' and CreateFrame('Frame')
 if events then
-    for _, event in ipairs({'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED', 'BAG_UPDATE_DELAYED', 'GET_ITEM_INFO_RECEIVED'}) do
+    for _, event in ipairs({'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED', 'BAG_UPDATE_DELAYED'}) do
         pcall(events.RegisterEvent, events, event)
     end
-    events:SetScript('OnEvent', function(_, event, item, success)
-        if event == 'GET_ITEM_INFO_RECEIVED' then
-            -- Only items the panel asked for, once loaded; they come in bursts, so the panel's next tick redraws once.
-            if requested[item] == true and success ~= false then
-                requested[item] = 'loaded'
-                if panel then panel.dirty = true end
-            end
-        elseif event == 'AUCTION_HOUSE_SHOW' then
+    events:SetScript('OnEvent', function(_, event)
+        if event == 'AUCTION_HOUSE_SHOW' then
             if panel then panel.hidden = nil end
             M.Refresh()
         elseif event == 'AUCTION_HOUSE_CLOSED' then

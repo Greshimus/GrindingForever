@@ -140,7 +140,7 @@ function A.ReadyIn()
     return max(0, last + A.READ_EVERY - (call(time) or 0))
 end
 function A.Reading() return read end
--- The latest read's buyout listings {{item, count, buyout}}, or nil once the auction house closed.
+-- The latest read's buyout listings {{item, count, buyout, link}}, or nil once the auction house closed.
 function A.Listings() return listings end
 -- What the item's latest search since the read showed (vendor-flips 02: a flip row drops off once its search shows no
 -- listing under the vendor price): the lowest unit price, false for no listing, nil when not searched since the read.
@@ -242,7 +242,9 @@ local function readRow(index)
     if not count or not buyout or (owner ~= nil and owner == read.me) then return true end
     local unit = buyout / count
     if not read.low[item] or unit < read.low[item] then read.low[item] = unit end
-    read.listings[#read.listings + 1] = {item = item, count = count, buyout = buyout}
+    -- The row's own link prices the very item listed (a random-suffix sword) for vendor flips (crafting-plan 26).
+    local link = read.link and call(read.link, index)
+    read.listings[#read.listings + 1] = {item = item, count = count, buyout = buyout, link = type(link) == 'string' and public(link) and link or nil}
     return true
 end
 local function askLoad(item)
@@ -297,7 +299,7 @@ local function houseArrived()
     if not read or read.phase ~= 'asked' then return end
     read.phase, read.index, read.low, read.listings, read.pending = 'reading', 0, {}, {}, {}
     read.total = num(call(C_AuctionHouse.GetNumReplicateItems)) or 0
-    read.info = C_AuctionHouse.GetReplicateItemInfo
+    read.info, read.link = C_AuctionHouse.GetReplicateItemInfo, C_AuctionHouse.GetReplicateItemLink
 end
 
 -- ---------------------------------------------------------------- the button on the auction house
