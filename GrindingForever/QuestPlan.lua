@@ -2214,10 +2214,15 @@ end
 -- 5 stops", everything after them Later.
 function P.MarkRun(rows, name, n)
     tripGen = tripGen + 1
+    local stops = 0
     for i, row in ipairs(rows) do
-        if type(row) == 'table' then row._trip, row._tripGen = i <= n and 1 or 3, tripGen end
+        if type(row) == 'table' then
+            row._trip, row._tripGen = i <= n and 1 or 3, tripGen
+            -- Places to go: the dungeon's notes are no stop.
+            if i <= n and row.kind ~= 'information' then stops = stops + 1 end
+        end
     end
-    P.trips = {gen = tripGen, format('Now: %s run · %d %s', name, n, n == 1 and 'stop' or 'stops'), 'Then', 'Later'}
+    P.trips = {gen = tripGen, format('Now: %s run · %d %s', name, stops, stops == 1 and 'stop' or 'stops'), 'Then', 'Later'}
 end
 -- The group of each step shown (1 Now, 2 Then, 3 Later) and the heading lines, or nil when the list isn't the plan's
 -- (the Gathering or Crafting view, a farming circuit). Steps GF builds after the plan (a group of nearby
@@ -2346,12 +2351,6 @@ end
 -- quests still missing and where, with Prepare Quests and Dungeon details (Main.lua). It replaces the dungeon's
 -- "Waiting for your … run" line and names those steps. GF never moves the player for it.
 function S1.dueRow(e, list)
-    -- The quests waiting for the run are in hand too, steps of its series the dungeon's own list may not name.
-    local have = {}
-    for _, t in ipairs(e.held) do have[t] = true end
-    for _, t in ipairs(list and list.titles or EMPTY) do
-        if not have[t] then have[t] = true e.held[#e.held + 1] = t e.total = e.total + 1 end
-    end
     local held = #e.held
     local missing = {}
     for _, m in ipairs(e.missing) do missing[#missing + 1] = ns.RingPlan.MissingText(m) end
@@ -2378,9 +2377,8 @@ local function awaitingRows(awaiting, s)
         due[e.name] = true
         e._s = s
         -- Prepare Quests pressed: the run leads the list, so the line has nothing left to offer.
-        local prep = ns.RingPlan.Preparing and ns.RingPlan.Preparing()
-        local key = prep and (e.name:lower():gsub('^the ', ''):gsub('[^%w]', ''))
-        if not dismissed('gf-plan:due:' .. e.name) and not (prep and key == prep) then rows[#rows + 1] = S1.dueRow(e, awaiting and awaiting[e.name]) end
+        local prep = ns.RingPlan.Preparing()
+        if not dismissed('gf-plan:due:' .. e.name) and not (prep and ns.RingPlan.NameKey(e.name) == prep) then rows[#rows + 1] = S1.dueRow(e, awaiting and awaiting[e.name]) end
     end
     for name in pairs(awaiting or EMPTY) do if not due[name] then names[#names + 1] = name end end
     sort(names)

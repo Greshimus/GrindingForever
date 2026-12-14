@@ -7486,7 +7486,7 @@ function N.LayoutStepRows(visible,start)
     -- A due dungeon's line: Prepare Quests and Dungeon details (Not now at the entrance); every other step of a Dungeon
     -- run under way: Stop Dungeon Prep and Skip ("not this run" on a fetch step). Zone-rings 31.
     local due=step.dueDungeon~=nil
-    local runStep=not dungeonRun and step.dungeonPrep and prep and prep.active~=nil and not (ns.FarmingPlanner and ns.FarmingPlanner.route)
+    local runStep=prep and prep.IsRunStep and prep.IsRunStep(step)
     r.done.label:SetText(due and 'Prepare Quests' or runStep and 'Stop Dungeon Prep' or step.specChoice and 'Pick' or 'Done') -- a specialization choice (ProfessionTrips.lua)
     r.skip.label:SetText(due and (step.dueAtEntrance and 'Not now' or 'Dungeon details') or preparing and 'Stop Dungeon Prep' or dungeonRun and 'Stop Directions' or 'Skip')
       local showDone=manual and not dungeonRun or due or runStep
@@ -14122,11 +14122,19 @@ function prep.Start(value)
  if ns.WindowWorkflow and ns.WindowWorkflow.OpenSteps then ns.WindowWorkflow.OpenSteps()end
  return true
 end
-function prep.Stop()
- local g=goal();if not g then return false,'No dungeon preparation is selected.'end
+-- The run's state let go, the player's place in the plan given back (Stop Dungeon Prep, or leaving the dungeon).
+local function endRun(g)
  E.db.dungeonPrepGoal=nil;prep.active,prep.navigation,prep.instance,prep.offer=nil,nil,nil,nil
  if N.model and g.savedIndex then N.model.index=g.savedIndex end
- resync();return true
+end
+function prep.Stop()
+ local g=goal();if not g then return false,'No dungeon preparation is selected.'end
+ endRun(g);resync();return true
+end
+-- A step of the Dungeon run under way other than "Run <dungeon>": its Done slot is Stop Dungeon Prep (zone-rings 31).
+function prep.IsRunStep(step)
+ return type(step)=='table' and step.kind~='dungeonRun' and step.dungeonPrep and prep.active~=nil
+  and not (ns.FarmingPlanner and ns.FarmingPlanner.route) or false
 end
 function prep.Pause()
  local _,g=selected();if not g then return false,'No dungeon preparation is selected.'end
@@ -14406,8 +14414,7 @@ function P.Refresh(...)
  if instance and not g.paused and inside(instance)then g.seenInside=true end
  -- The run ends on leaving the dungeon (zone-rings 31): hand-ins elsewhere go on a Capital visit or hand-in Trip.
  if instance and g.seenInside and not inside(instance)then
-  E.db.dungeonPrepGoal=nil;prep.active,prep.navigation,prep.instance=nil,nil,nil
-  if N.model and g.savedIndex then N.model.index=g.savedIndex end
+  endRun(g)
   instance,g=nil,nil
  end
  prep.planState=nil
@@ -14448,7 +14455,7 @@ local done=P.Done
 function P.Done(...)
  local sel=P.selected
  if sel and sel.dueDungeon then return prep.Start(sel.dueDungeon)end
- if prep.active and sel and sel.dungeonPrep and sel.kind~='dungeonRun' then return prep.Stop()end
+ if prep.IsRunStep(sel)then return prep.Stop()end
  return done(...)
 end
 local tick=N.Tick

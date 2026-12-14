@@ -2289,13 +2289,8 @@ function ns.ToggleDungeonBrowser()
                 if total<=0 and (phase=="Complete"or phase=="Before"or phase=="During"or phase=="After")then phase="Unavailable"end
                 -- A due dungeon not being prepared (zone-rings 31): "Due · 1 of 3 in hand".
                 local dueText=""
-                if not same and ns.RingPlan and ns.RingPlan.DueDungeons and E.state then
-                    for _,e in ipairs(ns.RingPlan.DueDungeons(E.state))do
-                        if ns.DungeonNameKey(e.name)==ns.DungeonNameKey(selected.name)then
-                            dueText="Due · "..#e.held.." of "..e.total.." in hand"
-                        end
-                    end
-                end
+                local due=not same and ns.RingPlan and ns.RingPlan.DueOne and E.state and ns.RingPlan.DueOne(selected.name,E.state)
+                if due then dueText="Due · "..#due.held.." of "..due.total.." in hand"end
                 prepStatus:SetText(same and (total>0 and (phase.." · "..(state.done or 0).."/"..total)or phase)or dueText)
                 bodyTop=bodyTop+36*pixel
             end

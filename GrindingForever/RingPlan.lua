@@ -858,20 +858,12 @@ local function bandFrom(list, s, from, speed, faction)
 end
 -- In a town: within this of a step's spot (a capital: anywhere on its map).
 local TOWN_YARDS = 250
--- A spot in a Capital (a Capital Hub's map, zone-rings 27).
-local function inCapital(loc)
-    local all = rings()
-    local r = all and type(loc) == 'table' and loc.mapID and all[loc.mapID]
-    return type(r) == 'table' and r.capital == true
-end
-
 -- ---------------------------------------------------------------- Critical quests off the ring (ticket 08)
 -- A Critical quest (a dungeon breadcrumb or a step of a dungeon's quest series, QuestPlan's P.Critical) is due once
 -- the character is within about DUE_LEVELS of its dungeon's lowest level (and hasn't outleveled it). On the ring under
--- way it just keeps its Stop (never dropped as gray). Elsewhere it is a reason to leave that ring at the next Hub: a
--- trip of its own goes first, taking along the other errands in the same town (other quests' steps, another ring's
--- pickups and hand-ins, a class training line when the trainer is there). Further from its dungeon it waits, like any quest,
--- for a trip that goes there. Completionist stays on its ring (ticket 09). Steps inside the dungeon: ticket 16.
+-- way it just keeps its Stop (never dropped as gray). Elsewhere it never makes a trip of its own (zone-rings 31): near
+-- its dungeon's entrance it waits for the run, further away it is ordinary work, and the due line under Later names
+-- what is in hand and what is missing. Completionist stays on its ring (ticket 09). Steps inside the dungeon: ticket 16.
 local DUE_LEVELS = 3
 R.DUE_LEVELS = DUE_LEVELS  -- the Road to 60's dungeon lines come due by the same rule (QuestRoadmap.lua)
 local CAPITAL = {[1453] = true, [1454] = true, [1455] = true, [1456] = true, [1457] = true, [1458] = true}
@@ -1397,6 +1389,7 @@ local function nameKey(name)
     if type(name) ~= 'string' then return nil end
     return (name:lower():gsub('^the ', ''):gsub('[^%w]', ''))
 end
+R.NameKey = nameKey
 local function asSpot(e)
     if type(e) ~= 'table' then return nil end
     if e.mapID then return e end
@@ -1615,41 +1608,69 @@ local function sideOk(ref, f, s)
 end
 -- Every due dungeon with quests for the character, in live-audit 06's dungeon order (P.SortDungeons): {name, dungeon,
 -- held = {titles}, missing = {{quest, title, loc, zone, far (another continent), minutes}}, total}.
+-- One due dungeon's quests: those in hand (its own quests and the steps of its series in the log) and those missing
+-- (givers the player can reach and take now), or nil when it isn't due or has none.
+local function dueEntry(name, d, s, here)
+    local level = tonumber(s.level)
+    local lo, hi = tonumber(d.lo), tonumber(d.hi)
+    if not (level and lo) or level < lo - DUE_LEVELS or (hi and level > hi) then return nil end
+    local planner = ns.ForeverQuestPlanner
+    local e = {name = name, dungeon = d, held = {}, missing = {}}
+    local seen = {}
+    local function inLog(q)
+        local live = s.quests and s.quests[q]
+        return type(live) == 'table' and (live.inLog == true or live.inLog == 1)
+    end
+    for _, ref in ipairs(type(d.quests) == 'table' and d.quests or EMPTY) do
+        local q = type(ref) == 'table' and tonumber(ref.id) or tonumber(ref)
+        local f = q and questFacts(q)
+        local seasonal = q and planner and planner.seasonalQuests and planner.seasonalQuests[q]
+        if f and not seen[q] and not NEVER[q] and not seasonal and not f.repeatable and sideOk(ref, f, s)
+            and not (s.completed and s.completed[q]) then
+            seen[q] = true
+            if inLog(q) then
+                e.held[#e.held + 1] = f.title or ('quest ' .. q)
+            elseif not startsWithItem(f) and not pickedUpInside(name, q) and canTake(q, f, s) then
+                local loc, t = giverSpot(q, f, s)
+                local w = loc and P.World(loc)
+                e.missing[#e.missing + 1] = {quest = q, title = f.title or ('quest ' .. q), loc = loc,
+                    zone = loc and P.ZoneName(loc) or nil, far = here and w and here[1] ~= w[1] or false,
+                    minutes = t and math.max(1, math.floor(t / 60 + 0.5)) or nil}
+            end
+        end
+    end
+    -- An earlier step of its series in the log is in hand too (Hidden Enemies before Ragefire Chasm's own quest).
+    local chains = P.DungeonChains()
+    for q in pairs(s.quests or EMPTY) do
+        local c = type(q) == 'number' and not seen[q] and chains[q]
+        if c and c.dungeon and c.dungeon.name == name and inLog(q) and not NEVER[q] then
+            seen[q] = true
+            local f = questFacts(q)
+            e.held[#e.held + 1] = f and f.title or ('quest ' .. q)
+        end
+    end
+    e.total = #e.held + #e.missing
+    return e.total > 0 and e or nil
+end
 function R.DueDungeons(s)
-    local level = type(s) == 'table' and tonumber(s.level)
-    if not level then return {} end
-    local planner, out = ns.ForeverQuestPlanner, {}
+    if type(s) ~= 'table' or not tonumber(s.level) then return {} end
+    local out = {}
     local here = type(s.position) == 'table' and P.World(s.position)
     for name, d in pairs(P.DungeonFacts()) do
-        local lo, hi = tonumber(d.lo), tonumber(d.hi)
-        if lo and level >= lo - DUE_LEVELS and not (hi and level > hi) then
-            local e = {name = name, dungeon = d, held = {}, missing = {}}
-            local seen = {}
-            for _, ref in ipairs(type(d.quests) == 'table' and d.quests or EMPTY) do
-                local q = type(ref) == 'table' and tonumber(ref.id) or tonumber(ref)
-                local f = q and questFacts(q)
-                local live = q and s.quests and s.quests[q]
-                local seasonal = q and planner and planner.seasonalQuests and planner.seasonalQuests[q]
-                if f and not seen[q] and not NEVER[q] and not seasonal and not f.repeatable and sideOk(ref, f, s)
-                    and not (s.completed and s.completed[q]) then
-                    seen[q] = true
-                    if type(live) == 'table' and (live.inLog == true or live.inLog == 1) then
-                        e.held[#e.held + 1] = f.title or ('quest ' .. q)
-                    elseif not startsWithItem(f) and not pickedUpInside(name, q) and canTake(q, f, s) then
-                        local loc, t = giverSpot(q, f, s)
-                        local w = loc and P.World(loc)
-                        e.missing[#e.missing + 1] = {quest = q, title = f.title or ('quest ' .. q), loc = loc,
-                            zone = loc and P.ZoneName(loc) or nil, far = here and w and here[1] ~= w[1] or false,
-                            minutes = t and math.max(1, math.floor(t / 60 + 0.5)) or nil}
-                    end
-                end
-            end
-            e.total = #e.held + #e.missing
-            if e.total > 0 then out[#out + 1] = e end
-        end
+        out[#out + 1] = dueEntry(name, d, s, here)
     end
     P.SortDungeons(out, s, function(e) return e.dungeon, asSpot(e.dungeon.entrance), e.name end)
     return out
+end
+-- The same for one dungeon by name (the Dungeons tab's status), without walking every other dungeon.
+function R.DueOne(name, s)
+    if type(s) ~= 'table' or not tonumber(s.level) then return nil end
+    local key = nameKey(name)
+    for n, d in pairs(P.DungeonFacts()) do
+        if nameKey(n) == key then
+            return dueEntry(n, d, s, type(s.position) == 'table' and P.World(s.position))
+        end
+    end
 end
 -- At the entrance (zone-rings 31, Q5 C): within ticket 16's NEAR_ENTRANCE of a due dungeon's entrance, with no run under
 -- way, its line rises to the top once. Not now puts it back under Later for this visit (R.notNow, by name), until the
