@@ -392,39 +392,46 @@ local function givesSkillUp(standing, state, r)
     local s = standing(r, state)
     return type(s) == 'table' and SKILL_UP[s.kind] == true
 end
--- Raw vendor flips (vendor-flips 02, owner 2026-12-12): from the last auction read's buyout listings (state.listings
--- {{item, count, buyout}}; nil before any read, and while GF steps aside for Auctionator or TSM), every listing whose
--- buyout is strictly less than a vendor pays for its whole stack. Any item, greys too; bids never count, and there is
--- no cut or deposit (nothing is posted). One entry per item, its listings' gains added up.
--- Clicking the row searches the item; state.searched(item) gives the lowest unit price that search showed (false: no
--- listing, nil: not searched since the read). A listing cheaper than that lowest is gone, so a search that shows
--- nothing under the vendor price drops the row (GF never buys: the player does, with the auction house's button).
-local function stillListed(state, item, unit)
-    local low = state.searched and state.searched(item)
-    if low == nil then return true end
-    return low ~= false and unit >= low
-end
-local function rawFlips(state)
+-- Raw vendor flips (vendor-flips 02, owner 2026-12-12) from the last auction read's buyout listings (state.listings
+-- {{item, count, buyout}}; nil before a read and while GF steps aside for Auctionator or TSM). No cut or deposit:
+-- nothing is posted, the vendor buys it. One entry per item, its listings' gains added up.
+-- The read's listings never change once it is done, but the panel redraws every second something changes: the
+-- entries are worked out once per read, not once per redraw.
+local flipCache = setmetatable({}, {__mode = 'k'})
+local function flipsOfRead(state)
+    local listings = state.listings
+    local cached = flipCache[listings]
+    if cached then return cached end
     local out, byItem, vendorOf = {}, {}, {}
-    if type(state.listings) ~= 'table' then return out end
-    for _, l in ipairs(state.listings) do
+    for _, l in ipairs(listings) do
         local item, count, buyout = num(l.item), num(l.count), num(l.buyout)
-        local vendor = item and count and buyout and buyout > 0
-        if vendor then
-            -- A whole house holds thousands of listings: one vendor price lookup per item.
+        if item and count and buyout and buyout > 0 then
             if vendorOf[item] == nil then vendorOf[item] = vendorSell(state, item) or false end
-            vendor = vendorOf[item]
-        end
-        if vendor and buyout < vendor * count and stillListed(state, item, buyout / count) then
-            local e = byItem[item]
-            if not e then
-                e = {reason = 'profit', flip = true, item = item, count = 0, cost = 0, value = 0, gain = 0}
-                byItem[item] = e
-                out[#out + 1] = e
+            local vendorUnit = vendorOf[item]
+            if vendorUnit and buyout < vendorUnit * count then
+                local e = byItem[item]
+                if not e then
+                    e = {reason = 'flip', item = item, vendorUnit = vendorUnit, count = 0, cost = 0, value = 0, gain = 0}
+                    byItem[item] = e
+                    out[#out + 1] = e
+                end
+                e.count, e.cost, e.value = e.count + count, e.cost + buyout, e.value + vendorUnit * count
+                e.gain = e.value - e.cost
             end
-            e.count, e.cost, e.value = e.count + count, e.cost + buyout, e.value + vendor * count
-            e.gain = e.value - e.cost
         end
+    end
+    flipCache[listings] = out
+    return out
+end
+-- Clicking a row searches the item; GF never buys (the player does, with the auction house's own button). Once that
+-- search shows no listing under the vendor price the row drops off. state.searched(item): the lowest unit price the
+-- latest search since the read showed, false for none, nil when not searched.
+local function rawFlips(state)
+    if type(state.listings) ~= 'table' then return {} end
+    local out = {}
+    for _, e in ipairs(flipsOfRead(state)) do
+        local low = state.searched and state.searched(e.item)
+        if low == nil or (low and low < e.vendorUnit) then out[#out + 1] = e end
     end
     return out
 end
@@ -490,18 +497,18 @@ function M.WorthBuying(state)
             end
         end
     end
-    for _, e in ipairs(rawFlips(state)) do profit[#profit + 1] = e end
     for _, e in ipairs(profit) do
-        if e.crafts then sort(e.crafts, function(a, b)
+        sort(e.crafts, function(a, b)
             if a.gain ~= b.gain then return a.gain > b.gain end
             return (a.recipe or 0) < (b.recipe or 0)
-        end) end
+        end)
     end
-    -- Raw and crafted flips together, the biggest gain in coin first.
+    -- Raw and crafted flips together under "Turns a profit", the biggest gain in coin first.
+    for _, e in ipairs(rawFlips(state)) do profit[#profit + 1] = e end
     sort(profit, function(a, b)
         if a.gain ~= b.gain then return a.gain > b.gain end
         if a.item ~= b.item then return a.item < b.item end
-        return a.flip == true and b.flip ~= true
+        return a.reason == 'flip' and b.reason ~= 'flip'
     end)
     -- Useful: how many crafts each recipe is worth, then the reagents beyond what the bags and bank hold.
     local function addUseful(r, crafts, why, extra)
@@ -583,7 +590,7 @@ function M.WorthText(e, name)
     local product = e.product and name(e.product)
     local price = e.price and (M.Coin(e.price) .. ' each') or 'no recent price'
     local line
-    if e.flip then
+    if e.reason == 'flip' then
         return {title = format('%s \195\151%d', name(e.item), e.count), lines = {format('Buy for %s, a vendor pays %s: %s gain',
             M.Coin(e.cost), M.Coin(e.value), M.Coin(e.gain))}}
     elseif e.reason == 'profit' then
@@ -685,6 +692,9 @@ local function search(item)
     local box = AuctionHouseFrame and AuctionHouseFrame.SearchBar and AuctionHouseFrame.SearchBar.SearchBox
     if type(name) ~= 'string' or not box then return end
     box:SetText(name)
+    -- The name search's results tell AuctionPrices whether this item is still listed (a flip row drops off when not).
+    local AP = ns.AuctionPrices
+    if AP and AP.SearchingFor then AP.SearchingFor(item) end
     local bar = AuctionHouseFrame.SearchBar
     if bar.StartSearch then pcall(bar.StartSearch, bar) end
 end
@@ -708,6 +718,11 @@ local function askToLoad(state)
         end
     end
 end
+-- What the lists were drawn from: GF's prices, and what auction searches showed (a flip row drops off on a search).
+local function pricesStamp()
+    local AP = ns.AuctionPrices
+    return (ns.QuestPlan and ns.QuestPlan.priceStamp or 0) .. ':' .. (AP and AP.SearchStamp and AP.SearchStamp() or 0)
+end
 local function build()
     if panel or type(CreateFrame) ~= 'function' or not AuctionHouseFrame then return panel end
     panel = CreateFrame('Frame', nil, AuctionHouseFrame)
@@ -728,8 +743,7 @@ local function build()
         panel.wait = (panel.wait or 0) + (elapsed or 0)
         if panel.wait < 1 then return end
         panel.wait = 0
-        local stamp = ns.QuestPlan and ns.QuestPlan.priceStamp
-        if stamp ~= panel.stamp or panel.dirty then panel.stamp, panel.dirty = stamp, nil; M.Refresh() end
+        if pricesStamp() ~= panel.stamp or panel.dirty then panel.dirty = nil; M.Refresh() end
     end)
     return panel
 end
@@ -758,6 +772,7 @@ function M.Refresh()
     if hooks then M.State, M.Name = M.State or hooks.State, M.Name or hooks.Name end
     if not build() then return end
     if panel.hidden or not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or not M.State then panel:Hide(); return end
+    panel.stamp = pricesStamp()
     local ok, state = pcall(M.State)
     if not ok or type(state) ~= 'table' then panel:Hide(); return end
     -- Vendor flips: the last auction read's listings and what searches showed since (AuctionPrices.lua; none before a
@@ -816,7 +831,7 @@ function M.Refresh()
     panel.hideButton:SetFrameLevel(head:GetFrameLevel() + 2)
     local section
     for _, e in ipairs(lists.worth) do
-        local want = e.reason == 'profit' and 'Turns a profit' or 'Useful to you'
+        local want = (e.reason == 'profit' or e.reason == 'flip') and 'Turns a profit' or 'Useful to you'
         if want ~= section then section = want; add('sec', want) end
         add('row', e.title, e.price, e.lines, e.item)
     end
