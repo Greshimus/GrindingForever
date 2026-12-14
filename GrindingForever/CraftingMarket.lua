@@ -1,11 +1,17 @@
 -- Worth buying list, Auction list and the products to keep (crafting plan ticket 08, owner 2026-12-08).
--- * Worth buying (shown only while the Auction House is open): reagents for recipes the character knows whose craft
---   turns a profit or that make something really useful: a gear upgrade first, a bag bigger than one worn, then
+-- * Worth buying (shown only while the Auction House is open): Vendor flips under "Turns a profit", then reagents
+--   for recipes that make something really useful. A Vendor flip (vendor-flips 02, owner 2026-12-12; GLOSSARY.md):
+--   a raw flip is any item listed (last "Scan auction house" read) with a buyout strictly under what a vendor pays
+--   for the stack, greys too, bids never, no cut or deposit; one row per item, its listings' gains added up, gone
+--   once its search shows none under the vendor price. A crafted flip is a known recipe whose missing reagents cost
+--   no more than a vendor pays for the craft when it still gives a skill-up ("breaks even + skill-up"), at least 1c
+--   less otherwise; a loss never. Raw and crafted flips sort together, the biggest gain in coin first. GF never buys.
+--   Useful reagents: a gear upgrade first, a bag bigger than one worn, then
 --   leveling consumables up to about 2 levels' worth from the best recipe known: stat buffs (food, potions and
 --   weapon oils whose Use line gives a stat, health, HP5, a resistance or a Protection potion's absorb; no oils for
 --   warriors and rogues, ticket 22), healing and mana potions, bandages only for a class that can't heal itself; no armor
---   kits or weapon stones (ticket 19, owner 2026-12-10). Never for skill-ups alone. A profit means a vendor pays more for one
---   craft than buying its missing reagents costs now (ticket 18, owner 2026-12-10): what the bags and bank hold costs
+--   kits or weapon stones (ticket 19, owner 2026-12-10). Never for skill-ups alone. A crafted flip's cost is what
+--   buying its missing reagents costs now (ticket 18, owner 2026-12-10): what the bags and bank hold costs
 --   nothing, vendor goods at the vendor, the rest at an auction price seen in the last 14 days; the product's auction
 --   price never counts, an unknown price never counts. One row per auction house reagent, its crafts beneath it.
 --   On the Leveling journey only crafts that still give skill-ups count as a profit; Completionist counts every
@@ -386,6 +392,42 @@ local function givesSkillUp(standing, state, r)
     local s = standing(r, state)
     return type(s) == 'table' and SKILL_UP[s.kind] == true
 end
+-- Raw vendor flips (vendor-flips 02, owner 2026-12-12): from the last auction read's buyout listings (state.listings
+-- {{item, count, buyout}}; nil before any read, and while GF steps aside for Auctionator or TSM), every listing whose
+-- buyout is strictly less than a vendor pays for its whole stack. Any item, greys too; bids never count, and there is
+-- no cut or deposit (nothing is posted). One entry per item, its listings' gains added up.
+-- Clicking the row searches the item; state.searched(item) gives the lowest unit price that search showed (false: no
+-- listing, nil: not searched since the read). A listing cheaper than that lowest is gone, so a search that shows
+-- nothing under the vendor price drops the row (GF never buys: the player does, with the auction house's button).
+local function stillListed(state, item, unit)
+    local low = state.searched and state.searched(item)
+    if low == nil then return true end
+    return low ~= false and unit >= low
+end
+local function rawFlips(state)
+    local out, byItem, vendorOf = {}, {}, {}
+    if type(state.listings) ~= 'table' then return out end
+    for _, l in ipairs(state.listings) do
+        local item, count, buyout = num(l.item), num(l.count), num(l.buyout)
+        local vendor = item and count and buyout and buyout > 0
+        if vendor then
+            -- A whole house holds thousands of listings: one vendor price lookup per item.
+            if vendorOf[item] == nil then vendorOf[item] = vendorSell(state, item) or false end
+            vendor = vendorOf[item]
+        end
+        if vendor and buyout < vendor * count and stillListed(state, item, buyout / count) then
+            local e = byItem[item]
+            if not e then
+                e = {reason = 'profit', flip = true, item = item, count = 0, cost = 0, value = 0, gain = 0}
+                byItem[item] = e
+                out[#out + 1] = e
+            end
+            e.count, e.cost, e.value = e.count + count, e.cost + buyout, e.value + vendor * count
+            e.gain = e.value - e.cost
+        end
+    end
+    return out
+end
 -- Entries, profit first (biggest profit first), then useful ones (upgrades, bags, consumables): one per reagent the
 -- auction house sells, with how many to buy. Recipes come from state.recipes {id, product, output, reagents,
 -- profession}; vendor reagents are counted in the cost but not listed.
@@ -414,9 +456,13 @@ function M.WorthBuying(state)
     -- profitable craft it feeds beneath it, best gain first.
     local byReagent = {}
     local P = ns.ProfessionProgression
-    local standing = not completionist(state) and P and P.Standing
+    -- A craft that still gives a skill-up is a flip when it breaks even; any other needs a gain of 1c or more, and a
+    -- loss never counts (vendor-flips 02, owner 2026-12-12). Leveling keeps only the skill-up crafts (ticket 21).
+    local standing = P and P.Standing
+    local skillUpsOnly = not completionist(state) and standing
     for _, r in ipairs(recipes) do
-        local sell = (not standing or givesSkillUp(standing, state, r)) and vendorSell(state, r.product) or nil
+        local skillUp = standing and givesSkillUp(standing, state, r) or false
+        local sell = (not skillUpsOnly or skillUp) and vendorSell(state, r.product) or nil
         local value = sell and sell * (num(r.output) or 1)
         local toBuy, total = {}, value and 0
         for item, n in pairs(r.reagents) do
@@ -430,7 +476,7 @@ function M.WorthBuying(state)
                 end
             end
         end
-        if total and #toBuy > 0 and value > total then
+        if total and #toBuy > 0 and value - total >= (skillUp and 0 or 1) then
             for _, item in ipairs(toBuy) do
                 local e = byReagent[item]
                 if not e then
@@ -439,20 +485,23 @@ function M.WorthBuying(state)
                     profit[#profit + 1] = e
                 end
                 e.crafts[#e.crafts + 1] = {recipe = r.id, product = r.product, buy = r.reagents[item] - owned(state, item),
-                    value = value, cost = total, gain = value - total}
+                    value = value, cost = total, gain = value - total, skillUp = skillUp}
                 e.gain = max(e.gain, value - total)
             end
         end
     end
+    for _, e in ipairs(rawFlips(state)) do profit[#profit + 1] = e end
     for _, e in ipairs(profit) do
-        sort(e.crafts, function(a, b)
+        if e.crafts then sort(e.crafts, function(a, b)
             if a.gain ~= b.gain then return a.gain > b.gain end
             return (a.recipe or 0) < (b.recipe or 0)
-        end)
+        end) end
     end
+    -- Raw and crafted flips together, the biggest gain in coin first.
     sort(profit, function(a, b)
         if a.gain ~= b.gain then return a.gain > b.gain end
-        return a.item < b.item
+        if a.item ~= b.item then return a.item < b.item end
+        return a.flip == true and b.flip ~= true
     end)
     -- Useful: how many crafts each recipe is worth, then the reagents beyond what the bags and bank hold.
     local function addUseful(r, crafts, why, extra)
@@ -534,11 +583,14 @@ function M.WorthText(e, name)
     local product = e.product and name(e.product)
     local price = e.price and (M.Coin(e.price) .. ' each') or 'no recent price'
     local line
-    if e.reason == 'profit' then
+    if e.flip then
+        return {title = format('%s \195\151%d', name(e.item), e.count), lines = {format('Buy for %s, a vendor pays %s: %s gain',
+            M.Coin(e.cost), M.Coin(e.value), M.Coin(e.gain))}}
+    elseif e.reason == 'profit' then
         local lines = {}
         for _, c in ipairs(e.crafts) do
-            lines[#lines + 1] = format('%d for %s: vendor pays %s, buying costs %s: %s gain', c.buy, name(c.product),
-                M.Coin(c.value), M.Coin(c.cost), M.Coin(c.gain))
+            lines[#lines + 1] = format('%d for %s: vendor pays %s, buying costs %s: %s', c.buy, name(c.product),
+                M.Coin(c.value), M.Coin(c.cost), c.gain < 1 and 'breaks even + skill-up' or (M.Coin(c.gain) .. ' gain'))
         end
         return {title = name(e.item), price = price, lines = lines}
     elseif e.reason == 'upgrade' then
@@ -708,6 +760,10 @@ function M.Refresh()
     if panel.hidden or not (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or not M.State then panel:Hide(); return end
     local ok, state = pcall(M.State)
     if not ok or type(state) ~= 'table' then panel:Hide(); return end
+    -- Vendor flips: the last auction read's listings and what searches showed since (AuctionPrices.lua; none before a
+    -- read, or while GF steps aside for Auctionator or TSM).
+    local AP = ns.AuctionPrices
+    if AP and state.listings == nil then state.listings, state.searched = AP.Listings and AP.Listings(), AP.Searched end
     askToLoad(state)
     local name = M.Name or function(id) return 'Item ' .. id end
     local lists = M.Lists(state, name)

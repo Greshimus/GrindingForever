@@ -6,7 +6,9 @@
 --   buyout listing keeps its old price (ADR 0007: one latest price per item, no history).
 -- * The read's buyout listings stay in memory for vendor flips until the next read, closing the auction house or
 --   logout. They are never saved.
--- * Any item search the player makes in the auction house records that item's lowest unit buyout too.
+-- * Any item search the player makes in the auction house records that item's lowest unit buyout too, and what it
+--   showed is kept until the next read (vendor-flips 02: a Worth buying flip row drops off once its search shows no
+--   listing under the vendor price).
 -- * Every listable item's tooltip says "AH: 1s 20c each, 14s 40c for 12" for the stack hovered, "AH: 1s 20c" for one,
 --   or "AH: not seen"; no line for an item that can't be listed (bind on pickup, quest item, soulbound).
 -- Prices are shared by all the player's characters on the same realm and faction (account-wide save). While
@@ -125,7 +127,8 @@ end
 
 -- ---------------------------------------------------------------- the whole-house read
 -- read: {phase = 'asked' | 'reading' | 'loading', at, total, index, low = {[item] = unit}, listings, pending, ...}
-local read, listings
+-- searched: {[item] = the lowest unit price its latest search since the read showed, or false for none}.
+local read, listings, searched
 local button
 
 -- Seconds until the next read is allowed (0: now).
@@ -137,6 +140,23 @@ end
 function A.Reading() return read end
 -- The latest read's buyout listings {{item, count, buyout}}, or nil once the auction house closed.
 function A.Listings() return listings end
+-- What the item's latest search since the read showed (vendor-flips 02: a flip row drops off once its search shows no
+-- listing under the vendor price): the lowest unit price, false for no listing, nil when not searched since the read.
+function A.Searched(item) return searched and searched[item] end
+-- A search's results: its lowest unit price is the item's price, and is kept as what the search showed. No result
+-- counts as "none listed" only once the game says the results are all in.
+local function full(hasFull, arg)
+    if type(hasFull) ~= 'function' then return true end
+    return call(hasFull, arg) ~= false
+end
+local function searchShowed(itemID, low, full)
+    itemID = num(itemID)
+    if not itemID or A.StepAside() then return end
+    if not low and not full then return end
+    searched = searched or {}
+    searched[itemID] = low or false
+    if low then A.Record(itemID, low) else pricesChanged() end
+end
 
 local function buttonState()
     if read then
@@ -198,7 +218,7 @@ local function finish()
         store(prices, item, unit, t)
         n = n + 1
     end
-    listings = read.listings
+    listings, searched = read.listings, nil
     pricesChanged()
     stop(('Auction house read: %d items priced.'):format(n))
 end
@@ -383,7 +403,7 @@ if events then
             end
             link(10)
         elseif event == 'PLAYER_LOGOUT' then
-            read, listings = nil, nil
+            read, listings, searched = nil, nil, nil
             if E and type(E.db) == 'table' and E.db.auctionPrices == A.Prices() then E.db.auctionPrices = nil end
         elseif event == 'AUCTION_HOUSE_SHOW' then
             showButton()
@@ -391,15 +411,17 @@ if events then
         elseif event == 'AUCTION_HOUSE_CLOSED' then
             -- A read cut short is thrown away (its lowest prices would be wrong); the 15-minute wait still runs.
             if read then stop('Auction house closed before the read finished; prices unchanged.') end
-            listings = nil
+            listings, searched = nil, nil
             events:SetScript('OnUpdate', nil)
         elseif event == 'REPLICATE_ITEM_LIST_UPDATE' then
             houseArrived()
         elseif event == 'ITEM_SEARCH_RESULTS_UPDATED' then
             local itemID = type(arg) == 'table' and arg.itemID
-            if itemID then A.Record(itemID, A.LowestItemResult(arg)) end
+            local house = C_AuctionHouse
+            if itemID then searchShowed(itemID, A.LowestItemResult(arg), full(house and house.HasFullItemSearchResults, arg)) end
         elseif event == 'COMMODITY_SEARCH_RESULTS_UPDATED' then
-            if num(arg) then A.Record(arg, A.LowestCommodityResult(arg)) end
+            local house = C_AuctionHouse
+            if num(arg) then searchShowed(arg, A.LowestCommodityResult(arg), full(house and house.HasFullCommoditySearchResults, arg)) end
         end
     end)
 end
