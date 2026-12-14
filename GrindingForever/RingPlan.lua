@@ -371,7 +371,7 @@ function R.Now()
     local live = T and T.Current()
     if live then flight = T.HeadingNote(T.NudgeLines(live), flight) end
     -- A named Seed source on this Petal that seldom drops its item: one line under its heading (zone-rings 28, Q2).
-    local hint = R.SeedHint and R.SeedHint(ring, hi, b.ringPetal, E.state) or nil
+    local hint = R.SeedHint(ring, hi, b.ringPetal, E.state) or nil
     return {key = format('%d:%s:%s', b.mapID, b.ringHub, tostring(b.ringPetal or 0)), name = b.zone, hub = b.ringHub,
         anchor = b.hub, quests = b.quests, places = places, petal = name, flight = flight, hint = hint}
 end
@@ -687,7 +687,7 @@ local function petalQuests(petal)
     for _, st in ipairs(petal.stops or NONE) do
         for _, w in ipairs(st.work or NONE) do
             -- A named Seed's pickup at its Stop counts too (zone-rings 28): it is that Petal's quest.
-            local seed = w[2] == 'pickup' and R.SeedOf and R.SeedOf(w[1])
+            local seed = w[2] == 'pickup' and R.SeedOf(w[1])
             if (seed or w[2] ~= 'pickup' and w[2] ~= 'turnin') and not R.ClassQuest(w[1]) then set[w[1]] = true end
         end
     end
@@ -1833,7 +1833,7 @@ function R.InsideLine(b)
     if annora then lines[#lines + 1] = annora end
     -- Named Seeds inside it the character can still take: "Gnomeregan may drop: Grime-Encrusted Ring (10%)." (zone-rings
     -- 28, Q2); never a fetch step.
-    local drops = name and R.SeedDrops and R.SeedDrops(name)
+    local drops = name and R.SeedDrops(name)
     if drops then lines[#lines + 1] = drops end
     return lines[1] and table.concat(lines, ' ') or nil
 end
@@ -1986,6 +1986,11 @@ end
 -- Going back (ticket 06): starting at a Hub saves a Return point (that Hub and the Petal the ring was about to do); when
 -- the Holiday is over the plan goes straight back there, with a flight row when flying is quicker on the same continent.
 -- Nowhere else (ticket 08): a holiday quest is a step only as one of the current Leg's rows.
+-- How many of an item the bags hold (holiday errands, Seeds).
+local function itemCount(id)
+    local count = C_Item and C_Item.GetItemCount or GetItemCount
+    return tonumber(E.Call(count, id)) or 0
+end
 do
 local FAIRE = 'Darkmoon Faire'
 local FAIRE_SITE = {elwynn = 1429, mulgore = 1412}
@@ -2000,10 +2005,6 @@ local FAIRE_EVENTS = {[1] = true, [263] = true, [264] = true, [374] = true, [375
 local NEARBY_FLAGS = {'localQuestPickup', 'localQuestTurnIn', 'starterTurnIn', 'localCampIntro'}
 local WORK_ROW = {pickup = {'accept', 'fq:%d:accept:0', 'Accept %s'}, turnin = {'turnin', 'fq:%d:turnin:0', 'Turn in %s'}}
 local OBJECTIVE_ROW = {'objective', 'fq:%d:objective:all', '%s'}
-local function itemCount(id)
-    local count = C_Item and C_Item.GetItemCount or GetItemCount
-    return tonumber(E.Call(count, id)) or 0
-end
 R.holiday = nil
 local function ticked(name)
     local d = E.db
@@ -2393,9 +2394,10 @@ local LOG_MAX = 20   -- the quest log's size in Classic
 -- RingSeeds[q] = {itemID, "source", "npc"/"object", percent or nil, "Dungeon" or nil, "item"}.
 local function seedOf(q) local all = ns.RingSeeds return type(all) == 'table' and all[q] or nil end
 R.SeedOf = seedOf
-local function bagCount(id)
-    local count = C_Item and C_Item.GetItemCount or GetItemCount
-    return tonumber(E.Call(count, id)) or 0
+-- A quest's title, or "quest <id>" when the data has none.
+local function questTitle(q)
+    local f = questFacts(q)
+    return f and f.title or ('quest ' .. tostring(q))
 end
 local function itemName(id, fallback)
     local name = E.ItemName and E.ItemName(id)
@@ -2431,7 +2433,7 @@ end
 -- ever a hint: the builder keeps repeatables off Stops (Combat Task Briefing I in Silithus).
 local function seedFree(q, s, level)
     local f, seed = questFacts(q), seedOf(q)
-    if not (f and seed) or done(s, q) or inLog(s, q) or bagCount(seed[1]) > 0 then return false end
+    if not (f and seed) or done(s, q) or inLog(s, q) or itemCount(seed[1]) > 0 then return false end
     local side = tonumber(f.side) or 0
     if side ~= 0 and side ~= (s.faction == 'Alliance' and 1 or 2) then return false end
     return not level or (tonumber(f.min_level) or 0) <= (tonumber(s.level) or 1)
@@ -2443,13 +2445,17 @@ local function seedOpen(q, s)
     if not completionist() and P.IsGray and P.IsGray(q, s) then return false end
     local planner = ns.ForeverQuestPlanner
     if planner and planner.Eligible then
-        local completed = {}
-        for k, v in pairs(s.completed or NONE) do completed[k] = v end
+        -- Held prerequisites count as done: a small overlay on s.completed (Eligible only indexes it), and s itself
+        -- when nothing is held.
+        local held, state
         for _, p in ipairs(questFacts(q).prerequisites or NONE) do
             local pre = tonumber(p.pre)
-            if pre and pre > 0 and inLog(s, pre) then completed[pre] = true end
+            if pre and pre > 0 and inLog(s, pre) then held = held or {}; held[pre] = true end
         end
-        local ok, yes = pcall(planner.Eligible, q, setmetatable({completed = completed}, {__index = s}))
+        if held then
+            state = setmetatable({completed = setmetatable(held, {__index = s.completed or NONE})}, {__index = s})
+        end
+        local ok, yes = pcall(planner.Eligible, q, state or s)
         if ok and yes ~= true then return false end
     end
     return true
@@ -2504,7 +2510,7 @@ function R.SeedRows(out, s)
             local dest = {mapID = mapID, x = st.x, y = st.y, name = seed[2]}
             dest.zone = P.ZoneName and P.ZoneName(dest) or nil
             out[#out + 1] = {id = id, quest = q, kind = 'accept', title = title, category = 'Questing', destination = dest,
-                body = format('%s, then use %s from your bags: it starts %s.', title, item, f and f.title or ('quest ' .. q)),
+                body = format('%s, then use %s from your bags: it starts %s.', title, item, questTitle(q)),
                 zone = dest.zone, level = f and f.level, questStep = true, seedSource = true, seedItem = seed[1],
                 source = 'Bundled quest facts'}
         end)
@@ -2524,17 +2530,16 @@ function R.SeedUse(out, s)
         if type(row) == 'table' and row.kind == 'accept' and row.questStarterItem and type(row.quest) == 'number' then
             local seed = seedOf(row.quest)
             local name = itemName(row.questStarterItem, seed and seed[6])
-            local f = questFacts(row.quest)
             if held >= most then
                 waits[#waits + 1] = {id = 'gf-plan:seed-waits:' .. row.quest, kind = 'information', category = 'Questing',
                     planAwaiting = true, questStep = false, seedWaits = row.quest,
                     title = format('Use %s once your quest log has room', name),
                     body = format('Your quest log is full (%d of %d). Hand in or abandon a quest, then use %s from your bags: it starts %s.',
-                        held, most, name, f and f.title or ('quest ' .. row.quest))}
+                        held, most, name, questTitle(row.quest))}
                 row = nil
             else
                 row.title = format('Use %s (from your bags)', name)
-                row.body = format('Right-click %s in your bags: it starts %s.', name, f and f.title or ('quest ' .. row.quest))
+                row.body = format('Right-click %s in your bags: it starts %s.', name, questTitle(row.quest))
             end
         end
         if row then n = n + 1; out[n] = row end
@@ -2559,13 +2564,13 @@ function R.SeedHint(ring, hi, pi, s)
     return lines[1] and table.concat(lines, ' ') or nil
 end
 -- The Dungeon run's mention (Q2, R.InsideLine): "Gnomeregan may drop: Grime-Encrusted Ring (10%)." for each named Seed
--- inside the dungeon the character can still take; nil when none. Never a fetch step (R.NotFetched).
+-- inside the dungeon the character can take now (level, prerequisites, gray on Leveling: seedOpen); nil when none. Never a fetch step (R.NotFetched).
 function R.SeedDrops(name, s)
     s = s or E.state
     if type(name) ~= 'string' or type(s) ~= 'table' or type(ns.RingSeeds) ~= 'table' then return nil end
     local key, list = nameKey(name), {}
     for q, seed in pairs(ns.RingSeeds) do
-        if seed[5] and nameKey(seed[5]) == key and seedFree(q, s) then
+        if seed[5] and nameKey(seed[5]) == key and seedOpen(q, s) then
             list[#list + 1] = itemName(seed[1], seed[6]) .. (seed[4] and format(' (%d%%)', seed[4]) or '')
         end
     end
@@ -2638,8 +2643,7 @@ function R.SeedGateRows(s)
         local g = byGate[pre]
         sort(g.names)
         local names = #g.names == 1 and g.names[1] or (table.concat(g.names, ', ', 1, #g.names - 1) .. ' and ' .. g.names[#g.names])
-        local f = questFacts(pre)
-        local title = f and f.title or ('quest ' .. pre)
+        local title = questTitle(pre)
         local giver, hub = giverOf(pre), hubOf(pre, map)
         local where = giver and hub and format('%s, %s', giver, hub) or giver or hub
         rows[#rows + 1] = {id = format('gf-plan:seed-gate:%d:%d', map, pre), kind = 'information', category = 'Questing',

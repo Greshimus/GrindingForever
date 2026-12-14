@@ -2515,7 +2515,7 @@ function P.Apply(out, s)
     for name in pairs(inside or EMPTY) do E.db.dungeonLater[name] = nil end
     -- Seeds (zone-rings 28): a quest-starter item in the bags reads "Use <item>" and leads (or waits for room in the
     -- quest log); a named Seed source on the rings in play is a pickup step at its Stop.
-    if ns.RingPlan and ns.RingPlan.SeedUse then
+    if ns.RingPlan then
         ns.RingPlan.SeedUse(out, s)
         ns.RingPlan.SeedRows(out, s)
     end
@@ -2713,7 +2713,7 @@ function P.Apply(out, s)
         if row.dueAtEntrance then onTop[#onTop + 1] = row else out[#out + 1] = row end
     end
     -- Completionist: named Seed sources here waiting on a prerequisite, one line each under Later (zone-rings 28, Q5).
-    for _, row in ipairs(ns.RingPlan and ns.RingPlan.SeedGateRows and ns.RingPlan.SeedGateRows(s) or EMPTY) do
+    for _, row in ipairs(ns.RingPlan and ns.RingPlan.SeedGateRows(s) or EMPTY) do
         if not dismissed(row.id) then out[#out + 1] = row end
     end
     -- A Gathering trip under way: its rows just before the ring's own (GatheringTrips.lua, farm routes ticket 13).
