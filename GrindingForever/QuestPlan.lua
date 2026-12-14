@@ -15,7 +15,6 @@ local KILL_SECONDS, ELITE_FACTOR, OBJECT_SECONDS, EVENT_SECONDS, STOP_SECONDS = 
 local DEFAULT_CHANCE, MAX_OBJECTIVE_SECONDS = 0.4, 1800
 local FLIGHT_SPEED, FLIGHT_OVERHEAD, FLIGHT_MIN = 28, 90, 1500
 local WAIT_SECONDS, RIDE_SECONDS, UNREACHABLE = 150, 150, 3600
-local KEEP_FIRST = 1.15
 local MAX_STOPS = 40
 local MUST_DO = {'localQuestTurnIn', 'localQuestPickup', 'starterTurnIn', 'localCampIntro', 'dungeonPrep', 'urgentBags', 'questStarterItem'}
 
@@ -522,15 +521,13 @@ function P.Route(m, n, fixed, toEnd)
     return order, pathLength(m, order)
 end
 
--- ---------------------------------------------------------------- hub loops (Stage 2, owner 2026-12-02)
--- A trip runs as a loop: everything at its hub first (hand-ins, then pickups), one circuit through the field doing every
--- objective, then back to the hub to hand in. The hub is the densest cluster of the trip's quest givers (where its
--- pickups and hand-ins are, and where its quests are handed in). A trip with no such cluster is routed as before.
--- Its helpers live in a block sharing one table (S2): this file is close to Lua 5.1's limit of 200 locals.
+-- ---------------------------------------------------------------- Stage 2 helpers
+-- Every zone has a ring or a Host Hub (zone-rings 27), and a Capital's quests are its home ring's (zone-rings 29, Q9):
+-- the pre-ring "one loop per hub" planner is gone (live-audit 07). These helpers share one table (S2): this file is
+-- close to Lua 5.1's limit of 200 locals.
 local S2 = {HUB_YARDS = 200}
 do
 local HUB_YARDS = S2.HUB_YARDS
-local KIND_ORDER = {turnin = 1, accept = 2, objective = 3}
 local function endPoint(q)
     local e = ns.QuestLocationEvidence and ns.QuestLocationEvidence[q]
     local p = type(e) == 'table' and type(e.endPoints) == 'table' and e.endPoints[1]
@@ -541,132 +538,7 @@ function S2.near(a, b)
     local d = a and b and yards(a, b)
     return d ~= nil and d <= HUB_YARDS
 end
-function S2.hub(block)
-    local spots = {}
-    for _, st in ipairs(block.stops) do
-        if st.row.kind ~= 'objective' then spots[#spots + 1] = st.loc
-        else
-            local e = endPoint(st.row.quest)
-            if e and e.mapID == block.mapID then spots[#spots + 1] = e end
-        end
-    end
-    local best, bestCount
-    for _, a in ipairs(spots) do
-        local count = 0
-        for _, b in ipairs(spots) do if S2.near(a, b) then count = count + 1 end end
-        if not bestCount or count > bestCount then best, bestCount = a, count end
-    end
-    if bestCount and bestCount >= 2 then return best end
-end
-function S2.loop(block, start, speed, faction)
-    if block.bagRun then return false end
-    local hub = block.hubHint or S2.hub(block)
-    if not hub then return false end
-    local atHub, field = {}, {}
-    for _, st in ipairs(block.stops) do
-        if S2.near(st.loc, hub) then atHub[#atHub + 1] = st else field[#field + 1] = st end
-    end
-    if #field == 0 then return false end
-    sort(atHub, function(a, b)
-        local ka, kb = KIND_ORDER[a.row.kind] or 4, KIND_ORDER[b.row.kind] or 4
-        if ka ~= kb then return ka < kb end
-        return tostring(a.row.id) < tostring(b.row.id)
-    end)
-    local points = {hub}
-    for _, st in ipairs(field) do points[#points + 1] = st.loc end
-    points[#points + 1] = hub
-    local order, circuit = P.Route(matrix(points, speed, faction), #points, nil, true)
-    block.route = {}
-    for _, st in ipairs(atHub) do block.route[#block.route + 1] = st end
-    for i = 2, #order - 1 do block.route[#block.route + 1] = field[order[i] - 1] end
-    -- Quests handed in back at the hub when the circuit is done.
-    local returns, n = {}, 0
-    for _, st in ipairs(block.route) do
-        local q = st.row.quest
-        if st.row.kind == 'objective' and not returns[q] and S2.near(endPoint(q), hub) then returns[q], n = true, n + 1 end
-    end
-    block.hub, block.returns, block.last = hub, returns, hub
-    block.travel = (start and legSeconds(start, hub, speed, faction) or 0) + circuit
-    block.minutes = (block.travel + block.work + n * STOP_SECONDS) / 60
-    return true
-end
--- A zone with two towns of quest givers runs as two loops (owner, 2026-12-02: "Split them into separate loops"): every
--- cluster of 2+ quest givers at least HUB_GAP yards from the others is a hub; pickups and hand-ins go to the nearest hub,
--- objectives to the hub where their quest is handed in (else the nearest). Each part is routed as its own loop.
-local HUB_GAP, MAX_HUBS = 600, 3
-local function giverSpots(block)
-    local spots = {}
-    for _, st in ipairs(block.stops) do
-        if st.row.kind ~= 'objective' then spots[#spots + 1] = st.loc
-        else
-            local e = endPoint(st.row.quest)
-            if e and e.mapID == block.mapID then spots[#spots + 1] = e end
-        end
-    end
-    return spots
-end
-function S2.hubs(block)
-    local spots, hubs = giverSpots(block), {}
-    while #hubs < MAX_HUBS do
-        local best, bestCount
-        for _, a in ipairs(spots) do
-            local apart = true
-            for _, h in ipairs(hubs) do
-                local d = yards(a, h)
-                if not d or d < HUB_GAP then apart = false break end
-            end
-            if apart then
-                local count = 0
-                for _, b in ipairs(spots) do if S2.near(a, b) then count = count + 1 end end
-                if not bestCount or count > bestCount then best, bestCount = a, count end
-            end
-        end
-        if not (bestCount and bestCount >= 2) then break end
-        hubs[#hubs + 1] = best
-    end
-    return hubs
-end
-local function nearestHub(hubs, loc)
-    local best, bestD
-    for i, h in ipairs(hubs) do
-        local d = yards(loc, h)
-        if d and (not bestD or d < bestD) then best, bestD = i, d end
-    end
-    return best
-end
--- The parts of a zone's block, one per hub (or the block itself). `make` builds an empty block for the zone.
-function S2.split(block, make, add)
-    if block.bagRun then return {block} end
-    local hubs = S2.hubs(block)
-    if #hubs < 2 then return {block} end
-    local parts = {}
-    for i, h in ipairs(hubs) do
-        local part = make(block.mapID, block.zone)
-        part.hubHint, part.siblingOf = h, block
-        parts[i] = part
-    end
-    for _, st in ipairs(block.stops) do
-        local anchor = st.row.kind == 'objective' and endPoint(st.row.quest)
-        if not (anchor and anchor.mapID == block.mapID) then anchor = st.loc end
-        local part = parts[nearestHub(hubs, anchor) or 1]
-        add(part, st)
-    end
-    local kept = {}
-    for _, part in ipairs(parts) do
-        if part.stops[1] then
-            -- The hub's quest giver names the loop: "Stonetalon Mountains (Mor'rogal)".
-            for _, st in ipairs(part.stops) do
-                if st.row.kind ~= 'objective' and type(st.loc.name) == 'string' and S2.near(st.loc, part.hubHint) then
-                    part.zone = format('%s (%s)', block.zone, st.loc.name)
-                    break
-                end
-            end
-            kept[#kept + 1] = part
-        end
-    end
-    return #kept > 1 and kept or {block}
-end
--- A zone's loops run back to back: later parts follow the first one wherever it lands.
+-- A ring's Petals run back to back: later parts follow the first one wherever it lands.
 function S2.keepSiblings(blocks)
     local out, placed = {}, {}
     for _, b in ipairs(blocks) do
@@ -684,24 +556,14 @@ end
 end
 
 -- `toward`: where the character goes after this trip, so the trip ends on that side.
-local function routeBlock(block, start, speed, faction, keepRow, toward)
+local function routeBlock(block, start, speed, faction, toward)
     if block.holiday and ns.RingPlan.RouteHoliday(block, start, speed, faction) then return end
     if block.ring and ns.RingPlan.Route(block, start, speed, faction) then return end
-    if S2.loop(block, start, speed, faction) then return end
     local points = {start or block.stops[1].loc}
     for _, st in ipairs(block.stops) do points[#points + 1] = st.loc end
     if toward then points[#points + 1] = toward end
     local m = matrix(points, speed, faction)
     local order, travel = P.Route(m, #points, nil, toward ~= nil)
-    if keepRow then
-        for i, st in ipairs(block.stops) do
-            if st.row.id == keepRow and order[2] ~= i + 1 then
-                local fixedOrder, fixedTravel = P.Route(m, #points, i + 1, toward ~= nil)
-                if fixedTravel <= travel * KEEP_FIRST + 30 then order, travel = fixedOrder, fixedTravel end
-                break
-            end
-        end
-    end
     local stops = #order
     if toward then
         stops = stops - 1
@@ -716,7 +578,6 @@ end
 -- ---------------------------------------------------------------- class training
 -- Every class's trainer spells, levels and costs come with GF (PlanData, WhatsTraining's Forever data). When a class
 -- trainer window opens GF also reads it, so prices there (with any reputation discount) replace the listed ones.
-local TRAINER_NEAR_SECONDS = 120
 local TRAINING_LOOKBACK = 9 -- untrained ranks older than this many levels are taken as deliberate skips
 local RACE_IDS = {Human = 1, Orc = 2, Dwarf = 3, NightElf = 4, Scourge = 5, Tauren = 6, Gnome = 7, Troll = 8}
 local function spellKnown(id)
@@ -1665,7 +1526,7 @@ local function routeLater(blocks, start, speed, faction)
     local from = blocks[1].last or start
     for k = 2, #blocks do
         local nextUp = blocks[k + 1]
-        routeBlock(blocks[k], from, speed, faction, nil, nextUp and nextUp.route[1] and nextUp.route[1].loc)
+        routeBlock(blocks[k], from, speed, faction, nextUp and nextUp.route[1] and nextUp.route[1].loc)
         from = blocks[k].last or from
     end
 end
@@ -1931,17 +1792,8 @@ function P.Build(rows, s, pace, bags)
             if not addStop(b, st) then tail[#tail + 1] = st end
         end
     end
-    -- Zones with two towns of quest givers: one loop per hub (Stage 2).
-    local split = {}
-    for _, b in ipairs(blocks) do
-        -- A zone with a Zone ring is one block, routed round the ring (RingPlan.lua) and cut into Petals at the end.
-        b.ring = not b.bagRun and ns.RingPlan and ns.RingPlan.Has(b.mapID) or nil
-        for i, part in ipairs(b.ring and {b} or S2.split(b, newBlock, addStop)) do
-            split[#split + 1] = part
-            if i == 1 then byZone[b.mapID] = part end
-        end
-    end
-    blocks = split
+    -- A zone with a Zone ring is one block, routed round the ring (RingPlan.lua) and cut into Petals at the end.
+    for _, b in ipairs(blocks) do b.ring = not b.bagRun and ns.RingPlan and ns.RingPlan.Has(b.mapID) or nil end
     local here = start and start.mapID
     local committed = committedTrip(byZone)
     -- Standing in a Capital or a zone with no Hub of its own counts as the ring that carries it (zone-rings 27).
@@ -1953,7 +1805,7 @@ function P.Build(rows, s, pace, bags)
         blocks = ns.RingPlan.NoCriticalTrips(blocks, s, tail, homeMap, newBlock, addStop)
     end
     for _, b in ipairs(blocks) do
-        routeBlock(b, start, speed, faction, P.firstRow)
+        routeBlock(b, start, speed, faction)
         -- A Holiday starting at a Hub: the ring's walk from here is the Return point (holiday rings ticket 06).
         if b.ring and ns.RingPlan then ns.RingPlan.SaveReturn(b) end
     end
@@ -1984,7 +1836,7 @@ function P.Build(rows, s, pace, bags)
     if ns.RingPlan then ns.RingPlan.TripOrder(blocks, s, lead, speed, faction) end
     -- The bag trip goes first; the other trips follow from where it ends.
     if run and run.stops[1] then
-        routeBlock(run, start, speed, faction, P.firstRow)
+        routeBlock(run, start, speed, faction)
         table.insert(blocks, 1, run)
     end
     if holiday and holiday.stops[1] then
@@ -2043,8 +1895,7 @@ local function spaces(n) return format('%d bag %s', n, n == 1 and 'space' or 'sp
 local function firstStopLine(b)
     if not b.bagRun then
         return format('Plan: stop 1 of %d in %s. This trip: about %d min, %s.%s', #b.route, b.zone, floor(b.minutes + 0.5), blockGains(b),
-            (b.hub and ' A loop: hand-ins and pickups at the hub first, one circuit through the field, then back to the hub.' or '')
-            .. (b.legLine and (' ' .. b.legLine) or ''))
+            b.legLine and (' ' .. b.legLine) or '')
     end
     local why = b.free <= LOW_BAG_SLOTS and format('Your bags are nearly full (%d free)', b.free) or 'Finishing the trip to free bag space'
     return format('Plan: %s: these %d hand-ins free %s. This trip: about %d min, %s.', why, #b.route, spaces(b.freed), floor(b.minutes + 0.5), blockGains(b))
@@ -2223,6 +2074,29 @@ function P.MarkRun(rows, name, n)
         end
     end
     P.trips = {gen = tripGen, format('Now: %s run · %d %s', name, stops, stops == 1 and 'stop' or 'stops'), 'Then', 'Later'}
+end
+-- A Capital visit under way (zone-rings 29): its first `n` rows are "Now: Capital visit · Thunder Bluff · 4 stops"
+-- (`name` is "Capital visit · Thunder Bluff");
+-- the trip that leads the plan follows as "Then", everything after it Later.
+function P.MarkVisit(rows, plan, n, name)
+    local stops, trips = 0, P.trips or {}
+    tripGen = tripGen + 1
+    for i, row in ipairs(rows) do
+        if type(row) == 'table' then
+            row._trip = row._tripGen == trips.gen and row._trip or 1
+            row._tripGen = tripGen
+            if i <= n then
+                row._trip = 1
+                if not row.visitBack then stops = stops + 1 end
+            else
+                row._trip = min(3, (row._trip or 1) + 1)
+            end
+        end
+    end
+    local first = plan and plan.blocks and plan.blocks[1]
+    local visitLine = stops > 0 and format('Now: %s \194\183 %d %s', tostring(name), stops, stops == 1 and 'stop' or 'stops')
+        or format('Now: %s \194\183 way back', tostring(name))
+    P.trips = {gen = tripGen, visitLine, first and tripLine('Then', first) or 'Then', trips[3] or 'Later'}
 end
 -- The group of each step shown (1 Now, 2 Then, 3 Later) and the heading lines, or nil when the list isn't the plan's
 -- (the Gathering or Crafting view, a farming circuit). Steps GF builds after the plan (a group of nearby
@@ -2441,10 +2315,11 @@ end
 -- No recipe is a step for keeping a profession on pace either, and there is no "Gather on this trip" step: Wayside nodes
 -- and Gathering trips (GatheringTrips.lua) do that job (farm routes ticket 13).
 local function recipeRows(out)
-    local promoted, kept, nearby = false, {}, {}
+    local promoted, kept, nearby, all = false, {}, {}, {}
     for _, row in ipairs(out) do
         local r = type(row) == 'table' and row.kind == 'recipe' and type(row.recipe) == 'table' and row.recipe
         if r then
+            all[#all + 1] = row
             if row.nearbyRecipeVendor then nearby[#nearby + 1] = row end
             promoted = true
         else
@@ -2453,6 +2328,8 @@ local function recipeRows(out)
     end
     for i = 1, max(#out, #kept) do out[i] = kept[i] end
     P.recipesNearby = nearby[1] and nearby or nil
+    -- Every recipe to buy: a Capital visit takes those sold there along (CapitalVisit.lua, zone-rings 29).
+    P.recipeRows = all
     return promoted
 end
 
@@ -2738,7 +2615,6 @@ function P.Apply(out, s)
         end
         P.bagFrees = total
     end
-    P.firstRow = firstBlock and firstBlock.route[1] and firstBlock.route[1].row.id or nil
     -- Extra lines on the first stop: class training, a dungeon reminder (never a recommendation).
     plan.training = P.Training(s)
     local trainingNote = P.TrainingNote(s, plan.training, plan.speed)
@@ -2778,15 +2654,6 @@ function P.Apply(out, s)
     local back = ns.RingPlan and ns.RingPlan.ReturnFlight(plan, s)
     if back and not dismissed(back.id) then
         table.insert(out, at, back)
-        at = at + 1
-    end
-    if trainingNote and trainingNote.trainer and trainingNote.seconds and trainingNote.seconds <= TRAINER_NEAR_SECONDS
-        and not dismissed('gf-plan:training') and P.CanAffordTraining(s, plan.training) then
-        local t = trainingNote.trainer
-        table.insert(out, at, {id = 'gf-plan:training', kind = 'information', category = 'Questing', title = 'Train at your class trainer',
-            body = trainingNote.text:gsub('^Plan: ', '') .. (#plan.training.list > 0 and ('\n' .. abilityNames(plan.training.list, 6)) or '')
-                .. ((P.TomesNow(s)) and ('\n' .. (P.TomesNow(s))) or ''),
-            destination = P.Spot(t, 'Class trainer'), planTraining = true, questStep = false})
         at = at + 1
     end
     -- The "Next:" card (QuestRoadmap.lua, live-audit 11): the Road to 60's next ring, only when the plan has no trip at all.
@@ -2843,8 +2710,16 @@ function P.Apply(out, s)
     if ns.ProfessionTrips then ns.ProfessionTrips.Insert(out, plan, s, at) end
     -- A due dungeon's line at its entrance goes on top (zone-rings 31, Q5 C).
     for i, row in ipairs(onTop) do table.insert(out, i, row) end
+    -- A Capital visit (zone-rings 29): one line under Later while held, else its stops lead (CapitalVisit.lua).
+    local visit, visitLater, visitName = 0, nil, nil
+    if ns.CapitalVisit then
+        local ok, n, later, name = pcall(ns.CapitalVisit.Apply, out, s, plan)
+        if ok then visit, visitLater, visitName = n or 0, later, name else P.lastError = 'visit: ' .. tostring(n) end
+        if visitLater and not dismissed(visitLater.id) then out[#out + 1] = visitLater end
+    end
     P.StartingStep(s, out)
     markTrips(out, plan, after)
+    if visit > 0 then P.MarkVisit(out, plan, visit, visitName) end
     -- Every plan step names its destination (a step added later without one would break the guide arrow's text).
     for _, row in ipairs(out) do
         local d = row.destination

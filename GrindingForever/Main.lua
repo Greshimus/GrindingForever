@@ -7487,7 +7487,9 @@ function N.LayoutStepRows(visible,start)
     -- run under way: Stop Dungeon Prep and Skip ("not this run" on a fetch step). Zone-rings 31.
     local due=step.dueDungeon~=nil
     local runStep=prep and prep.IsRunStep and prep.IsRunStep(step)
-    r.done.label:SetText(due and 'Prepare Quests' or runStep and 'Stop Dungeon Prep' or step.specChoice and 'Pick' or 'Done') -- a specialization choice (ProfessionTrips.lua)
+    -- A held Capital visit's line under Later: Go now starts it at once (zone-rings 29, Q7).
+    local visit=step.capitalVisitDue
+    r.done.label:SetText(due and 'Prepare Quests' or visit and 'Go now' or runStep and 'Stop Dungeon Prep' or step.specChoice and 'Pick' or 'Done') -- a specialization choice (ProfessionTrips.lua)
     r.skip.label:SetText(due and (step.dueAtEntrance and 'Not now' or 'Dungeon details') or preparing and 'Stop Dungeon Prep' or dungeonRun and 'Stop Directions' or 'Skip')
       local showDone=manual and not dungeonRun or due or runStep
       r.done:SetShown(showDone);r.skip:Show()
@@ -13113,8 +13115,25 @@ R.trainSkips={}
 -- The character's state for TrainingErrands.lua (it loads after Main.lua, so it asks for this at call time).
 function ns.TrainingLive()
  local snapshot=R.Snapshot()
+ local CV=ns.CapitalVisit
  return {level=read(UnitLevel,'player')or 1,faction=E.state and E.state.faction or read(UnitFactionGroup,'player'),
-  skills=snapshot.skills or{},count=count}
+  skills=snapshot.skills or{},count=count,classTraining=CV and E.state and CV.ClassTraining(E.state)or nil}
+end
+-- The hearth for a Capital visit's way there and back (CapitalVisit.lua, zone-rings 29): where it is set, whether the
+-- Hearthstone is off cooldown, and a shaman's Astral Recall known and ready.
+local function cooledDown(start,duration)
+ start,duration=tonumber(start),tonumber(duration)or 0
+ return start~=nil and(start==0 or start+duration<=(read(GetTime)or 0))
+end
+function ns.HearthLive()
+ local itemCooldown=C_Container and C_Container.GetItemCooldown or GetItemCooldown
+ local ready=(read(GetItemCount,6948)or 0)>0 and cooledDown(read(itemCooldown,6948))
+ local recall=read(IsPlayerSpell,556)==true
+ if recall then
+  local cd=C_Spell and C_Spell.GetSpellCooldown and read(C_Spell.GetSpellCooldown,556)
+  if type(cd)=='table'then recall=cooledDown(cd.startTime,cd.duration)else recall=cooledDown(read(GetSpellCooldown,556))end
+ end
+ return {bind=read(GetBindLocation),ready=ready or false,recall=recall or false}
 end
 function R.WithTraining(rows)
  local CS,TR=ns.CraftingSession,ns.TrainingErrands
@@ -14455,6 +14474,11 @@ local done=P.Done
 function P.Done(...)
  local sel=P.selected
  if sel and sel.dueDungeon then return prep.Start(sel.dueDungeon)end
+ -- Go now on a held Capital visit (zone-rings 29): its stops lead at once; the Petal lock stays as it is.
+ if sel and sel.capitalVisitDue and ns.CapitalVisit then
+  if ns.CapitalVisit.GoNow()then resync()end
+  return true
+ end
  if prep.IsRunStep(sel)then return prep.Stop()end
  return done(...)
 end

@@ -115,6 +115,7 @@ CraftingMarket.lua
 Writs.lua
 TrainingErrands.lua
 ProfessionTrips.lua
+CapitalVisit.lua
 ProfessionSection.lua
 WaysideNodes.lua
 TurnInErrands.lua

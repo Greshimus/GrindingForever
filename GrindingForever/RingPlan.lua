@@ -886,23 +886,7 @@ local function inTownOf(loc, spots)
     end
     return false
 end
--- The class trainer in that town, when there is training to do: "Plan: train at Grezz Ragefist while you're in
--- Orgrimmar (8 new abilities)."
-local function trainLine(s, spots, zone)
-    local D = ns.PlanData
-    local list = D and D.classTrainers and D.classTrainers[tostring(s.class or ''):upper()]
-    local training = list and P.Training and P.Training(s)
-    if not (training and (#(training.list or {}) > 0 or training.guess)) then return nil end
-    -- Same rule as the training step: never while the money covers none of the abilities (QuestPlan P.CanAffordTraining).
-    if P.CanAffordTraining and not P.CanAffordTraining(s, training) then return nil end
-    for _, t in ipairs(list) do
-        if (not t.faction or t.faction == s.faction) and inTownOf(t, spots) then
-            local n = #(training.list or {})
-            return format('Plan: train at %s while you\'re in %s%s.', t.name, zone,
-                n > 0 and format(' (%d new %s)', n, n == 1 and 'ability' or 'abilities') or '')
-        end
-    end
-end
+-- Class training due in a Trip's town is a stop of that Trip (zone-rings 29, Q8: CapitalVisit.lua), no longer a line.
 -- Profession training due (crafting plan ticket 09) whose trainer or rank-book vendor is in that town: "Plan: train
 -- Expert Tailoring at Josef Gregorian while you're in Undercity." The next city visit takes it along.
 local function professionLine(spots, zone)
@@ -962,25 +946,36 @@ local CLASS_TRAVEL = {    -- spell, where it lands (about)
     {spell = 3561, name = 'Teleport: Stormwind', mapID = 1453, x = 39.6, y = 79.6},
     {spell = 3562, name = 'Teleport: Ironforge', mapID = 1455, x = 25.5, y = 7.4},
     {spell = 3565, name = 'Teleport: Darnassus', mapID = 1457, x = 40.0, y = 82.0},
+    -- A mage's Portals land where the Teleports do (zone-rings 29, Q4).
+    {spell = 11417, name = 'Portal: Orgrimmar', mapID = 1454, x = 48.0, y = 58.0},
+    {spell = 11418, name = 'Portal: Undercity', mapID = 1458, x = 84.0, y = 16.0},
+    {spell = 11420, name = 'Portal: Thunder Bluff', mapID = 1456, x = 22.0, y = 18.0},
+    {spell = 10059, name = 'Portal: Stormwind', mapID = 1453, x = 39.6, y = 79.6},
+    {spell = 11416, name = 'Portal: Ironforge', mapID = 1455, x = 25.5, y = 7.4},
+    {spell = 11419, name = 'Portal: Darnassus', mapID = 1457, x = 40.0, y = 82.0},
 }
 local CAST_SECONDS, QUICKER_SECONDS = 10, 30
 local CAPITAL_NAME = {[1453] = 'Stormwind City', [1454] = 'Orgrimmar', [1455] = 'Ironforge', [1456] = 'Thunder Bluff',
     [1457] = 'Darnassus', [1458] = 'Undercity'}
 -- The town a stop is in, for the trip's lines: a capital when the spot lies inside the city's own map (Turak Runetotem is
 -- filed on Mulgore's map but stands in Thunder Bluff), else the zone.
-local function townName(loc)
-    if CAPITAL_NAME[loc.mapID] then return CAPITAL_NAME[loc.mapID] end
+-- The Capital (its map) a spot lies in, or nil.
+function R.CapitalOf(loc)
+    if type(loc) ~= 'table' or not loc.mapID then return nil end
+    if CAPITAL_NAME[loc.mapID] then return loc.mapID end
     local i, a, b = E.World(loc.mapID, loc.x, loc.y)
-    if i then
-        for m, name in pairs(CAPITAL_NAME) do
-            local j, a1, b1 = E.World(m, 0, 0)
-            local _, a2, b2 = E.World(m, 100, 100)
-            if j == i and a1 and a2 and a >= math.min(a1, a2) and a <= math.max(a1, a2) and b >= math.min(b1, b2) and b <= math.max(b1, b2) then
-                return name
-            end
+    if not i then return nil end
+    for m in pairs(CAPITAL_NAME) do
+        local j, a1, b1 = E.World(m, 0, 0)
+        local _, a2, b2 = E.World(m, 100, 100)
+        if j == i and a1 and a2 and a >= math.min(a1, a2) and a <= math.max(a1, a2) and b >= math.min(b1, b2) and b <= math.max(b1, b2) then
+            return m
         end
     end
-    return P.ZoneName(loc)
+end
+local function townName(loc)
+    local m = R.CapitalOf(loc)
+    return m and CAPITAL_NAME[m] or P.ZoneName(loc)
 end
 local classIndex, classMemo = nil, {}
 -- Every chain's quests (any faction): quest -> true. Profession trip chains too (crafting plan ticket 10).
@@ -1181,6 +1176,12 @@ local function goldLine(s, spots)
         end
     end
 end
+-- The class travel spells this character knows (a mage's Teleports and Portals, a druid's Teleport: Moonglade).
+function R.ClassTravel()
+    local out = {}
+    for _, t in ipairs(CLASS_TRAVEL) do if spellKnown(t.spell) then out[#out + 1] = t end end
+    return out
+end
 -- Class travel the character knows, when it reaches the trip's first stop quicker than the usual way.
 local function travelLine(s, to)
     if type(to) ~= 'table' or type(s.position) ~= 'table' then return nil end
@@ -1270,7 +1271,7 @@ local function classTrips(blocks, s, make, add, current)
             b.alsoLines = b.alsoLines or {}
             b.alsoLines[#b.alsoLines + 1] = PT and PT.ChainLine(w.d.chain, s, wf and wf.title or ('quest ' .. w.d.quest), t.zone) or nil
         end
-        b.trainLine = trainLine(s, t.spots, t.zone) or goldLine(s, t.spots)
+        b.trainLine = goldLine(s, t.spots)
         b.professionLine = professionLine(t.spots, t.zone)
         b.legLine = travelLine(s, t.lead and t.lead.loc or t.spots[1])
         out[#out + 1] = b

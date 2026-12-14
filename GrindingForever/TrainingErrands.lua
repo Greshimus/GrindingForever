@@ -223,6 +223,20 @@ function T.Rows(state, town, due)
             end
         end
     end
+    -- New class abilities the money covers, at a class trainer in this town (zone-rings 29, Q3: a Town on the ring
+    -- under way covering every due reason makes this Hub errand instead of a Capital visit).
+    local c = state.classTraining
+    if type(c) == 'table' and (c.count or 0) > 0 and c.affordable then
+        for _, s in ipairs(c.trainers or NONE) do
+            if sides(s, state.faction) and here(town, s) then
+                rows[#rows + 1] = {id = ID .. 'class:' .. tostring(state.level), kind = 'profession', integratedProfession = true,
+                    hubErrand = true, trainErrand = 'class', category = 'Questing', craftReady = true, profession = 'class',
+                    townKey = town.key, title = 'Train at ' .. s.name, detail = c.text, body = c.text,
+                    destination = s.x and {mapID = s.mapID, x = s.x, y = s.y, name = s.name} or nil}
+                break
+            end
+        end
+    end
     return rows
 end
 
