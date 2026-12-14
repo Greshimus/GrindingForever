@@ -6,6 +6,8 @@
 -- quests picked up on another ring (or in a Capital) and handed in at one of this ring's Hubs, the ring they open.
 -- A Stop with m= is on that map (a Petal its Hub carries for a zone with no Hub of its own); a Hub with m= and
 -- capital=true is a Capital on its Host Zone's ring; host = the ring carrying this map's Petals or Capital Hub.
+-- A zone with no map of its own (Blackrock Mountain, zone-rings 30) is keyed by its Area ID (25); its Hub has m=
+-- the map the game shows there, with no capital=.
 -- One table per faction, keyed by uiMapID (a zone may have a Horde and an Alliance ring): ZoneRings holds the
 -- Horde rings, AllianceZoneRings the Alliance ones; RingPlan.lua reads the player's own.
 -- A Petal's hints = {questID, itemID, "source", percent}: a named Seed source that seldom drops its item (zone-rings 28).
@@ -13,6 +15,18 @@
 local _, ns = ...
 ns.ZoneRings = ns.ZoneRings or {}
 ns.AllianceZoneRings = ns.AllianceZoneRings or {}
+ns.ZoneRings[25] = {zone="Blackrock Mountain",faction="Horde",levels={58,58},
+ unplaced={},
+ branches={{9032,1411,"Orgrimmar","Bodley"}},
+ hubs={
+  {name="Bodley",m=1428,x=32.24,y=25.83,levels={58,58},
+   pickup={8961,8962,8963,8964,8965,8966,8967,8968,8969,8970,8985,8986,8987,8988,8989,8990,8991,8992,8994,8995,8998},
+   turnin={8961,8962,8963,8964,8965,8966,8967,8968,8969,8970,8985,8986,8987,8988,8989,8990,8991,8992,8994,8996,9032},
+   vendor={},repair={},flight={},inn={},
+   work={},
+   petals={
+   }},
+}}
 ns.ZoneRings[1411] = {zone="Durotar",faction="Horde",levels={1,60},
  unplaced={},
  branches={{1839,1413,"The Crossroads","Sen'jin Village"},{2935,1424,"Tarren Mill","Sen'jin Village"},{96078,1434,"Grom'gol Base Camp","Sen'jin Village"},{96999,2482,"Zet'gan","Sen'jin Village"}},
@@ -353,10 +367,10 @@ ns.ZoneRings[1423] = {zone="Eastern Plaguelands",faction="Horde",levels={35,60},
    vendor={"Craftsman Wilhelm","Jase Farlane","Jessica Chambers","Quartermaster Miranda Breechlock"},repair={"Craftsman Wilhelm"},flight={"Georgia"},inn={},
    work={{5265,"turnin"}},
    petals={
-    {yards=5476,stops={{x=69.93,y=53.73,work={{5281,"pickup"},{6021,"pickup"},{6021,"turnin"}}},{x=75.21,y=71.17,work={{6147,"pickup"},{6146,"turnin"}}},{x=76.12,y=72.48,work={{7667,"item"}}},{x=53.9,y=67.86,work={{9128,"item"},{9232,"item"},{9234,"item"},{9235,"item"},{9236,"item"},{9237,"item"},{9238,"item"},{9239,"item"},{9240,"item"},{9241,"item"},{9242,"item"},{9243,"item"},{9244,"item"},{9245,"item"},{9246,"item"}}},{x=30.92,y=77.78,work={{5942,"turnin"},{5149,"pickup"},{5152,"pickup"},{5241,"pickup"},{5942,"pickup"},{5142,"turnin"},{5149,"turnin"},{5601,"turnin"},{5721,"turnin"}}},{x=61.85,y=57.51,work={{5542,"kill"},{6148,"kill"}}}}},
+    {yards=5537,stops={{x=69.93,y=53.73,work={{5281,"pickup"},{6021,"pickup"},{6021,"turnin"}}},{x=71.91,y=67.4,work={{5542,"kill"},{6148,"kill"},{8964,"item"},{8987,"item"}}},{x=75.21,y=71.17,work={{6147,"pickup"},{6146,"turnin"}}},{x=76.12,y=72.48,work={{7667,"item"}}},{x=53.9,y=67.86,work={{9128,"item"},{9232,"item"},{9234,"item"},{9235,"item"},{9236,"item"},{9237,"item"},{9238,"item"},{9239,"item"},{9240,"item"},{9241,"item"},{9242,"item"},{9243,"item"},{9244,"item"},{9245,"item"},{9246,"item"}}},{x=30.92,y=77.78,work={{5942,"turnin"},{5149,"pickup"},{5152,"pickup"},{5241,"pickup"},{5942,"pickup"},{5142,"turnin"},{5149,"turnin"},{5601,"turnin"},{5721,"turnin"}}}}},
     {yards=8339,stops={{x=53.45,y=58.52,work={{84319,"pickup"},{84319,"turnin"}}},{x=28.95,y=68.44,work={{5542,"kill"},{5543,"kill"},{5781,"item"},{6021,"item"},{6135,"item"},{9665,"kill"},{5721,"kill"}}},{x=23.58,y=73.78,work={{6024,"turnin"},{6024,"pickup"},{84332,"pickup"},{84332,"turnin"},{84414,"turnin"},{84414,"pickup"}}},{x=22.23,y=63.51,work={{6022,"pickup"},{6042,"pickup"},{6133,"pickup"},{6135,"pickup"},{6136,"pickup"},{6144,"pickup"},{6146,"pickup"},{6148,"pickup"},{6163,"pickup"},{97186,"pickup"},{5961,"turnin"},{6022,"turnin"},{6042,"turnin"},{6133,"turnin"},{6135,"turnin"},{6136,"turnin"},{6145,"turnin"},{6147,"turnin"},{6148,"turnin"},{6163,"turnin"},{97186,"turnin"}}},{x=8.01,y=55.45,work={{7790,"pickup"}}},{x=43.46,y=51.71,work={{6042,"kill"}}}}},
     {yards=7123,stops={{x=52.44,y=45.64,work={{5181,"item"}}},{x=5.16,y=35.57,work={{5542,"pickup"},{5543,"pickup"},{5544,"pickup"},{5742,"pickup"},{5781,"pickup"},{5845,"pickup"},{5846,"pickup"},{5861,"pickup"},{5542,"turnin"},{5543,"turnin"},{5544,"turnin"},{5742,"turnin"},{5781,"turnin"},{5845,"turnin"},{5848,"turnin"}}},{x=4.04,y=32.99,work={{7790,"turnin"}}}}},
-    {yards=6437,stops={{x=63.09,y=36.12,work={{5542,"kill"},{5544,"item"},{5845,"item"},{6042,"kill"},{9121,"item"},{9122,"item"},{9124,"item"},{9126,"item"},{9128,"item"},{9230,"item"},{9232,"item"},{9234,"item"},{9235,"item"},{9236,"item"},{9237,"item"},{9238,"item"},{9239,"item"},{9240,"item"},{9241,"item"},{9242,"item"},{9243,"item"},{9244,"item"},{9245,"item"},{9246,"item"},{9665,"kill"},{5124,"item"},{5166,"item"},{5167,"item"},{5889,"item"},{6610,"item"},{7667,"item"},{8256,"item"},{8924,"item"}}},{x=60.31,y=20.27,work={{5065,"item"}}},{x=53.72,y=17.41,work={{6024,"item"},{6133,"kill"},{6133,"item"},{6136,"kill"},{6145,"item"},{9665,"kill"}}},{x=50.92,y=11.48,work={{97988,"pickup"},{98109,"turnin"}}},{x=19.19,y=19.36,work={{6041,"kill"},{9665,"kill"}}}}},
+    {yards=6533,stops={{x=63.09,y=36.12,work={{5542,"kill"},{5544,"item"},{5845,"item"},{6042,"kill"},{9121,"item"},{9122,"item"},{9124,"item"},{9126,"item"},{9128,"item"},{9230,"item"},{9232,"item"},{9234,"item"},{9235,"item"},{9236,"item"},{9237,"item"},{9238,"item"},{9239,"item"},{9240,"item"},{9241,"item"},{9242,"item"},{9243,"item"},{9244,"item"},{9245,"item"},{9246,"item"},{9665,"kill"},{5124,"item"},{5166,"item"},{5167,"item"},{5889,"item"},{6610,"item"},{7667,"item"},{8256,"item"},{8924,"item"}}},{x=60.31,y=20.27,work={{5065,"item"}}},{x=53.72,y=17.41,work={{6024,"item"},{6133,"kill"},{6133,"item"},{6136,"kill"},{6145,"item"},{9665,"kill"}}},{x=50.92,y=11.48,work={{97988,"pickup"},{98109,"turnin"}}},{x=19.19,y=19.36,work={{6041,"kill"},{9665,"kill"}}},{x=51.39,y=30.59,work={{9121,"item"}}}}},
    }},
   {name="Egan",x=11.36,y=26.6,levels={55,60},
    pickup={5282,6164},
@@ -377,9 +391,8 @@ ns.ZoneRings[1424] = {zone="Hillsbrad Foothills",faction="Horde",levels={13,60},
    vendor={"Christoph Jeffcoat","Derak Nightfall","Innkeeper Shay","Jason Lemieux","Kayren Soothallow","Mallen Swain","Ott"},repair={"Ott"},flight={},inn={},
    work={{549,"pickup"},{566,"pickup"},{567,"pickup"},{524,"turnin"}},
    petals={
-    {yards=3103,stops={{x=69.47,y=32.14,work={{498,"object"}}},{x=79.71,y=43.17,work={{549,"kill"},{1066,"item"}}},{x=81.01,y=46.61,work={{549,"kill"}}},{x=70.99,y=62.42,work={{509,"item"},{515,"item"},{517,"item"},{541,"kill"},{547,"item"},{549,"kill"},{1066,"item"}}},{x=64.01,y=53.81,work={{98095,"pickup"},{98094,"turnin"},{98095,"turnin"}}}}},
-    {yards=2900,stops={{x=60.43,y=26.18,work={{95125,"pickup"},{95126,"pickup"},{97179,"pickup"},{97180,"pickup"},{95111,"turnin"},{95125,"turnin"},{97178,"turnin"},{97179,"turnin"}}},{x=52.76,y=53.37,work={{553,"turnin"}}},{x=55.91,y=57.08,work={{515,"item"},{7321,"item"}}},{x=60.57,y=74.73,work={{515,"item"}}}}},
-    {yards=3369,stops={{x=54.68,y=31.22,work={{553,"object"}}},{x=32.9,y=71.37,work={{515,"item"}}},{x=35.06,y=40.09,work={{496,"item"},{501,"item"},{527,"kill"},{528,"kill"},{529,"kill"},{529,"item"},{532,"kill"},{532,"object"},{532,"item"},{539,"kill"},{546,"item"},{552,"item"},{553,"object"},{567,"kill"},{1838,"item"}}}}},
+    {yards=3171,stops={{x=67.75,y=32.01,work={{498,"object"},{7321,"item"}}},{x=69.47,y=32.14,work={{498,"object"}}},{x=79.71,y=43.17,work={{549,"kill"},{1066,"item"}}},{x=81.01,y=46.61,work={{549,"kill"}}},{x=70.99,y=62.42,work={{509,"item"},{515,"item"},{517,"item"},{541,"kill"},{547,"item"},{549,"kill"},{1066,"item"}}},{x=64.01,y=53.81,work={{98095,"pickup"},{98094,"turnin"},{98095,"turnin"}}}}},
+    {yards=5550,stops={{x=60.43,y=26.18,work={{95125,"pickup"},{95126,"pickup"},{97179,"pickup"},{97180,"pickup"},{95111,"turnin"},{95125,"turnin"},{97178,"turnin"},{97179,"turnin"}}},{x=54.68,y=31.22,work={{553,"object"}}},{x=52.76,y=53.37,work={{553,"turnin"}}},{x=60.57,y=74.73,work={{515,"item"}}},{x=18.36,y=76.52,work={{515,"item"},{8965,"item"},{8988,"item"}}},{x=35.06,y=40.09,work={{496,"item"},{501,"item"},{527,"kill"},{528,"kill"},{529,"kill"},{529,"item"},{532,"kill"},{532,"object"},{532,"item"},{539,"kill"},{546,"item"},{552,"item"},{553,"object"},{567,"kill"},{1838,"item"}}}}},
     {yards=3161,stops={{x=20.79,y=47.39,work={{494,"pickup"}}},{x=32.66,y=35.32,work={{502,"turnin"}}}}},
     {name="Alterac Mountains",yards=2885,stops={{m=1416,x=19.03,y=76.96,work={{544,"item"}}}}},
     {name="Alterac Mountains",yards=7371,stops={{m=1416,x=37.51,y=67.2,work={{518,"kill"},{519,"item"},{533,"item"}}},{m=1416,x=43.11,y=46.89,work={{518,"kill"}}},{m=1416,x=25.04,y=64.68,work={{1712,"item"},{8410,"item"},{8411,"item"},{520,"item"},{544,"item"},{545,"kill"},{552,"item"},{553,"object"},{556,"item"},{557,"item"},{736,"item"},{1136,"item"}}},{m=1416,x=14.3,y=59.57,work={{92434,"turnin"},{97287,"turnin"}}}}},
@@ -425,7 +438,7 @@ ns.ZoneRings[1427] = {zone="Searing Gorge",faction="Horde",levels={40,55},
    }},
 }}
 ns.ZoneRings[1428] = {zone="Burning Steppes",faction="Horde",levels={48,60},
- unplaced={8961,8962,8963,8964,8965,8966,8967,8968,8969,8970,8985,8986,8987,8988,8989,8990,8991,8992,8994,8995,8996,8998,9032},
+ unplaced={},
  branches={{4324,1446,"Steamwheedle Port","Flame Crest"},{4810,1452,"Everlook","Flame Crest"},{4907,1452,"Everlook","Flame Crest"}},
  hubs={
   {name="Flame Crest",x=65.15,y=23.91,levels={50,60},
@@ -733,7 +746,7 @@ ns.ZoneRings[1445] = {zone="Dustwallow Marsh",faction="Horde",levels={1,58},
    vendor={"Balai Lok'Wein","Ghok'kah","Krak","Ogg'marr","Zanara","Zulrg"},repair={"Krak","Zanara","Zulrg"},flight={"Shardi"},inn={},
    work={},
    petals={
-    {yards=6877,stops={{x=34.34,y=27.99,work={{1201,"kill"},{1206,"item"}}},{x=46.88,y=17.52,work={{1270,"pickup"}}},{x=55.44,y=25.92,work={{1238,"pickup"},{1239,"pickup"},{1203,"pickup"},{1206,"pickup"},{1218,"pickup"},{81570,"pickup"},{1203,"turnin"},{1206,"turnin"},{1218,"turnin"},{81570,"turnin"}}},{x=70.3,y=18.85,work={{95285,"pickup"},{95309,"pickup"},{96332,"pickup"},{96334,"pickup"},{95284,"turnin"},{95285,"turnin"},{96332,"turnin"}}},{x=60.6,y=19,work={{1177,"item"},{736,"item"},{7321,"item"}}}}},
+    {yards=7545,stops={{x=34.34,y=27.99,work={{1201,"kill"},{1206,"item"}}},{x=46.88,y=17.52,work={{1270,"pickup"}}},{x=55.44,y=25.92,work={{1238,"pickup"},{1239,"pickup"},{1203,"pickup"},{1206,"pickup"},{1218,"pickup"},{81570,"pickup"},{1203,"turnin"},{1206,"turnin"},{1218,"turnin"},{81570,"turnin"}}},{x=60.6,y=19,work={{1177,"item"},{736,"item"},{7321,"item"}}},{x=70.3,y=18.85,work={{95285,"pickup"},{95309,"pickup"},{96332,"pickup"},{96334,"pickup"},{95284,"turnin"},{95285,"turnin"},{96332,"turnin"}}},{x=75.62,y=22.01,work={{8970,"item"}}}}},
     {yards=7362,stops={{x=40.96,y=36.69,work={{1273,"pickup"}}},{x=70.75,y=46.51,work={{1202,"item"}}},{x=58.61,y=60.06,work={{6607,"pickup"},{6607,"turnin"},{6608,"turnin"},{8227,"turnin"}}}}},
     {yards=3691,stops={{x=35.11,y=38.29,work={{1177,"pickup"},{1177,"turnin"}}},{x=29.63,y=48.62,work={{1251,"pickup"},{1268,"pickup"},{1269,"pickup"}}},{x=48.8,y=63.4,work={{1166,"item"},{1168,"kill"},{1169,"item"},{1322,"item"},{1261,"item"}}}}},
    }},
@@ -870,7 +883,7 @@ ns.ZoneRings[1451] = {zone="Silithus",faction="Horde",levels={1,60},
    work={{8283,"pickup"}},
    petals={
     {yards=2539,stops={{x=64.58,y=28.01,work={{8321,"item"}}},{x=81.86,y=18.95,work={{1125,"pickup"},{1126,"pickup"},{6844,"pickup"},{1124,"turnin"},{1125,"turnin"},{1126,"turnin"}}}}},
-    {yards=3291,hints={{8770,21749,"Hive'Zora Abomination",2}},stops={{x=59.83,y=60.13,work={{8278,"item"},{8315,"item"},{1125,"kill"},{1126,"item"},{5527,"item"},{8586,"item"},{8924,"item"}}},{x=67.21,y=69.81,work={{8279,"pickup"},{8287,"pickup"},{8323,"pickup"},{8279,"turnin"},{8285,"turnin"},{8323,"turnin"}}},{x=37.94,y=45.32,work={{8313,"pickup"},{8307,"turnin"}}},{x=32.9,y=35.34,work={{8277,"item"},{8278,"item"},{8280,"kill"},{8281,"kill"},{8284,"item"},{8301,"item"},{8318,"item"},{8320,"kill"},{8332,"item"},{8341,"item"},{8348,"item"},{8352,"item"},{8361,"item"},{9248,"item"},{8279,"item"},{8323,"item"},{5146,"item"},{8410,"item"},{8728,"item"},{9128,"item"},{9230,"item"},{9232,"item"}}}}},
+    {yards=3297,hints={{8770,21749,"Hive'Zora Abomination",2}},stops={{x=59.83,y=60.13,work={{8278,"item"},{8315,"item"},{1125,"kill"},{1126,"item"},{5527,"item"},{8586,"item"},{8924,"item"},{8962,"item"},{8986,"item"}}},{x=67.21,y=69.81,work={{8279,"pickup"},{8287,"pickup"},{8323,"pickup"},{8279,"turnin"},{8285,"turnin"},{8323,"turnin"}}},{x=37.63,y=44.8,work={{8961,"item"},{8313,"pickup"},{8307,"turnin"}}},{x=32.9,y=35.34,work={{8277,"item"},{8278,"item"},{8280,"kill"},{8281,"kill"},{8284,"item"},{8301,"item"},{8318,"item"},{8320,"kill"},{8332,"item"},{8341,"item"},{8348,"item"},{8352,"item"},{8361,"item"},{9248,"item"},{8279,"item"},{8323,"item"},{5146,"item"},{8410,"item"},{8728,"item"},{9128,"item"},{9230,"item"},{9232,"item"}}}}},
     {yards=2887,stops={{x=22.6,y=14.2,work={{5146,"item"}}},{x=21.71,y=8.57,work={{7786,"pickup"},{7785,"turnin"},{7786,"turnin"},{7787,"turnin"},{7785,"pickup"}}}}},
    }},
   {name="Rutgar Glyphshaper",x=41.28,y=88.45,levels={60,60},
@@ -894,7 +907,7 @@ ns.ZoneRings[1452] = {zone="Winterspring",faction="Horde",levels={45,60},
    work={},
    petals={
     {yards=3571,stops={{x=67.81,y=27.43,work={{3512,"turnin"}}},{x=69.56,y=38.31,work={{5123,"pickup"}}},{x=64.21,y=36.83,work={{977,"item"},{3783,"item"},{4809,"item"},{5054,"kill"},{5082,"kill"},{5121,"kill"},{5124,"item"},{5163,"kill"},{6241,"kill"},{8464,"kill"},{4521,"kill"},{7563,"item"}}},{x=70.77,y=38.84,work={{977,"item"}}}}},
-    {yards=3688,stops={{x=63.79,y=73.76,work={{5126,"pickup"},{5127,"pickup"},{5126,"turnin"},{5127,"turnin"}}},{x=59.41,y=59.79,work={{969,"item"},{5055,"kill"},{4741,"kill"},{7634,"item"}}},{x=56.6,y=51.01,work={{6582,"item"}}},{x=55.29,y=50,work={{7634,"item"}}},{x=54.55,y=51.2,work={{5161,"pickup"},{5162,"pickup"},{5160,"turnin"},{5161,"turnin"}}}}},
+    {yards=3688,stops={{x=63.79,y=73.76,work={{5126,"pickup"},{5127,"pickup"},{5126,"turnin"},{5127,"turnin"}}},{x=59.41,y=59.79,work={{969,"item"},{5055,"kill"},{4741,"kill"},{7634,"item"},{8963,"item"},{8985,"item"}}},{x=56.6,y=51.01,work={{6582,"item"}}},{x=55.29,y=50,work={{7634,"item"}}},{x=54.55,y=51.2,work={{5161,"pickup"},{5162,"pickup"},{5160,"turnin"},{5161,"turnin"}}}}},
     {yards=6200,stops={{x=53.01,y=41.11,work={{8924,"item"}}},{x=45.25,y=44.03,work={{5082,"kill"},{6241,"kill"},{4521,"kill"},{8924,"item"}}},{x=31.27,y=45.15,work={{3909,"pickup"},{3912,"pickup"},{4842,"pickup"},{5082,"pickup"},{5084,"pickup"},{5086,"pickup"},{5087,"pickup"},{5121,"pickup"},{5128,"pickup"},{980,"turnin"},{3908,"turnin"},{3909,"turnin"},{4842,"turnin"},{5082,"turnin"},{5083,"turnin"},{5085,"turnin"},{5086,"turnin"},{5087,"turnin"},{5121,"turnin"},{5123,"turnin"},{6603,"turnin"}}},{x=27.73,y=34.52,work={{6241,"pickup"},{8464,"pickup"},{6241,"turnin"},{8464,"turnin"},{8465,"turnin"}}},{x=33.18,y=36.82,work={{5087,"item"}}}}},
    }},
   {name="Sar Browneye",x=58.3,y=12.79,levels={58,59},
@@ -1053,6 +1066,18 @@ ns.ZoneRings[2652] = {zone="Shen'dralas",faction="Horde",levels={35,45},
     {yards=3785,stops={{x=35.17,y=46.61,work={{93016,"pickup"},{93394,"pickup"},{96010,"pickup"},{96018,"pickup"},{92914,"turnin"},{93016,"turnin"},{93644,"turnin"},{96010,"turnin"},{96018,"turnin"}}},{x=20.93,y=22.68,work={{93035,"pickup"},{93037,"pickup"},{93041,"pickup"},{93058,"pickup"},{93062,"pickup"},{93122,"pickup"},{93128,"pickup"},{93034,"turnin"},{93035,"turnin"},{93037,"turnin"},{93045,"turnin"},{93058,"turnin"},{93062,"turnin"},{93122,"turnin"},{93125,"turnin"}}},{x=35.8,y=13,work={{92844,"pickup"},{92846,"pickup"},{92847,"pickup"},{92873,"pickup"},{92893,"pickup"},{92894,"pickup"},{93066,"pickup"},{92841,"turnin"},{92844,"turnin"},{92846,"turnin"},{92847,"turnin"},{92873,"turnin"},{92893,"turnin"},{92894,"turnin"},{93188,"turnin"}}}}},
     {yards=3064,stops={{x=47.46,y=65.63,work={{93568,"turnin"}}},{x=48.66,y=43.06,work={{92893,"kill"},{92894,"kill"},{93062,"kill"},{93066,"kill"},{93072,"kill"},{99258,"kill"}}},{x=43.68,y=34.76,work={{92914,"pickup"}}},{x=58.15,y=14.78,work={{93606,"turnin"}}},{x=72.73,y=31.17,work={{93604,"pickup"},{93606,"pickup"},{93574,"turnin"},{93601,"turnin"},{93604,"turnin"}}},{x=59.27,y=53.93,work={{93072,"pickup"},{93129,"pickup"},{93188,"pickup"},{93066,"turnin"},{93072,"turnin"},{93129,"turnin"}}}}},
     {yards=1038,stops={{x=69.66,y=71.78,work={{93404,"pickup"},{93601,"pickup"},{93404,"turnin"},{93594,"turnin"}}},{x=53.32,y=76.02,work={{93341,"pickup"},{93362,"pickup"},{93594,"pickup"},{93341,"turnin"},{93362,"turnin"},{93609,"turnin"}}}}},
+   }},
+}}
+ns.AllianceZoneRings[25] = {zone="Blackrock Mountain",faction="Alliance",levels={58,58},
+ unplaced={},
+ branches={{8960,1426,"Ironforge","Bodley"}},
+ hubs={
+  {name="Bodley",m=1428,x=32.24,y=25.83,levels={58,58},
+   pickup={8961,8962,8963,8964,8965,8966,8967,8968,8969,8970,8985,8986,8987,8988,8989,8990,8991,8992,8994,8995,8997},
+   turnin={8960,8961,8962,8963,8964,8965,8966,8967,8968,8969,8970,8985,8986,8987,8988,8989,8990,8991,8992,8994,8996},
+   vendor={},repair={},flight={},inn={},
+   work={},
+   petals={
    }},
 }}
 ns.AllianceZoneRings[1411] = {zone="Durotar",faction="Alliance",levels={1,60},
@@ -1243,9 +1268,9 @@ ns.AllianceZoneRings[1423] = {zone="Eastern Plaguelands",faction="Alliance",leve
    vendor={"Craftsman Wilhelm","Jase Farlane","Jessica Chambers","Quartermaster Miranda Breechlock"},repair={"Craftsman Wilhelm"},flight={"Khaelyn Steelwing"},inn={},
    work={{5265,"turnin"}},
    petals={
-    {yards=5181,stops={{x=69.93,y=53.73,work={{5281,"pickup"},{6021,"pickup"},{6021,"turnin"}}},{x=53.9,y=67.86,work={{9128,"item"},{9232,"item"},{9234,"item"},{9235,"item"},{9236,"item"},{9237,"item"},{9238,"item"},{9239,"item"},{9240,"item"},{9241,"item"},{9242,"item"},{9243,"item"},{9244,"item"},{9245,"item"},{9246,"item"}}},{x=30.92,y=77.78,work={{5942,"turnin"},{5149,"pickup"},{5152,"pickup"},{5241,"pickup"},{5942,"pickup"},{5142,"turnin"},{5149,"turnin"},{5601,"turnin"},{5721,"turnin"}}},{x=23.58,y=73.78,work={{6024,"turnin"},{6024,"pickup"},{84332,"pickup"},{84332,"turnin"},{84414,"turnin"},{84414,"pickup"},{84330,"turnin"}}},{x=28.95,y=68.44,work={{5542,"kill"},{5543,"kill"},{5781,"item"},{6021,"item"},{9664,"kill"},{5721,"kill"},{6185,"item"},{6187,"kill"}}},{x=53.45,y=58.52,work={{84318,"pickup"},{84319,"pickup"},{84330,"pickup"},{84318,"turnin"},{84319,"turnin"}}}}},
-    {yards=8188,stops={{x=53.11,y=45.04,work={{5181,"item"}}},{x=5.16,y=35.57,work={{5542,"pickup"},{5543,"pickup"},{5544,"pickup"},{5742,"pickup"},{5781,"pickup"},{5845,"pickup"},{5846,"pickup"},{5861,"pickup"},{5542,"turnin"},{5543,"turnin"},{5544,"turnin"},{5742,"turnin"},{5781,"turnin"},{5845,"turnin"},{5848,"turnin"}}},{x=4.04,y=32.99,work={{7790,"turnin"}}},{x=8.01,y=55.45,work={{7790,"pickup"}}},{x=54.57,y=52.91,work={{5181,"item"},{5542,"kill"}}}}},
-    {yards=5909,stops={{x=63.09,y=36.12,work={{5542,"kill"},{5544,"item"},{5845,"item"},{9121,"item"},{9122,"item"},{9124,"item"},{9126,"item"},{9128,"item"},{9230,"item"},{9232,"item"},{9234,"item"},{9235,"item"},{9236,"item"},{9237,"item"},{9238,"item"},{9239,"item"},{9240,"item"},{9241,"item"},{9242,"item"},{9243,"item"},{9244,"item"},{9245,"item"},{9246,"item"},{9664,"kill"},{5124,"item"},{5166,"item"},{5167,"item"},{5884,"item"},{6610,"item"},{8256,"item"},{8924,"item"}}},{x=56.95,y=17.31,work={{6024,"item"},{9664,"kill"},{5065,"item"}}},{x=50.92,y=11.48,work={{97987,"pickup"},{98109,"turnin"}}},{x=23.17,y=24.4,work={{6041,"kill"},{9664,"kill"}}}}},
+    {yards=5948,stops={{x=69.93,y=53.73,work={{5281,"pickup"},{6021,"pickup"},{6021,"turnin"}}},{x=71.91,y=67.4,work={{5542,"kill"},{8964,"item"},{8987,"item"}}},{x=53.9,y=67.86,work={{9128,"item"},{9232,"item"},{9234,"item"},{9235,"item"},{9236,"item"},{9237,"item"},{9238,"item"},{9239,"item"},{9240,"item"},{9241,"item"},{9242,"item"},{9243,"item"},{9244,"item"},{9245,"item"},{9246,"item"}}},{x=30.92,y=77.78,work={{5942,"turnin"},{5149,"pickup"},{5152,"pickup"},{5241,"pickup"},{5942,"pickup"},{5142,"turnin"},{5149,"turnin"},{5601,"turnin"},{5721,"turnin"}}},{x=23.58,y=73.78,work={{6024,"turnin"},{6024,"pickup"},{84332,"pickup"},{84332,"turnin"},{84414,"turnin"},{84414,"pickup"},{84330,"turnin"}}},{x=53.45,y=58.52,work={{84318,"pickup"},{84319,"pickup"},{84330,"pickup"},{84318,"turnin"},{84319,"turnin"}}}}},
+    {yards=8347,stops={{x=52.45,y=44.94,work={{5181,"item"}}},{x=5.16,y=35.57,work={{5542,"pickup"},{5543,"pickup"},{5544,"pickup"},{5742,"pickup"},{5781,"pickup"},{5845,"pickup"},{5846,"pickup"},{5861,"pickup"},{5542,"turnin"},{5543,"turnin"},{5544,"turnin"},{5742,"turnin"},{5781,"turnin"},{5845,"turnin"},{5848,"turnin"}}},{x=4.04,y=32.99,work={{7790,"turnin"}}},{x=8.01,y=55.45,work={{7790,"pickup"}}},{x=28.95,y=68.44,work={{5542,"kill"},{5543,"kill"},{5781,"item"},{6021,"item"},{9664,"kill"},{5721,"kill"},{6185,"item"},{6187,"kill"}}}}},
+    {yards=6005,stops={{x=63.09,y=36.12,work={{5542,"kill"},{5544,"item"},{5845,"item"},{9121,"item"},{9122,"item"},{9124,"item"},{9126,"item"},{9128,"item"},{9230,"item"},{9232,"item"},{9234,"item"},{9235,"item"},{9236,"item"},{9237,"item"},{9238,"item"},{9239,"item"},{9240,"item"},{9241,"item"},{9242,"item"},{9243,"item"},{9244,"item"},{9245,"item"},{9246,"item"},{9664,"kill"},{5124,"item"},{5166,"item"},{5167,"item"},{5884,"item"},{6610,"item"},{8256,"item"},{8924,"item"}}},{x=56.95,y=17.31,work={{6024,"item"},{9664,"kill"},{5065,"item"}}},{x=50.92,y=11.48,work={{97987,"pickup"},{98109,"turnin"}}},{x=23.17,y=24.4,work={{6041,"kill"},{9664,"kill"}}},{x=51.39,y=30.59,work={{9121,"item"}}}}},
    }},
   {name="Egan",x=11.36,y=26.6,levels={55,60},
    pickup={5282,6164},
@@ -1267,8 +1292,8 @@ ns.AllianceZoneRings[1424] = {zone="Hillsbrad Foothills",faction="Alliance",leve
    vendor={"Barkeep Kelly","Bront Coldcleave","Hal McAllister","Innkeeper Anderson","Jaysin Lanyda","Lindea Rabonne","Merideth Carlson","Micha Yance","Nandar Branson","Neema","Robert Aebischer","Sarah Raycroft"},repair={"Robert Aebischer"},flight={"Darla Harris"},inn={"Innkeeper Anderson"},
    work={{522,"pickup"}},
    petals={
-    {yards=3500,stops={{x=51.19,y=66.45,work={{98459,"pickup"}}},{x=46.25,y=63.04,work={{536,"kill"}}},{x=43.36,y=68.2,work={{536,"kill"}}},{x=32.9,y=71.37,work={{559,"item"}}},{x=43.54,y=30.19,work={{564,"kill"},{565,"item"},{689,"item"}}},{x=46.43,y=50.2,work={{98059,"pickup"},{98059,"turnin"}}}}},
-    {yards=1231,stops={{x=68.72,y=48.87,work={{96779,"kill"}}},{x=55.91,y=57.08,work={{536,"kill"},{555,"item"},{559,"item"},{562,"kill"},{565,"item"},{92,"item"},{93,"item"}}}}},
+    {yards=3080,stops={{x=51.19,y=66.45,work={{98459,"pickup"}}},{x=46.25,y=63.04,work={{536,"kill"}}},{x=43.36,y=68.2,work={{536,"kill"}}},{x=32.9,y=71.37,work={{559,"item"}}},{x=18.36,y=76.52,work={{8965,"item"},{8988,"item"}}},{x=46.43,y=50.2,work={{98059,"pickup"},{98059,"turnin"}}}}},
+    {yards=3035,stops={{x=43.54,y=30.19,work={{564,"kill"},{565,"item"},{689,"item"}}},{x=68.72,y=48.87,work={{96779,"kill"}}},{x=55.91,y=57.08,work={{536,"kill"},{555,"item"},{559,"item"},{562,"kill"},{565,"item"},{92,"item"},{93,"item"}}}}},
    }},
 }}
 ns.AllianceZoneRings[1425] = {zone="The Hinterlands",faction="Alliance",levels={1,60},
@@ -1374,7 +1399,7 @@ ns.AllianceZoneRings[1427] = {zone="Searing Gorge",faction="Alliance",levels={40
    }},
 }}
 ns.AllianceZoneRings[1428] = {zone="Burning Steppes",faction="Alliance",levels={48,60},
- unplaced={8960,8961,8962,8963,8964,8965,8966,8967,8968,8969,8970,8985,8986,8987,8988,8989,8990,8991,8992,8994,8995,8996,8997},
+ unplaced={},
  branches={{4223,1433,"Lakeshire","Morgan's Vigil"},{4324,1446,"Steamwheedle Port","Flame Crest"},{4766,1429,"Stormwind City","Morgan's Vigil"},{4810,1452,"Everlook","Flame Crest"},{4907,1452,"Everlook","Flame Crest"}},
  hubs={
   {name="Flame Crest",x=65.15,y=23.91,levels={50,60},
@@ -1949,7 +1974,7 @@ ns.AllianceZoneRings[1445] = {zone="Dustwallow Marsh",faction="Alliance",levels=
    petals={
     {yards=3036,stops={{x=67.2,y=51,work={{1220,"pickup"},{1219,"turnin"}}},{x=68.84,y=53.22,work={{623,"turnin"}}},{x=58.61,y=60.06,work={{6607,"pickup"},{6607,"turnin"},{6609,"turnin"},{8227,"turnin"}}}}},
     {yards=7562,stops={{x=52.02,y=61.84,work={{1204,"item"}}},{x=63.45,y=42.33,work={{95198,"pickup"},{95262,"pickup"},{95264,"pickup"},{96381,"pickup"},{95196,"turnin"},{95198,"turnin"},{95263,"turnin"},{96381,"turnin"}}}}},
-    {yards=3293,stops={{x=60.6,y=19,work={{1177,"item"},{735,"item"}}}}},
+    {yards=4879,stops={{x=60.6,y=19,work={{1177,"item"},{735,"item"}}},{x=75.62,y=22.01,work={{8970,"item"}}}}},
    }},
   {name="Mudsprocket",x=41.01,y=75.73,levels={44,44},
    pickup={98205,98215,98231},
@@ -2078,7 +2103,7 @@ ns.AllianceZoneRings[1451] = {zone="Silithus",faction="Alliance",levels={1,60},
    work={{8283,"pickup"}},
    petals={
     {yards=2539,stops={{x=64.58,y=28.01,work={{8321,"item"}}},{x=81.86,y=18.95,work={{1125,"pickup"},{1126,"pickup"},{6844,"pickup"},{1124,"turnin"},{1125,"turnin"},{1126,"turnin"}}}}},
-    {yards=3568,hints={{8770,21749,"Hive'Zora Abomination",2}},stops={{x=59.83,y=60.13,work={{8278,"item"},{8315,"item"},{1125,"kill"},{1126,"item"},{5527,"item"},{8586,"item"},{8924,"item"}}},{x=67.21,y=69.81,work={{8279,"pickup"},{8287,"pickup"},{8323,"pickup"},{8279,"turnin"},{8285,"turnin"},{8323,"turnin"}}},{x=37.94,y=45.32,work={{8313,"pickup"},{8307,"turnin"}}},{x=33.29,y=51.06,work={{9419,"pickup"},{9415,"turnin"},{9419,"turnin"}}},{x=32.9,y=35.34,work={{8277,"item"},{8278,"item"},{8280,"kill"},{8281,"kill"},{8284,"item"},{8301,"item"},{8318,"item"},{8320,"kill"},{8332,"item"},{8341,"item"},{8348,"item"},{8352,"item"},{8361,"item"},{9248,"item"},{8279,"item"},{8323,"item"},{5144,"item"},{8728,"item"},{9128,"item"},{9230,"item"},{9232,"item"}}}}},
+    {yards=3589,hints={{8770,21749,"Hive'Zora Abomination",2}},stops={{x=59.83,y=60.13,work={{8278,"item"},{8315,"item"},{1125,"kill"},{1126,"item"},{5527,"item"},{8586,"item"},{8924,"item"},{8962,"item"},{8986,"item"}}},{x=67.21,y=69.81,work={{8279,"pickup"},{8287,"pickup"},{8323,"pickup"},{8279,"turnin"},{8285,"turnin"},{8323,"turnin"}}},{x=37.63,y=44.8,work={{8961,"item"},{8313,"pickup"},{8307,"turnin"}}},{x=33.29,y=51.06,work={{9419,"pickup"},{9415,"turnin"},{9419,"turnin"}}},{x=32.9,y=35.34,work={{8277,"item"},{8278,"item"},{8280,"kill"},{8281,"kill"},{8284,"item"},{8301,"item"},{8318,"item"},{8320,"kill"},{8332,"item"},{8341,"item"},{8348,"item"},{8352,"item"},{8361,"item"},{9248,"item"},{8279,"item"},{8323,"item"},{5144,"item"},{8728,"item"},{9128,"item"},{9230,"item"},{9232,"item"}}}}},
     {yards=2887,stops={{x=22.6,y=14.2,work={{5144,"item"}}},{x=21.71,y=8.57,work={{7786,"pickup"},{7785,"turnin"},{7786,"turnin"},{7787,"turnin"},{7785,"pickup"}}}}},
    }},
   {name="Rutgar Glyphshaper",x=41.28,y=88.45,levels={60,60},
@@ -2102,8 +2127,8 @@ ns.AllianceZoneRings[1452] = {zone="Winterspring",faction="Alliance",levels={45,
    work={},
    petals={
     {yards=3023,stops={{x=67.81,y=27.43,work={{3512,"turnin"}}},{x=69.56,y=38.31,work={{5123,"pickup"}}},{x=66.67,y=41.84,work={{977,"item"},{3783,"item"},{4809,"item"},{5082,"kill"},{5121,"kill"},{5124,"item"},{5163,"kill"},{6241,"kill"},{8464,"kill"},{978,"item"}}}}},
-    {yards=3640,stops={{x=63.07,y=59.48,work={{4901,"pickup"},{979,"turnin"}}},{x=63.79,y=73.76,work={{5126,"pickup"},{5127,"pickup"},{5126,"turnin"},{5127,"turnin"}}},{x=63.29,y=69.2,work={{969,"item"},{5126,"kill"},{7563,"item"},{8606,"kill"}}},{x=61.44,y=60.68,work={{4864,"pickup"},{4863,"turnin"}}},{x=58.99,y=59.79,work={{4863,"pickup"},{4861,"turnin"}}}}},
-    {yards=2646,stops={{x=57.1,y=55.29,work={{4864,"item"},{7634,"item"}}},{x=54.55,y=51.2,work={{5161,"pickup"},{5162,"pickup"},{6502,"pickup"},{5160,"turnin"},{5161,"turnin"},{6501,"turnin"},{6502,"turnin"}}},{x=56.14,y=44.36,work={{5252,"pickup"},{5248,"turnin"}}}}},
+    {yards=3642,stops={{x=63.07,y=59.48,work={{4901,"pickup"},{979,"turnin"}}},{x=64.28,y=66.24,work={{969,"item"},{5126,"kill"},{7563,"item"},{8606,"kill"},{8963,"item"},{8985,"item"}}},{x=63.79,y=73.76,work={{5126,"pickup"},{5127,"pickup"},{5126,"turnin"},{5127,"turnin"}}},{x=61.44,y=60.68,work={{4864,"pickup"},{4863,"turnin"}}}}},
+    {yards=3234,stops={{x=58.99,y=59.79,work={{4863,"pickup"},{4861,"turnin"}}},{x=56.6,y=51.01,work={{5245,"item"},{7634,"item"}}},{x=54.55,y=51.2,work={{5161,"pickup"},{5162,"pickup"},{6502,"pickup"},{5160,"turnin"},{5161,"turnin"},{6501,"turnin"},{6502,"turnin"}}},{x=56.14,y=44.36,work={{5252,"pickup"},{5248,"turnin"}}}}},
    }},
   {name="Jaron Stoneshaper",x=52.14,y=30.43,levels={56,59},
    pickup={4861,5244,5245,5253},
@@ -2111,8 +2136,8 @@ ns.AllianceZoneRings[1452] = {zone="Winterspring",faction="Alliance",levels={45,
    vendor={"Lyranne Feathersong","Natheril Raincaller","Syurana"},repair={},flight={},inn={},
    work={},
    petals={
-    {yards=6049,stops={{x=64.87,y=22.01,work={{4864,"item"},{7563,"item"}}},{x=63.29,y=69.2,work={{4864,"item"}}},{x=53.19,y=35.95,work={{5245,"item"}}}}},
-    {yards=5960,stops={{x=46.74,y=44.43,work={{5082,"kill"},{5245,"item"},{6241,"kill"},{8924,"item"}}},{x=45.71,y=43.71,work={{978,"item"}}},{x=31.27,y=45.15,work={{3909,"pickup"},{3912,"pickup"},{4842,"pickup"},{5082,"pickup"},{5084,"pickup"},{5086,"pickup"},{5087,"pickup"},{5121,"pickup"},{5128,"pickup"},{980,"turnin"},{3908,"turnin"},{3909,"turnin"},{4842,"turnin"},{5082,"turnin"},{5083,"turnin"},{5085,"turnin"},{5086,"turnin"},{5087,"turnin"},{5121,"turnin"},{5123,"turnin"},{6603,"turnin"}}},{x=27.73,y=34.52,work={{6241,"pickup"},{8464,"pickup"},{6241,"turnin"},{8464,"turnin"},{8465,"turnin"}}},{x=33.18,y=36.82,work={{5082,"kill"},{5087,"item"},{6241,"kill"}}}}},
+    {yards=5731,stops={{x=53.19,y=35.95,work={{5245,"item"}}},{x=46.74,y=44.43,work={{5082,"kill"},{5245,"item"},{6241,"kill"},{8924,"item"}}},{x=64.28,y=66.24,work={{4864,"item"}}}}},
+    {yards=5593,stops={{x=45.71,y=43.71,work={{978,"item"}}},{x=31.27,y=45.15,work={{3909,"pickup"},{3912,"pickup"},{4842,"pickup"},{5082,"pickup"},{5084,"pickup"},{5086,"pickup"},{5087,"pickup"},{5121,"pickup"},{5128,"pickup"},{980,"turnin"},{3908,"turnin"},{3909,"turnin"},{4842,"turnin"},{5082,"turnin"},{5083,"turnin"},{5085,"turnin"},{5086,"turnin"},{5087,"turnin"},{5121,"turnin"},{5123,"turnin"},{6603,"turnin"}}},{x=27.73,y=34.52,work={{6241,"pickup"},{8464,"pickup"},{6241,"turnin"},{8464,"turnin"},{8465,"turnin"}}},{x=33.18,y=36.82,work={{5082,"kill"},{5087,"item"},{6241,"kill"}}}}},
    }},
 }}
 ns.AllianceZoneRings[2482] = {zone="Mount Hyjal",faction="Alliance",levels={54,60},

@@ -13748,6 +13748,9 @@ local function dungeonQuests(instance,s)
   end
   if not compatible(id,ref,s)then return end
   if ns.DungeonQuestWingMembership and ns.DungeonQuestWingMembership(instance,id)==false then return end
+  -- A Pick-one quest not held is never fetched: the player picks (zone-rings 30, Q5).
+  local R=ns.RingPlan
+  if R and R.PickOneSet and R.PickOneSet(id) and progress(id,s).inLog~=true then return end
   if ref then refs[id]=ref end
   if not seen[id]then seen[id]=true;roots[#roots+1]=row or {id=id,name=ref and ref.name or D.quests[id] and D.quests[id].title,record=D.quests[id],reference=ref}end
  end
@@ -13874,7 +13877,8 @@ function prep.Plan(s,instance)
  for _,root in ipairs(roots)do
   local q=D.quests[root.id] or {};local ref=refs[root.id] or root.reference
   nodes[root.id]=true
-  run[root.id]=(q.type==81 or startsInside(root.id,ref)) and true or nil
+  -- A chain's dungeon work joined to the dungeon is done on the run (Bodley's summons, zone-rings 30).
+  run[root.id]=(q.type==81 or startsInside(root.id,ref) or ref and ref.joined) and true or nil
   descendants(root.id,{})
  end
  -- An item whose actual sources include a selected-wing encounter also
@@ -14260,7 +14264,10 @@ function prep.BuildGuideRows(normal,instance)
   -- The steps waiting inside and Annora on an Uldaman run, named ahead (ticket 16; zone-rings 31).
   local inner=ns.RingPlan and ns.RingPlan.InsideLine(instance.name)
   local names={};for id in pairs(plan.runPending)do
-   local ref=plan.references[id];names[#names+1]=(D.quests[id] and D.quests[id].title or ref and ref.name or ('Quest '..id))
+   local ref=plan.references[id]
+   -- A chain's dungeon work says what to do there ("Summon Kormok with the Brazier of Beckoning", zone-rings 30).
+   local line=ns.DungeonRunLine and ns.DungeonRunLine(id,instance.name)
+   names[#names+1]=line or (D.quests[id] and D.quests[id].title or ref and ref.name or ('Quest '..id))
   end;table.sort(names)
   rows[#rows+1]={id='gf-dungeon-run:'..key(instance.name),kind='dungeonRun',category='Dungeons',
    title='Run '..instance.name,body=(names[1] and ('During the dungeon: '..table.concat(names,'; ')..'.') or 'Run the dungeon with every quest in hand.')..(inner and (' '..inner) or ''),destination=entrance,
@@ -14288,10 +14295,15 @@ local refresh=P.Refresh
 function P.Refresh(...)
  local instance,g=selected()
  if instance and not g.paused and inside(instance)then g.seenInside=true end
- -- The run ends on leaving the dungeon (zone-rings 31): hand-ins elsewhere go on a Capital visit or hand-in Trip.
+ -- The run ends on leaving the dungeon (zone-rings 31): hand-ins elsewhere go on a Capital visit or hand-in Trip. A
+ -- hand-in beside the entrance (Bodley, zone-rings 30) is the run's last row: the run ends once it is made.
  if instance and g.seenInside and not inside(instance)then
-  endRun(g)
-  instance,g=nil,nil
+  local R,s=ns.RingPlan,E.Snapshot()
+  local plan=R and R.WayOutPending and prep.Plan(s,instance)
+  if not (plan and R.WayOutPending(plan.nodes,s,instance.name))then
+   endRun(g)
+   instance,g=nil,nil
+  end
  end
  prep.planState=nil
  local normal=refresh(...)

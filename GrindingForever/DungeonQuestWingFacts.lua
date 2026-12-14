@@ -133,3 +133,55 @@ ns.DungeonQuestWingFacts = {
         [8995] = {wings={"upper"}, objectives={["npc:16042"]={"upper"}}, source=Q.."; Lord Valthalak at The Beast's room"},
     }},
 }
+
+-- Dungeon work of a chain whose giver stands outside (Bodley in Blackrock Mountain, ticket zone-rings 30, ADR 0008):
+-- each quest joins that dungeon's quests, so it is in Prepare's fetch, on the run and in the Dungeons tab like any
+-- quest of the dungeon. run = the run's line for it. check = "Checked" when GF's data above says where, "Unchecked"
+-- when the place is written by hand from game knowledge (the owner confirms it; until then the line says so, as How
+-- lines do). inside = picked up inside the dungeon (never fetched). A quest joined to a dungeon does not drag its
+-- earlier steps into that dungeon's series: Components of Importance stay open-world work on their rings.
+local OWNER = "Owner's ruling, zone-rings 30 Q3 (2026-12-14): written by hand from game knowledge"
+local BRAZIER = " with the Brazier of Beckoning"
+ns.DungeonRunQuests = {
+    {quest=8966, dungeon="Lower Blackrock Spire", run="Summon Mor Grayhoof"..BRAZIER, check="Checked", source=Q},
+    {quest=8989, dungeon="Lower Blackrock Spire", run="Summon Mor Grayhoof"..BRAZIER, check="Checked", source=Q},
+    {quest=8967, dungeon="Dire Maul: East", run="Summon Isalien"..BRAZIER, check="Checked", source=Q},
+    {quest=8990, dungeon="Dire Maul: East", run="Summon Isalien"..BRAZIER, check="Checked", source=Q},
+    {quest=8968, dungeon="Stratholme: Living", run="Summon Jarien and Sothos"..BRAZIER, check="Checked", source=Q},
+    {quest=8991, dungeon="Stratholme: Living", run="Summon Jarien and Sothos"..BRAZIER, check="Checked", source=Q},
+    {quest=8969, dungeon="Scholomance", run="Summon Kormok"..BRAZIER, check="Unchecked", source=OWNER.."; the quest's own map is Scholomance's"},
+    {quest=8992, dungeon="Scholomance", run="Summon Kormok"..BRAZIER, check="Unchecked", source=OWNER.."; the quest's own map is Scholomance's"},
+    {quest=8995, dungeon="Upper Blackrock Spire", run="Summon Lord Valthalak"..BRAZIER, check="Checked", source=Q},
+    {quest=8994, dungeon="Lower Blackrock Spire", run="Collect 40 Blackrock Bracers from Blackrock Spire's orcs", check="Unchecked", source=OWNER},
+    {quest=8994, dungeon="Upper Blackrock Spire", run="Collect 40 Blackrock Bracers from the Blackhand orcs", check="Unchecked", source=OWNER},
+    {quest=8961, dungeon="Blackrock Depths", run="Take the Incendicite of Incendius from Lord Incendius", check="Unchecked", source=OWNER},
+    {quest=8961, dungeon="Upper Blackrock Spire", run="Take the Ember of Emberseer from Pyroguard Emberseer", check="Unchecked", source=OWNER},
+    {quest=8996, dungeon="Upper Blackrock Spire", run="Pick up Return to Bodley after Mea Culpa", check="Unchecked", source=OWNER, inside=true},
+}
+
+-- The run's line for a quest in a dungeon, marked "(unchecked)" until the owner confirms its place; nil when none.
+function ns.DungeonRunLine(questID, dungeon)
+    for _, f in ipairs(ns.DungeonRunQuests) do
+        if f.quest == questID and (not dungeon or f.dungeon == dungeon) then
+            return f.check == "Unchecked" and (f.run .. " (unchecked)") or f.run, f
+        end
+    end
+end
+
+-- Each joined quest goes into its dungeon's reference quests (read by Prepare Quests, the Dungeons tab and the planner).
+do
+    local reference, data = ns.DungeonReference or {}, ns.ForeverQuestData
+    for _, f in ipairs(ns.DungeonRunQuests) do
+        local d, q = reference[f.dungeon], data and data.quests and data.quests[f.quest]
+        if type(d) == "table" and q then
+            d.quests = d.quests or {}
+            local have = false
+            for _, ref in ipairs(d.quests) do if ref.id == f.quest then have = true end end
+            if not have then
+                local side = tonumber(q.side)
+                table.insert(d.quests, {id=f.quest, name=q.title, faction=side == 1 and "Alliance" or side == 2 and "Horde" or "Both",
+                    min_level=q.min_level, startsInDungeon=f.inside or nil, joined=true, run=f.run, check=f.check})
+            end
+        end
+    end
+end

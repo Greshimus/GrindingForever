@@ -434,6 +434,7 @@ ns.ProfessionPathFacts = {
   },
  },
  Stations = {
+  {name="Bodley",uiMapID=1428,faction="Horde",zone="Blackrock Mountain",fire={"Bonfire",63,34.4,26.2}},
   {name="Valley of Trials",uiMapID=1411,faction="Horde",zone="Durotar",fire={"Crude Brazier",26,42.1,68.5}},
   {name="Razor Hill",uiMapID=1411,faction="Horde",zone="Durotar",anvil={"Anvil",33,51.8,40.8},forge={"Heated Forge",41,51.9,40.7},fire={"Blazing Fire",13,51.3,41.8}},
   {name="Sen'jin Village",uiMapID=1411,faction="Horde",zone="Durotar",anvil={"Anvil",24,56.3,74.4},fire={"Raging Bonfire",35,55.7,73.8}},
@@ -520,6 +521,7 @@ ns.ProfessionPathFacts = {
   {name="Wharfmaster Whizzbuzz",uiMapID=2548,faction="Horde",zone="Riverglades"},
   {name="Clugfist",uiMapID=2548,faction="Horde",zone="Riverglades"},
   {name="Historian Biraxas",uiMapID=2652,faction="Horde",zone="Shen'dralas"},
+  {name="Bodley",uiMapID=1428,faction="Alliance",zone="Blackrock Mountain",fire={"Bonfire",63,34.4,26.2}},
   {name="Ratchet",uiMapID=1413,faction="Alliance",zone="The Barrens",anvil={"Anvil",92,62.3,37.6},forge={"Forge",92,62.3,37.5}},
   {name="Innkeeper Wiley",uiMapID=1413,faction="Alliance",zone="The Barrens",anvil={"Anvil",128,62.3,37.6},forge={"Forge",129,62.3,37.5},fire={"Stove",7,62.1,39.5}},
   {name="Belanaa Windveil",uiMapID=1416,faction="Alliance",zone="Alterac Mountains"},

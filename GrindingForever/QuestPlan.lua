@@ -922,6 +922,18 @@ local function dungeonFacts()
         local lo = live and num(live.minimum) or levels and levels[1]
         local hi = live and num(live.maximum) or levels and levels[2]
         local quests = live and type(live.quests) == 'table' and #live.quests > 0 and live.quests or r and r.quests
+        -- A chain's dungeon work joined to this dungeon (Bodley's summons, zone-rings 30) stays with the journal's list.
+        if r and quests ~= r.quests then
+            local have, more = {}, nil
+            for _, ref in ipairs(quests) do have[type(ref) == 'table' and num(ref.id) or num(ref) or 0] = true end
+            for _, ref in ipairs(r.quests or EMPTY) do
+                if type(ref) == 'table' and ref.joined and not have[ref.id] then
+                    more = more or {unpack(quests)}
+                    more[#more + 1] = ref
+                end
+            end
+            quests = more or quests
+        end
         local bosses = live and type(live.bosses) == 'table' and #live.bosses > 0 and live.bosses or r and r.encounters
         out[name] = {name = name, lo = lo, hi = hi, quests = quests or {}, bosses = bosses or {},
             entrance = live and type(live.entrance) == 'table' and live.entrance or referenceEntrance(r and r.entrance)
@@ -1111,7 +1123,11 @@ local function dungeonChains()
     for _, d in pairs(facts) do
         for _, ref in ipairs(type(d.quests) == 'table' and d.quests or EMPTY) do
             local id = type(ref) == 'table' and num(ref.id) or num(ref)
-            if id and not out[id] then out[id], roots[#roots + 1] = {dungeon = d, final = true}, id end
+            -- A quest joined to the dungeon (zone-rings 30) leads no series: its earlier steps are work of their own.
+            if id and not out[id] then
+                out[id] = {dungeon = d, final = true}
+                if not (type(ref) == 'table' and ref.joined) then roots[#roots + 1] = id end
+            end
         end
     end
     local function lead(id, d, depth, seen)
@@ -2518,6 +2534,10 @@ function P.Apply(out, s)
     if ns.RingPlan then
         ns.RingPlan.SeedUse(out, s)
         ns.RingPlan.SeedRows(out, s)
+        -- Pick-one quests (zone-rings 30): only the version held is planned; with none, one "Pick one" row.
+        ns.RingPlan.PickOne(out, s)
+        -- An item made or bought (the Flask of Supreme Power) is a Hub errand on its quest's step, never a Stop.
+        ns.RingPlan.HubErrands(out)
     end
     -- Obsolete quests leave the leveling steps; critical ones stay (Stage 1).
     P.left, P.awaiting = S1.sortOut(out, s, pace)

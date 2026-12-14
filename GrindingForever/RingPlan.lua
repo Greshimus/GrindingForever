@@ -1451,6 +1451,21 @@ local function startsWithItem(f)
     for _, st in ipairs(f and f.starts or EMPTY) do if st.kind == 'item' then return true end end
     return false
 end
+-- The dungeons a chain's dungeon work is joined to (ns.DungeonRunQuests, zone-rings 30), by name, with inside = true
+-- when it is picked up in there; nil for any other quest.
+local joinedMemo
+function R.JoinedDungeons(q)
+    if not joinedMemo then
+        joinedMemo = {}
+        for _, f in ipairs(ns.DungeonRunQuests or EMPTY) do
+            local list = joinedMemo[f.quest] or {}
+            list[#list + 1] = f.dungeon
+            list.inside = list.inside or f.inside
+            joinedMemo[f.quest] = list
+        end
+    end
+    return joinedMemo[q]
+end
 -- The dungeon a step happens inside, or nil. `inside` (the player is in a dungeon): a pickup from an item in the bags
 -- counts too when the quest is that dungeon's (its item drops there).
 function R.StepDungeon(row, inside)
@@ -1462,12 +1477,20 @@ function R.StepDungeon(row, inside)
     local chain = P.DungeonChains()[q]
     local own = f and R.DungeonMaps().byMap[tonumber(f.zoneMapID)]
     local d = own and all[own] or chain and chain.final and chain.dungeon and all[chain.dungeon.name]
+    -- Dungeon work joined to more than one dungeon (Final Preparations' bracers in both halves of Blackrock Spire,
+    -- zone-rings 30): inside, the one the player is in.
+    local joined = R.JoinedDungeons(q)
+    if inside and joined and #joined > 1 then
+        local here = R.Inside(E.state) or EMPTY
+        for _, name in ipairs(joined) do if here[name] and all[name] then d = all[name] end end
+    end
     if not d then return nil end
     local ev = ns.QuestLocationEvidence and ns.QuestLocationEvidence[q]
     if row.kind == 'turnin' then
         return own and f.ends and f.ends[1] and not placedOutside(f.ends, ev and ev.endPoints) and d or nil
     elseif row.kind == 'accept' then
         if row.questStarterItem or startsWithItem(f) then return inside and d or nil end
+        if joined and joined.inside then return d end   -- picked up inside (Return to Bodley, zone-rings 30)
         return own and f.starts and f.starts[1] and not placedOutside(f.starts, ev and ev.startPoints) and d or nil
     elseif row.kind == 'objective' then
         -- Objectives GF places out in the world, away from the entrance, stay steps.
@@ -1577,6 +1600,99 @@ local function insidePickups(out, s, here)
     end
     return rows
 end
+-- ---------------------------------------------------------------- Pick-one quests (zone-rings 30, Q5)
+-- Where taking one quest shuts off the others (Bodley's four Left Piece quests, one per dungeon) the player picks, as
+-- with Writs: GF never picks. Before one is held the giver's step is one row, "Pick one: Mor Grayhoof (Blackrock
+-- Spire), Isalien (Dire Maul), ...", each version with its place; once one is held (or done) GF plans only that one,
+-- and the others never appear again. A set: quests from one giver, each shutting off every other (the data's
+-- blockedQuests). Only Bodley's sets for now (PICK_ONE_GIVERS); other such sets in the data are planned as before.
+local PICK_ONE_GIVERS = {[16033] = true}
+local pickMemo = {}
+local function blocks(a, b)
+    local f = questFacts(a)
+    for _, x in ipairs(f and f.eligibility and f.eligibility.blockedQuests or EMPTY) do if x == b then return true end end
+    return false
+end
+local function giverOf(q)
+    local f = questFacts(q)
+    local st = f and f.starts and f.starts[1]
+    return st and st.kind == 'npc' and st.id or nil
+end
+-- The Pick-one set a quest belongs to (sorted quest IDs, the quest among them), or nil.
+function R.PickOneSet(q)
+    if type(q) ~= 'number' then return nil end
+    if pickMemo[q] ~= nil then return pickMemo[q] or nil end
+    local giver, set = giverOf(q), nil
+    local f = questFacts(q)
+    if giver and PICK_ONE_GIVERS[giver] then
+        set = {q}
+        for _, o in ipairs(f.eligibility and f.eligibility.blockedQuests or EMPTY) do
+            if blocks(o, q) and giverOf(o) == giver then set[#set + 1] = o end
+        end
+        if #set < 2 then set = nil else sort(set) end
+    end
+    pickMemo[q] = set or false
+    return set
+end
+-- One version's place: "Kormok (Scholomance)" for a summon, "Starbreeze Village Relic (Winterspring)" outdoors.
+local function titleOf(q) local f = questFacts(q) return f and f.title or ('quest ' .. q) end
+local function versionPlace(q)
+    local joined = R.JoinedDungeons(q)
+    if joined then
+        local run = ns.DungeonRunLine and select(2, ns.DungeonRunLine(q, joined[1]))
+        local who = run and run.run:match('^Summon (.-) with') or titleOf(q)
+        local where = joined[1]:gsub(':.*$', ''):gsub('^Lower ', ''):gsub('^Upper ', '')
+        return format('%s (%s)', who, where)
+    end
+    local ev = ns.QuestLocationEvidence and ns.QuestLocationEvidence[q]
+    local o = ev and ev.objectives and ev.objectives[1]
+    local pt = o and o.points and asSpot(o.points[1])
+    local all = rings()
+    local ring = pt and all and all[R.HostMap(pt.mapID)]
+    local zone = ring and ring.zone or pt and P.ZoneName(pt)
+    local what = o and o.name or titleOf(q)
+    return zone and format('%s (%s)', what, zone) or what
+end
+function R.PickOneText(set)
+    local places = {}
+    for i, q in ipairs(set) do places[i] = versionPlace(q) end
+    return 'Pick one: ' .. table.concat(places, ', ')
+end
+-- Applies the rule to the step list in place: the held (or done) version alone stays; with none held, the versions'
+-- pickups become one "Pick one" row (the first version's, at the same giver).
+function R.PickOne(out, s)
+    if type(out) ~= 'table' or type(s) ~= 'table' then return end
+    local held, shown = {}, {}
+    local function taken(q)
+        local l = s.quests and s.quests[q]
+        return type(l) == 'table' and (l.inLog == true or l.inLog == 1) or s.completed and s.completed[q] and true or false
+    end
+    local n = 0
+    for i = 1, #out do
+        local row = out[i]
+        out[i] = nil
+        local set = type(row) == 'table' and R.PickOneSet(row.quest)
+        local keep = true
+        if set then
+            local key = set[1]
+            if held[key] == nil then
+                held[key] = false
+                for _, m in ipairs(set) do if taken(m) then held[key] = m end end
+            end
+            if held[key] then
+                keep = row.quest == held[key]
+            elseif row.kind == 'accept' and not shown[key] then
+                shown[key] = true
+                row.pickOne, row.title = set, R.PickOneText(set)
+                row.body = row.title .. '. Each one shuts off the others; take the one your group will do. GF plans only the one you hold.'
+            else
+                keep = false
+            end
+        end
+        if keep then n = n + 1; out[n] = row end
+    end
+end
+
 -- ---------------------------------------------------------------- due dungeons (zone-rings 31, ADR 0008)
 -- A dungeon is due from DUE_LEVELS below its lowest level until it is outleveled. Its quests: every one of its own the
 -- character holds ("in hand") or can take now (faction, level, earlier steps done). Never counted: quests picked up
@@ -1648,7 +1764,7 @@ local function dueEntry(name, d, s, here)
             seen[q] = true
             if inLog(q) then
                 e.held[#e.held + 1] = f.title or ('quest ' .. q)
-            elseif not startsWithItem(f) and not pickedUpInside(name, q) and canTake(q, f, s) then
+            elseif not startsWithItem(f) and not pickedUpInside(name, q) and not R.PickOneSet(q) and canTake(q, f, s) then
                 local loc, t = giverSpot(q, f, s)
                 local w = loc and P.World(loc)
                 e.missing[#e.missing + 1] = {quest = q, title = f.title or ('quest ' .. q), loc = loc,
@@ -1731,11 +1847,13 @@ end
 function R.RunOrder(rows, s, name)
     local d = P.DungeonFacts()[name]
     local entrance = d and asSpot(d.entrance)
-    local fetch, near, run, rest = {}, {}, {}, {}
+    local fetch, near, run, out_, rest = {}, {}, {}, {}, {}
     for _, row in ipairs(rows) do
         local prep = type(row) == 'table' and row.dungeonPrep
         if prep and (row.kind == 'dungeonRun' or row.kind == 'information' or row.dungeonPrepPhase == 'During') then
             if row.kind == 'dungeonRun' then table.insert(run, 1, row) else run[#run + 1] = row end
+        elseif prep and row.kind == 'turnin' and R.OnTheWayOut(row.destination, entrance) then
+            out_[#out_ + 1] = row   -- a hand-in beside the entrance (Bodley, zone-rings 30): the run's last rows
         elseif prep and row.dungeonPrepPhase ~= 'After' and not row.dungeonPrepDeferred and type(row.destination) == 'table' then
             if entrance and row.destination.mapID == entrance.mapID then near[#near + 1] = row else fetch[#fetch + 1] = row end
         else
@@ -1750,8 +1868,44 @@ function R.RunOrder(rows, s, name)
     fetch, at = routeOf(fetch, pos, s)
     pickups, at = routeOf(pickups, at or pos, s)
     steps = routeOf(steps, at or pos, s)
-    for _, list in ipairs({fetch, pickups, steps, run, rest}) do for _, r in ipairs(list) do out[#out + 1] = r end end
-    return out, #fetch + #near + #run
+    for _, list in ipairs({fetch, pickups, steps, run, out_, rest}) do for _, r in ipairs(list) do out[#out + 1] = r end end
+    return out, #fetch + #near + #run + #out_
+end
+-- Whether a hand-in spot stands beside a dungeon's entrance, so it is made on the way out of the run (Bodley in
+-- Blackrock Mountain, beside the Blackrock Spire and Depths doors; zone-rings 30, Q4).
+local WAY_OUT_YARDS = 600
+function R.OnTheWayOut(dest, entrance)
+    local dist = type(dest) == 'table' and type(entrance) == 'table' and yards(dest, entrance)
+    return dist ~= nil and dist <= WAY_OUT_YARDS
+end
+-- A quest's hand-in spot (its ender's spot nearest the dungeon's entrance), or nil.
+local function endSpot(q, near)
+    local f = questFacts(q)
+    local en = f and f.ends and f.ends[1]
+    local ev = ns.QuestLocationEvidence and ns.QuestLocationEvidence[q]
+    local points = ev and type(ev.endPoints) == 'table' and ev.endPoints[1] and ev.endPoints
+    local data = ns.ForeverQuestData
+    points = points or en and data and data.spawns and data.spawns[tostring(en.kind) .. ':' .. tostring(en.id)] or EMPTY
+    local best, bestD
+    for _, pt in ipairs(points) do
+        local loc = asSpot(pt)
+        local dist = loc and near and yards(loc, near)
+        if dist and (not bestD or dist < bestD) then best, bestD = loc, dist end
+    end
+    return best
+end
+-- After leaving the dungeon the run stays on while a quest of it is ready to hand in beside the entrance (Main.lua's
+-- P.Refresh): the hand-in is the run's last row, then the run ends. `ids` = the run's quests (Main.lua's plan.nodes).
+function R.WayOutPending(ids, s, name)
+    local d = P.DungeonFacts()[name]
+    local entrance = d and asSpot(d.entrance)
+    if not entrance or type(s) ~= 'table' then return false end
+    for q in pairs(ids or EMPTY) do
+        local l = type(q) == 'number' and s.quests and s.quests[q]
+        if type(l) == 'table' and (l.inLog == true or l.inLog == 1) and (l.ready == true or l.ready == 1)
+            and R.OnTheWayOut(endSpot(q, entrance), entrance) then return true end
+    end
+    return false
 end
 
 -- Skip on a fetch step of the run under way (Q7): "not this run": that quest drops out of the run, and the route starts
@@ -1990,6 +2144,22 @@ end
 local function itemCount(id)
     local count = C_Item and C_Item.GetItemCount or GetItemCount
     return tonumber(E.Call(count, id)) or 0
+end
+-- Items a quest needs that are made or bought, never found out in the world (zone-rings 30, item 6): a Hub errand,
+-- never a Stop. Final Preparations' Flask of Supreme Power is an Alchemy potion. The quest's step says so until one is
+-- in the bags.
+local HUB_ERRAND_ITEMS = {
+    [8994] = {item = 13512, text = 'Flask of Supreme Power: make it (Alchemy) or buy it at the auction house, a Hub errand'},
+}
+function R.HubErrandText(q) local e = HUB_ERRAND_ITEMS[q] return e and e.text or nil end
+function R.HubErrands(out)
+    for _, row in ipairs(type(out) == 'table' and out or NONE) do
+        local e = type(row) == 'table' and row.kind == 'objective' and HUB_ERRAND_ITEMS[row.quest]
+        if e and itemCount(e.item) < 1 and row.hubErrand ~= e.text then
+            row.hubErrand = e.text
+            row.body = (type(row.body) == 'string' and row.body ~= '' and (row.body .. '\n') or '') .. e.text .. '.'
+        end
+    end
 end
 do
 local FAIRE = 'Darkmoon Faire'
