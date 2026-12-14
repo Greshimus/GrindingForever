@@ -2,8 +2,9 @@
 -- A planned stop at a Capital (or a Town that covers everything) for advancement. It is not a Trip. Due only for:
 -- new class abilities the money covers, a profession rank whose trainer stands in a Capital, or bags full of things to
 -- bank or auction. Hand-ins that end there, recipes to buy, auction selling and the due dungeons' quests given there
--- only ride along. The Capital covering the most reasons wins (a tie: the hearth's, then the nearer); a Town on the
--- ring under way covering every reason makes a Hub errand instead, a nearer Town off it takes the visit. Held until the
+-- only ride along. The Capital covering the most reasons wins (a tie: the nearer to the player, by flight path, road
+-- and boat; never by the hearth); a Town on the ring under way covering every reason makes a Hub errand instead, a
+-- nearer Town off it takes the visit. Held until the
 -- Petal under way is finished, unless the player presses "Go now" (Main.lua); then the stops lead in walking order
 -- from where the player arrives, and the way back returns to the ring. Same rules for both factions, every class,
 -- levels 1-60 and both Journeys. Paid-for quests (60860/60870), holiday quests and Writs never come along.
@@ -112,13 +113,32 @@ local function bindSpot(bind)
         end
     end
 end
+-- Across the sea: the boat or zeppelin of the quickest crossing (P.TravelSeconds' own choice: same wait and ride for
+-- every crossing, so the shortest legs either side), named (owner, Q4; live-audit 23). On one continent: nil.
+local CRAFT = {ship = 'boat'}
+local function crossing(from, to, name, speed, faction)
+    if not (from and to) or yards(from, to) then return nil end
+    local best, bestT
+    for _, t in ipairs(D.transports or NONE) do
+        if t.faction == 'Neutral' or t.faction == faction then
+            local a = yards(from, t.from) and P.TravelSeconds(from, t.from, speed, faction)
+            local b = yards(t.to, to) and P.TravelSeconds(t.to, to, speed, faction)
+            if a and b and (not bestT or a + b < bestT) then best, bestT = t, a + b end
+        end
+    end
+    if not best then return nil end
+    local text = format('Take the %s from %s to %s', CRAFT[best.kind] or best.kind, best.from.name, best.to.name)
+    if best.to.name ~= name then text = text .. format(', then on to %s', name) end
+    return text
+end
 -- The way from `from` to `to` (named `name`): the hearth when it is set there and ready (Astral Recall for a shaman
 -- whose Hearthstone is cooling down), else the quickest of a known class teleport (then flight path, boat or road) and
--- the usual way. GF never suggests setting the hearth (owner, Q4). {seconds, text, by, arrive}.
+-- the usual way (across the sea, its boat or zeppelin named). GF never suggests setting the hearth (owner, Q4).
+-- {seconds, text, by, arrive}.
 function C.Way(s, from, to, name)
     local speed = P.RunSpeed and P.RunSpeed(s) or 7
     local usual = from and to and P.TravelSeconds(from, to, speed, s.faction) or huge
-    local best = {seconds = usual, by = 'travel', text = format('Fly or ride to %s', name)}
+    local best = {seconds = usual, by = 'travel', text = crossing(from, to, name, speed, s.faction) or format('Fly or ride to %s', name)}
     local h = C.Hearth()
     local home = bindSpot(h.bind)
     local d = home and yards(home, to)
@@ -237,6 +257,11 @@ local function leaveFrom(plan, s)
     local b = ringNow(plan)
     return b and b.hub or s.position
 end
+-- Where the player is now (in flight too), else where the visit would leave from. "Nearer" and the way there are
+-- measured from here (live-audit 23: nearly in Thunder Bluff on a flight, the visit was measured from Desolace).
+local function fromHere(plan, s)
+    return type(s.position) == 'table' and s.position.mapID and s.position or leaveFrom(plan, s)
+end
 -- A Trip already planned (a Class or Profession trip) that stops where a reason can be done takes it as a stop and
 -- clears it (owner, Q8). Returns {reason, block, place, row (the trip's step there)}.
 local function onTrip(reason, plan)
@@ -266,10 +291,13 @@ local function choose(reasons, s, plan)
     end
     sort(order)
     local n, ring = #reasons, ringNow(plan)
-    local from = leaveFrom(plan, s)
+    local from = fromHere(plan, s)
     local seconds = {}
+    -- Nearest from where the player is, by flight path, road, boat and zeppelin: the hearth and class teleports pick no
+    -- place (owner, live-audit 23: "If I want to hearth in order to train, I will").
+    local speed = P.RunSpeed and P.RunSpeed(s) or 7
     local function travel(t)
-        if not seconds[t] then seconds[t] = C.Way(s, from, t.place.spot, t.place.name).seconds end
+        if not seconds[t] then seconds[t] = P.TravelSeconds(from, t.place.spot, speed, s.faction) or huge end
         return seconds[t]
     end
     -- A Town on the ring under way that covers every reason: a Hub errand there (owner, Q3).
@@ -277,17 +305,12 @@ local function choose(reasons, s, plan)
         local t = tally[key]
         if t.place.kind == 'town' and #t.covered == n and ring and t.place.ring == ring.mapID then return {errand = t.place, covered = t.covered} end
     end
-    local hearth = C.Hearth().bind
+    -- The Capital covering the most reasons; a tie goes to the nearer (live-audit 23: the hearth's Capital no longer).
     local best
     for _, key in ipairs(order) do
         local t = tally[key]
         if t.place.kind == 'capital' then
-            if not best or #t.covered > #best.covered then best = t
-            elseif #t.covered == #best.covered then
-                local mine, theirs = t.place.name == hearth, best.place.name == hearth
-                if mine ~= theirs then if mine then best = t end
-                elseif travel(t) < travel(best) then best = t end
-            end
+            if not best or #t.covered > #best.covered or #t.covered == #best.covered and travel(t) < travel(best) then best = t end
         end
     end
     -- A Town off the ring covering every reason and nearer than the Capital takes the visit.
@@ -403,9 +426,13 @@ local function backTo(plan, goNow)
     if type(spot) ~= 'table' then return nil end
     return {mapID = spot.mapID, x = spot.x, y = spot.y, name = b.ringHub or b.zone}
 end
+-- A visit started by an older GF (before live-audit 23 it could pick Brill over a nearer Thunder Bluff) is chosen
+-- again once.
+local VISIT_VERSION = 2
 local function state()
     if not E.db then return nil end
     local v = E.db.capitalVisit
+    if type(v) == 'table' and v.v ~= VISIT_VERSION then E.db.capitalVisit, v = nil, nil end
     return type(v) == 'table' and v or nil
 end
 -- What a visit would be now: {n, place, covered, later, trips (Q8 stops on planned Trips), errand}, or nil.
@@ -463,7 +490,7 @@ local function backRow(saved, s)
     if not b then return nil end
     local way = C.Way(s, s.position, b, b.name)
     return stopRow(saved, 'back', 'Back to ' .. tostring(b.name), way.text .. ', then carry on with the ring.',
-        P.Spot({mapID = b.mapID, x = b.x, y = b.y, name = b.name}, b.name), {visitBack = true})
+        P.Spot({mapID = b.mapID, x = b.x, y = b.y, name = b.name}, b.name), {visitBack = true, travel = way.text})
 end
 -- The Later block's line while the visit is held: "Capital visit · Thunder Bluff" with "Go now" (Main.lua).
 local function laterRow(v, s, plan)
@@ -492,14 +519,21 @@ end
 local function start(v, s, plan, goNow)
     E.db.capitalVisitN = (tonumber(E.db.capitalVisitN) or 0) + 1
     local p = v.place
-    local way = C.Way(s, leaveFrom(plan, s), p.spot, p.name)
+    local way = C.Way(s, fromHere(plan, s), p.spot, p.name)
     local bags = false
     for _, r in ipairs(v.covered) do if r.kind == 'bags' then bags = true end end
-    local saved = {n = E.db.capitalVisitN, key = p.key, kind = p.kind, map = p.map, name = p.name, ring = p.ring,
+    local saved = {v = VISIT_VERSION, n = E.db.capitalVisitN, key = p.key, kind = p.kind, map = p.map, name = p.name, ring = p.ring,
         spot = {mapID = p.spot.mapID, x = p.spot.x, y = p.spot.y}, goNow = goNow or nil, bank = bags or nil, how = way.text,
         arrive = arrival(way, p), back = backTo(plan, goNow) or here(leaveFrom(plan, s))}
     E.db.capitalVisit = saved
     return saved
+end
+-- The player stands in the visit's place: inside its Capital, or within a Town's reach.
+local function inPlace(pos, saved)
+    if type(pos) ~= 'table' then return false end
+    if saved.kind == 'capital' then return capitalOf(pos) == saved.map end
+    local d = saved.spot and yards(pos, saved.spot)
+    return d ~= nil and d <= TOWN_YARDS
 end
 -- The visit's place again from what was kept, and the reasons that place still covers.
 local function resume(saved, s)
@@ -574,6 +608,10 @@ function C.Apply(out, s, plan)
         if not rows[1] and (not back or P.Dismissed(back.id) or arrived) then
             E.db.capitalVisit, E.db.capitalVisitAfter = nil, lockName()
         else
+            -- The way there from where the player stands, for the arrow line when the place lies on another continent
+            -- (Main.lua N.Tick, live-audit 23); none once there. The way back carries its own.
+            local there = not inPlace(s.position, saved) and C.Way(s, s.position, saved.spot, saved.name) or nil
+            for _, row in ipairs(rows) do row.travel = there and there.text or nil end
             if back and not P.Dismissed(back.id) then rows[#rows + 1] = back end
             local taken = {}
             for _, row in ipairs(rows) do taken[row] = true end
@@ -588,7 +626,7 @@ function C.Apply(out, s, plan)
                 local body = tostring(first.body or ''):gsub('^Due: [^\n]*\n?', '')
                 if #v.covered > 0 then first.body = format('Due: %s.', reasonsText(v.covered)) .. (body ~= '' and '\n' .. body or '') end
                 first.recommendationReason = format('Plan: %s visit to %s. Getting there: %s.',
-                    saved.kind == 'capital' and 'Capital' or 'Town', tostring(saved.name), tostring(saved.how))
+                    saved.kind == 'capital' and 'Capital' or 'Town', tostring(saved.name), tostring(there and there.text or saved.how))
             end
             return #rows, nil, visitTitle(saved.kind, saved.name)
         end

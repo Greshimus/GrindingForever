@@ -2791,6 +2791,10 @@ function N.Tick()
     local dx,dy=tx-x,ty-y;N.yards=math.sqrt(dx*dx+dy*dy)
     N.bearing=N.Bearing(dx,dy);N.angle=N.bearing-facing;N.navigation="Destination: "..(destination.name or destination.zone or (P.selected and P.selected.title) or "your step")
     N.RenderArrow()
+   elseif P.selected and destination.mapID~=pos.mapID and type(P.selected.travel)=='string' then
+    -- A step on another continent that says how to get there (a Capital visit's way, live-audit 23).
+    N.routeTravel=P.selected.travel
+    N.navigation=N.routeTravel..(destination.name and " - "..destination.name or "")
    elseif P.selected and destination.mapID~=pos.mapID and (P.selected.routeGroup
      or P.selected.questStep and ns.Forever.db and ns.Forever.db.journey=='Completionist') then
     local E=ns.Forever
