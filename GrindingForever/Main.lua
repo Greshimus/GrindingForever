@@ -2792,7 +2792,7 @@ function N.Tick()
     N.bearing=N.Bearing(dx,dy);N.angle=N.bearing-facing;N.navigation="Destination: "..(destination.name or destination.zone or (P.selected and P.selected.title) or "your step")
     N.RenderArrow()
    elseif P.selected and destination.mapID~=pos.mapID and type(P.selected.travel)=='string' then
-    -- A step on another continent that says how to get there (a Capital visit's way, live-audit 23).
+    -- A step the arrow can't point to (another continent) that says how to get there (a Capital visit's way, live-audit 23).
     N.routeTravel=P.selected.travel
     N.navigation=N.routeTravel..(destination.name and " - "..destination.name or "")
    elseif P.selected and destination.mapID~=pos.mapID and (P.selected.routeGroup

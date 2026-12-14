@@ -115,7 +115,7 @@ local function bindSpot(bind)
 end
 -- Across the sea: the boat or zeppelin of the quickest crossing (P.TravelSeconds' own choice: same wait and ride for
 -- every crossing, so the shortest legs either side), named (owner, Q4; live-audit 23). On one continent: nil.
-local CRAFT = {ship = 'boat'}
+local KIND_WORD = {ship = 'boat'}   -- what the player calls each kind of transport (tram, ferry, zeppelin as they are)
 local function crossing(from, to, name, speed, faction)
     if not (from and to) or yards(from, to) then return nil end
     local best, bestT
@@ -127,7 +127,7 @@ local function crossing(from, to, name, speed, faction)
         end
     end
     if not best then return nil end
-    local text = format('Take the %s from %s to %s', CRAFT[best.kind] or best.kind, best.from.name, best.to.name)
+    local text = format('Take the %s from %s to %s', KIND_WORD[best.kind] or best.kind, best.from.name, best.to.name)
     if best.to.name ~= name then text = text .. format(', then on to %s', name) end
     return text
 end
@@ -135,10 +135,11 @@ end
 -- whose Hearthstone is cooling down), else the quickest of a known class teleport (then flight path, boat or road) and
 -- the usual way (across the sea, its boat or zeppelin named). GF never suggests setting the hearth (owner, Q4).
 -- {seconds, text, by, arrive}.
+local function speedOf(s) return P.RunSpeed and P.RunSpeed(s) or 7 end
 function C.Way(s, from, to, name)
-    local speed = P.RunSpeed and P.RunSpeed(s) or 7
+    local speed = speedOf(s)
     local usual = from and to and P.TravelSeconds(from, to, speed, s.faction) or huge
-    local best = {seconds = usual, by = 'travel', text = crossing(from, to, name, speed, s.faction) or format('Fly or ride to %s', name)}
+    local best = {seconds = usual, by = 'travel'}
     local h = C.Hearth()
     local home = bindSpot(h.bind)
     local d = home and yards(home, to)
@@ -156,7 +157,22 @@ function C.Way(s, from, to, name)
                 text = same and format('Use %s', t.name) or format('Use %s, then on to %s', t.name, name)}
         end
     end
+    if best.by == 'travel' then best.text = crossing(from, to, name, speed, s.faction) or format('Fly or ride to %s', name) end
     return best
+end
+
+-- ---------------------------------------------------------------- the visit under way
+-- A visit started by an older GF (before live-audit 23 it could pick Brill over a nearer Thunder Bluff) is chosen
+-- again once.
+local VISIT_VERSION = 2
+local function state()
+    if not E.db then return nil end
+    local v = E.db.capitalVisit
+    if type(v) == 'table' and v.v ~= VISIT_VERSION then
+        -- Started on "Go now": the visit chosen again starts at once too (C.Apply).
+        E.db.capitalVisit, E.db.capitalVisitGoNow, v = nil, v.goNow or nil, nil
+    end
+    return type(v) == 'table' and v or nil
 end
 
 -- ---------------------------------------------------------------- what makes a visit due
@@ -183,7 +199,7 @@ local function classReason(s)
 end
 -- For TrainingErrands.lua's class-training Hub errand (Main.lua's ns.TrainingLive).
 function C.ClassTraining(s)
-    local r = type(s) == 'table' and not (E.db and E.db.capitalVisit) and classReason(s)
+    local r = type(s) == 'table' and not state() and classReason(s)
     if not r then return nil end
     return {count = #r.training.list, cost = r.cost, affordable = true, text = r.text .. ': ' .. abilityList(r.training, 6) .. '.',
         trainers = classTrainers(s)}
@@ -295,7 +311,7 @@ local function choose(reasons, s, plan)
     local seconds = {}
     -- Nearest from where the player is, by flight path, road, boat and zeppelin: the hearth and class teleports pick no
     -- place (owner, live-audit 23: "If I want to hearth in order to train, I will").
-    local speed = P.RunSpeed and P.RunSpeed(s) or 7
+    local speed = speedOf(s)
     local function travel(t)
         if not seconds[t] then seconds[t] = P.TravelSeconds(from, t.place.spot, speed, s.faction) or huge end
         return seconds[t]
@@ -426,15 +442,6 @@ local function backTo(plan, goNow)
     if type(spot) ~= 'table' then return nil end
     return {mapID = spot.mapID, x = spot.x, y = spot.y, name = b.ringHub or b.zone}
 end
--- A visit started by an older GF (before live-audit 23 it could pick Brill over a nearer Thunder Bluff) is chosen
--- again once.
-local VISIT_VERSION = 2
-local function state()
-    if not E.db then return nil end
-    local v = E.db.capitalVisit
-    if type(v) == 'table' and v.v ~= VISIT_VERSION then E.db.capitalVisit, v = nil, nil end
-    return type(v) == 'table' and v or nil
-end
 -- What a visit would be now: {n, place, covered, later, trips (Q8 stops on planned Trips), errand}, or nil.
 function C.Plan(s, plan)
     if type(s) ~= 'table' then return nil end
@@ -495,14 +502,14 @@ end
 -- The Later block's line while the visit is held: "Capital visit · Thunder Bluff" with "Go now" (Main.lua).
 local function laterRow(v, s, plan)
     local p = v.place
-    local way = C.Way(s, leaveFrom(plan, s), p.spot, p.name)
+    local way = C.Way(s, fromHere(plan, s), p.spot, p.name)
     local body = {format('Due: %s.', reasonsText(v.covered))}
     if v.later[1] then body[#body + 1] = format('Due for a later visit: %s.', reasonsText(v.later)) end
     body[#body + 1] = format('Getting there: %s.', way.text)
     body[#body + 1] = 'Starts when this Petal is finished; Go now starts it at once and comes back to this Petal.'
     -- Skipped, it comes back at the next level or for another place.
     return {id = format('gf-visit:due:%s:%s', p.key, tostring(s.level)), kind = 'information', category = 'Questing', planAwaiting = true, questStep = false, capitalVisitDue = true,
-        title = visitTitle(p.kind, p.name), body = concat(body, ' '),
+        title = visitTitle(p.kind, p.name), body = concat(body, ' '), travel = way.text,
         destination = P.Spot(p.spot, p.name)}
 end
 -- Where the player arrives: the hearth's inn or the teleport's spot, else the Capital's flight master.
@@ -610,7 +617,7 @@ function C.Apply(out, s, plan)
         else
             -- The way there from where the player stands, for the arrow line when the place lies on another continent
             -- (Main.lua N.Tick, live-audit 23); none once there. The way back carries its own.
-            local there = not inPlace(s.position, saved) and C.Way(s, s.position, saved.spot, saved.name) or nil
+            local there = type(s.position) == 'table' and not inPlace(s.position, saved) and C.Way(s, s.position, saved.spot, saved.name) or nil
             for _, row in ipairs(rows) do row.travel = there and there.text or nil end
             if back and not P.Dismissed(back.id) then rows[#rows + 1] = back end
             local taken = {}
@@ -632,11 +639,14 @@ function C.Apply(out, s, plan)
         end
     end
     local v = C.Plan(s, plan)
+    if not (v and v.place) then E.db.capitalVisitGoNow = nil end
     if not v then return 0 end
     tripRows(out, v, s)
     if v.errand then errandRows(out, v, s) end
     if not v.place then return 0 end
-    if petalUnderWay(plan, out) then return 0, laterRow(v, s, plan) end
-    start(v, s, plan, false)
+    local goNow = E.db.capitalVisitGoNow
+    if not goNow and petalUnderWay(plan, out) then return 0, laterRow(v, s, plan) end
+    E.db.capitalVisitGoNow = nil
+    start(v, s, plan, goNow)
     return C.Apply(out, s, plan)
 end
