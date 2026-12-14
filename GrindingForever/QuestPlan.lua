@@ -2513,6 +2513,12 @@ function P.Apply(out, s)
     -- Inside a dungeon held for later (ticket zone-rings 23): the hold is let go.
     local inside = ns.RingPlan and E.db and type(E.db.dungeonLater) == 'table' and ns.RingPlan.Inside(s)
     for name in pairs(inside or EMPTY) do E.db.dungeonLater[name] = nil end
+    -- Seeds (zone-rings 28): a quest-starter item in the bags reads "Use <item>" and leads (or waits for room in the
+    -- quest log); a named Seed source on the rings in play is a pickup step at its Stop.
+    if ns.RingPlan and ns.RingPlan.SeedUse then
+        ns.RingPlan.SeedUse(out, s)
+        ns.RingPlan.SeedRows(out, s)
+    end
     -- Obsolete quests leave the leveling steps; critical ones stay (Stage 1).
     P.left, P.awaiting = S1.sortOut(out, s, pace)
     -- Inside a dungeon its steps are no part of the plan: they go first, once the plan is made (ticket zone-rings 16).
@@ -2705,6 +2711,10 @@ function P.Apply(out, s)
     local onTop = {}
     for _, row in ipairs(S1.awaitingRows(P.awaiting, s)) do
         if row.dueAtEntrance then onTop[#onTop + 1] = row else out[#out + 1] = row end
+    end
+    -- Completionist: named Seed sources here waiting on a prerequisite, one line each under Later (zone-rings 28, Q5).
+    for _, row in ipairs(ns.RingPlan and ns.RingPlan.SeedGateRows and ns.RingPlan.SeedGateRows(s) or EMPTY) do
+        if not dismissed(row.id) then out[#out + 1] = row end
     end
     -- A Gathering trip under way: its rows just before the ring's own (GatheringTrips.lua, farm routes ticket 13).
     if ns.GatheringTrips then ns.GatheringTrips.Insert(out, plan, s, at) end

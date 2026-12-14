@@ -105,7 +105,9 @@ local function placeOf(row, loc, list, ring)
         if p.stop then match = stopHas(p.work, q, action)
         else
             local h = ring.hubs[p.hub]
-            match = action == 'pickup' and has(h.pickup, q) or action == 'turnin' and has(h.turnin, q) or not action and stopHas(h.work, q)
+            -- A named Seed's source standing right at the Hub is the Hub's own pickup work (zone-rings 28).
+            match = action == 'pickup' and (has(h.pickup, q) or stopHas(h.work, q, 'pickup')) or action == 'turnin' and has(h.turnin, q)
+                or not action and stopHas(h.work, q)
         end
         if match and (not bestD or d < bestD) then best, bestD = p, d end
         if not anyD or d < anyD then any, anyD = p, d end
@@ -368,8 +370,10 @@ function R.Now()
     local T = ns.TrainingErrands
     local live = T and T.Current()
     if live then flight = T.HeadingNote(T.NudgeLines(live), flight) end
+    -- A named Seed source on this Petal that seldom drops its item: one line under its heading (zone-rings 28, Q2).
+    local hint = R.SeedHint and R.SeedHint(ring, hi, b.ringPetal, E.state) or nil
     return {key = format('%d:%s:%s', b.mapID, b.ringHub, tostring(b.ringPetal or 0)), name = b.zone, hub = b.ringHub,
-        anchor = b.hub, quests = b.quests, places = places, petal = name, flight = flight}
+        anchor = b.hub, quests = b.quests, places = places, petal = name, flight = flight, hint = hint}
 end
 
 -- ---------------------------------------------------------------- the Hub rules (ticket 05)
@@ -682,7 +686,9 @@ local function petalQuests(petal)
     local set = {}
     for _, st in ipairs(petal.stops or NONE) do
         for _, w in ipairs(st.work or NONE) do
-            if w[2] ~= 'pickup' and w[2] ~= 'turnin' and not R.ClassQuest(w[1]) then set[w[1]] = true end
+            -- A named Seed's pickup at its Stop counts too (zone-rings 28): it is that Petal's quest.
+            local seed = w[2] == 'pickup' and R.SeedOf and R.SeedOf(w[1])
+            if (seed or w[2] ~= 'pickup' and w[2] ~= 'turnin') and not R.ClassQuest(w[1]) then set[w[1]] = true end
         end
     end
     petal._quests = set
@@ -799,6 +805,10 @@ function R.BandOrder(list, held, facts)
         if ring then
             k.group, k.level = atLevel and 2 or 3, lowest or huge
             for _, br in ipairs(ring.branches or NONE) do if held[br[1]] then k.group = 1 break end end
+            -- A held Seed handing in on this ring is a Branch into it too (zone-rings 28, Q6).
+            if k.group ~= 1 and R.SeedBranch then
+                for q in pairs(held) do if R.SeedBranch(ring, q) then k.group = 1 break end end
+            end
         end
         keys[x] = k
     end
@@ -1821,6 +1831,10 @@ function R.InsideLine(b)
     if list and list.titles[1] then lines[#lines + 1] = format('Plan: inside %s: %s.', name, table.concat(list.titles, '; ')) end
     local annora = name and ns.ProfessionTrips and ns.ProfessionTrips.DungeonLine(name)
     if annora then lines[#lines + 1] = annora end
+    -- Named Seeds inside it the character can still take: "Gnomeregan may drop: Grime-Encrusted Ring (10%)." (zone-rings
+    -- 28, Q2); never a fetch step.
+    local drops = name and R.SeedDrops and R.SeedDrops(name)
+    if drops then lines[#lines + 1] = drops end
     return lines[1] and table.concat(lines, ' ') or nil
 end
 
@@ -2362,6 +2376,280 @@ function R.HolidayCard()
     local h = R.holiday
     local heading = h and h.name == b.holiday and h.heading or b.holidayHeading
     return {name = b.holiday, heading = heading, quests = b.quests}
+end
+end
+
+-- ---------------------------------------------------------------- Seeds (zone-rings 28)
+-- A Seed is a quest started by an item used from the bags (GLOSSARY.md **Seed**, ADR 0006; owner 2026-12-13). The ring
+-- builder classifies every one: a named source (one enemy of any rank, or objects of one kind) outdoors at 25% or more,
+-- or with no chance known, is a Stop on the Petal covering it (its quest's pickup in the ring data); below 25% only a
+-- hint under that Petal; inside a dungeon a mention on its Dungeon run (ns.RingSeeds, ZoneRings.lua). Anything else
+-- (several kinds of enemy, inside another item) is random: planned once the item is in the bags, where "Use <item>"
+-- leads at once. A Seed follows the usual level window (Leveling drops it when gray; Completionist keeps it), and once
+-- held it is an ordinary quest; one handing in on another ring is a Branch into that ring (R.BandOrder). It never
+-- makes a Trip of its own.
+do
+local LOG_MAX = 20   -- the quest log's size in Classic
+-- RingSeeds[q] = {itemID, "source", "npc"/"object", percent or nil, "Dungeon" or nil, "item"}.
+local function seedOf(q) local all = ns.RingSeeds return type(all) == 'table' and all[q] or nil end
+R.SeedOf = seedOf
+local function bagCount(id)
+    local count = C_Item and C_Item.GetItemCount or GetItemCount
+    return tonumber(E.Call(count, id)) or 0
+end
+local function itemName(id, fallback)
+    local name = E.ItemName and E.ItemName(id)
+    if type(name) == 'string' and name ~= '' and not name:find('^item %d') then return name end
+    return fallback or name or ('item ' .. tostring(id))
+end
+local function done(s, q)
+    local l = live(s, q)
+    return l ~= nil and (l.rewarded == true or l.rewarded == 1) or s.completed ~= nil and s.completed[q] == true
+end
+-- The prerequisites still to do before a Seed's quest opens (held counts as done: The Ashenvale Hunt in the log opens
+-- Shadumbra's Head), in the data's order. Breadcrumbs never gate.
+local function gates(q, s)
+    local f = questFacts(q)
+    local out, any, anyMet = {}, {}, false
+    for _, p in ipairs(f and f.prerequisites or NONE) do
+        local pre = tonumber(p.pre)
+        if pre and pre > 0 and not p.breadcrumb then
+            local met = done(s, pre) or inLog(s, pre)
+            if p.mode == 'all' then
+                if not met then out[#out + 1] = pre end
+            else
+                any[#any + 1] = pre
+                anyMet = anyMet or met
+            end
+        end
+    end
+    if any[1] and not anyMet then for _, pre in ipairs(any) do out[#out + 1] = pre end end
+    return out
+end
+-- Whether the character could take a Seed's quest but for its prerequisites: their side, not done, not held, the item
+-- not already in the bags (then "Use <item>" covers it). With `level`, also its minimum level. A repeatable one is only
+-- ever a hint: the builder keeps repeatables off Stops (Combat Task Briefing I in Silithus).
+local function seedFree(q, s, level)
+    local f, seed = questFacts(q), seedOf(q)
+    if not (f and seed) or done(s, q) or inLog(s, q) or bagCount(seed[1]) > 0 then return false end
+    local side = tonumber(f.side) or 0
+    if side ~= 0 and side ~= (s.faction == 'Alliance' and 1 or 2) then return false end
+    return not level or (tonumber(f.min_level) or 0) <= (tonumber(s.level) or 1)
+end
+-- A Seed's Stop (or hint) is planned now: free, at its minimum level, its prerequisites done or held, the game's other
+-- gates met (class, race, breadcrumbs: Main.lua's Q.Eligible, with held prerequisites counted), and not gray on Leveling.
+local function seedOpen(q, s)
+    if not seedFree(q, s, true) or gates(q, s)[1] then return false end
+    if not completionist() and P.IsGray and P.IsGray(q, s) then return false end
+    local planner = ns.ForeverQuestPlanner
+    if planner and planner.Eligible then
+        local completed = {}
+        for k, v in pairs(s.completed or NONE) do completed[k] = v end
+        for _, p in ipairs(questFacts(q).prerequisites or NONE) do
+            local pre = tonumber(p.pre)
+            if pre and pre > 0 and inLog(s, pre) then completed[pre] = true end
+        end
+        local ok, yes = pcall(planner.Eligible, q, setmetatable({completed = completed}, {__index = s}))
+        if ok and yes ~= true then return false end
+    end
+    return true
+end
+R.SeedOpen = seedOpen
+-- The rings whose Seed Stops the plan carries: the ring of the zone the player stands in (or its host), and the ring
+-- of the Petal locked into.
+local function seedMaps(s)
+    local all, maps = rings(), {}
+    if not all then return maps end
+    local pos = s.position
+    local here = type(pos) == 'table' and R.HostMap(pos.mapID)
+    if here and all[here] then maps[#maps + 1] = here end
+    local lock = currentLock()
+    if lock and lock.map ~= here and all[lock.map] then maps[#maps + 1] = lock.map end
+    return maps
+end
+-- Every Seed Stop of a ring: fn(q, stop, mapID, seed) for each pickup that RingSeeds names (not in a dungeon), at a
+-- Stop or as a Hub's own work (a source standing right at the Hub: its spot is the Hub's).
+local function eachSeedStop(map, fn)
+    local ring = rings()[map]
+    for _, h in ipairs(ring and ring.hubs or NONE) do
+        for _, w in ipairs(h.work or NONE) do
+            local seed = w[2] == 'pickup' and seedOf(w[1])
+            if seed and not seed[5] then fn(w[1], h, h.m or map, seed) end
+        end
+        for _, petal in ipairs(h.petals or NONE) do
+            for _, st in ipairs(petal.stops or NONE) do
+                for _, w in ipairs(st.work or NONE) do
+                    local seed = w[2] == 'pickup' and seedOf(w[1])
+                    if seed and not seed[5] then fn(w[1], st, st.m or map, seed) end
+                end
+            end
+        end
+    end
+end
+-- QuestPlan's P.Apply, before Stage 1: each open named Seed on the rings in play becomes a pickup step at its Stop,
+-- "Kill Washte Pawne" or "Loot Henrig Lonebrow's Journal". The ring places it (R.Route: the Stop listing its pickup),
+-- so it counts toward its Petal and the Petal lock like any quest there.
+function R.SeedRows(out, s)
+    if type(s) ~= 'table' or type(ns.RingSeeds) ~= 'table' then return end
+    local have = {}
+    for _, row in ipairs(out) do if type(row) == 'table' and row.id then have[row.id] = true end end
+    for _, map in ipairs(seedMaps(s)) do
+        eachSeedStop(map, function(q, st, mapID, seed)
+            local id = 'fq:' .. q .. ':accept:0'
+            if have[id] or not seedOpen(q, s) then return end
+            have[id] = true
+            local f = questFacts(q)
+            local item = itemName(seed[1], seed[6])
+            local title = (seed[3] == 'object' and 'Loot ' or 'Kill ') .. seed[2]
+            local dest = {mapID = mapID, x = st.x, y = st.y, name = seed[2]}
+            dest.zone = P.ZoneName and P.ZoneName(dest) or nil
+            out[#out + 1] = {id = id, quest = q, kind = 'accept', title = title, category = 'Questing', destination = dest,
+                body = format('%s, then use %s from your bags: it starts %s.', title, item, f and f.title or ('quest ' .. q)),
+                zone = dest.zone, level = f and f.level, questStep = true, seedSource = true, seedItem = seed[1],
+                source = 'Bundled quest facts'}
+        end)
+    end
+end
+-- QuestPlan's P.Apply, before Stage 1: a quest-starter item in the bags (Main.lua's carried-item row) reads "Use <item>
+-- (from your bags)" and leads (Q3). While the quest log is full it waits: a line under Later instead of the step.
+function R.SeedUse(out, s)
+    if type(s) ~= 'table' then return end
+    local held = 0
+    for _, l in pairs(s.quests or NONE) do if type(l) == 'table' and (l.inLog == true or l.inLog == 1) then held = held + 1 end end
+    local most = tonumber(E.Call(C_QuestLog and C_QuestLog.GetMaxNumQuestsCanAccept)) or LOG_MAX
+    local waits, n = {}, 0
+    for i = 1, #out do
+        local row = out[i]
+        out[i] = nil
+        if type(row) == 'table' and row.kind == 'accept' and row.questStarterItem and type(row.quest) == 'number' then
+            local seed = seedOf(row.quest)
+            local name = itemName(row.questStarterItem, seed and seed[6])
+            local f = questFacts(row.quest)
+            if held >= most then
+                waits[#waits + 1] = {id = 'gf-plan:seed-waits:' .. row.quest, kind = 'information', category = 'Questing',
+                    planAwaiting = true, questStep = false, seedWaits = row.quest,
+                    title = format('Use %s once your quest log has room', name),
+                    body = format('Your quest log is full (%d of %d). Hand in or abandon a quest, then use %s from your bags: it starts %s.',
+                        held, most, name, f and f.title or ('quest ' .. row.quest))}
+                row = nil
+            else
+                row.title = format('Use %s (from your bags)', name)
+                row.body = format('Right-click %s in your bags: it starts %s.', name, f and f.title or ('quest ' .. row.quest))
+            end
+        end
+        if row then n = n + 1; out[n] = row end
+    end
+    for _, w in ipairs(waits) do out[#out + 1] = w end
+end
+-- The hint under a Petal (Q2): "Hive'Zora Abomination may drop Combat Task Briefing I (2%)." for each low-chance named
+-- source there whose quest is open; nil when none. `ring` is a ring's data or its map.
+function R.SeedHint(ring, hi, pi, s)
+    if type(ring) ~= 'table' then ring = rings() and rings()[ring] end
+    local h = ring and hi and ring.hubs and ring.hubs[hi]
+    local petal = h and pi and h.petals and h.petals[pi]
+    s = s or E.state
+    if not (petal and petal.hints and type(s) == 'table') then return nil end
+    local lines = {}
+    for _, x in ipairs(petal.hints) do
+        local seed = seedOf(x[1])
+        if seedOpen(x[1], s) then
+            lines[#lines + 1] = format('%s may drop %s%s.', x[3], itemName(x[2], seed and seed[6]), x[4] and format(' (%d%%)', x[4]) or '')
+        end
+    end
+    return lines[1] and table.concat(lines, ' ') or nil
+end
+-- The Dungeon run's mention (Q2, R.InsideLine): "Gnomeregan may drop: Grime-Encrusted Ring (10%)." for each named Seed
+-- inside the dungeon the character can still take; nil when none. Never a fetch step (R.NotFetched).
+function R.SeedDrops(name, s)
+    s = s or E.state
+    if type(name) ~= 'string' or type(s) ~= 'table' or type(ns.RingSeeds) ~= 'table' then return nil end
+    local key, list = nameKey(name), {}
+    for q, seed in pairs(ns.RingSeeds) do
+        if seed[5] and nameKey(seed[5]) == key and seedFree(q, s) then
+            list[#list + 1] = itemName(seed[1], seed[6]) .. (seed[4] and format(' (%d%%)', seed[4]) or '')
+        end
+    end
+    if not list[1] then return nil end
+    sort(list)
+    return format('%s may drop: %s.', name, table.concat(list, ', '))
+end
+-- A held Seed handing in on another ring is a Branch into it (Q6): that ring lists its hand-in at a Hub and not its
+-- pickup (a named Seed's Stop is on its own ring; a random one has none).
+function R.SeedBranch(ring, q)
+    local f = questFacts(q)
+    local fromItem = false
+    for _, st in ipairs(f and f.starts or NONE) do if st.kind == 'item' then fromItem = true end end
+    if not fromItem or type(ring) ~= 'table' then return false end
+    local handsIn = false
+    for _, h in ipairs(ring.hubs or NONE) do
+        if has(h.pickup, q) then return false end
+        if has(h.turnin, q) then handsIn = true end
+        for _, petal in ipairs(h.petals or NONE) do
+            for _, st in ipairs(petal.stops or NONE) do if stopHas(st.work, q, 'pickup') then return false end end
+        end
+    end
+    return handsIn
+end
+-- Completionist (Q5): in the zone the player stands in, one guide row per prerequisite that still gates named Seed
+-- sources there: "Shadumbra, Sharptalon and Ursangous drop quests once you have The Ashenvale Hunt", with where it
+-- starts. Once it is done (or held) the sources are Stops (R.SeedRows). Leveling has none.
+local function giverOf(q)
+    local f = questFacts(q)
+    local data = ns.ForeverQuestData
+    for _, st in ipairs(f and f.starts or NONE) do
+        local name = data and data.names and data.names[st.kind .. ':' .. tostring(st.id)]
+        if type(name) == 'string' then return name end
+    end
+end
+local function hubOf(q, map)
+    local all = rings()
+    local function find(ring)
+        for _, h in ipairs(ring and ring.hubs or NONE) do if has(h.pickup, q) then return h.name end end
+    end
+    local found = all and find(all[map])
+    if found then return found end
+    for _, ring in pairs(all or NONE) do
+        found = find(ring)
+        if found then return found end
+    end
+end
+function R.SeedGateRows(s)
+    if not completionist() or type(s) ~= 'table' or type(s.position) ~= 'table' then return {} end
+    local map = R.HostMap(s.position.mapID)
+    local all = rings()
+    if not (map and all and all[map]) then return {} end
+    local byGate, order = {}, {}
+    local function add(q, source)
+        if not seedFree(q, s) then return end
+        for _, pre in ipairs(gates(q, s)) do
+            local g = byGate[pre]
+            if not g then g = {names = {}, seen = {}}; byGate[pre] = g; order[#order + 1] = pre end
+            if not g.seen[source] then g.seen[source], g.names[#g.names + 1] = true, source end
+        end
+    end
+    eachSeedStop(map, function(q, _, _, seed) add(q, seed[2]) end)
+    for _, h in ipairs(all[map].hubs or NONE) do
+        for _, petal in ipairs(h.petals or NONE) do
+            for _, x in ipairs(petal.hints or NONE) do add(x[1], x[3]) end
+        end
+    end
+    local rows = {}
+    for _, pre in ipairs(order) do
+        local g = byGate[pre]
+        sort(g.names)
+        local names = #g.names == 1 and g.names[1] or (table.concat(g.names, ', ', 1, #g.names - 1) .. ' and ' .. g.names[#g.names])
+        local f = questFacts(pre)
+        local title = f and f.title or ('quest ' .. pre)
+        local giver, hub = giverOf(pre), hubOf(pre, map)
+        local where = giver and hub and format('%s, %s', giver, hub) or giver or hub
+        rows[#rows + 1] = {id = format('gf-plan:seed-gate:%d:%d', map, pre), kind = 'information', category = 'Questing',
+            planAwaiting = true, questStep = false, seedGate = pre,
+            title = format('%s %s once you have %s', names, #g.names == 1 and 'drops a quest' or 'drop quests', title),
+            body = format('Pick up %s%s first; then GF plans %s as Stops.', title, where and (' (' .. where .. ')') or '',
+                #g.names == 1 and 'it' or 'them'),
+            destination = P.QuestStartPoint and P.QuestStartPoint(pre) or nil}
+    end
+    return rows
 end
 end
 

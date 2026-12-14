@@ -739,7 +739,7 @@ end
 local function ringSections(current)
  return {
   pickup={kind='pickup',name='At '..current.hub,note=current.flight,actions={}},
-  field={kind='field',name=current.petal and 'Out to '..current.petal or 'Out from '..current.hub,actions={}},
+  field={kind='field',name=current.petal and 'Out to '..current.petal or 'Out from '..current.hub,note=current.hint,actions={}},
   ['return']={kind='return',name='Back to '..current.hub,actions={}},
  }
 end
@@ -954,7 +954,7 @@ function routeGroups(rows, state)
  if ring then
   local id = 'quest-route:ring:'..ring.key
   if not (route and route.id == id) then route = {id=id, name=ring.name, hub=ring.hub, anchor=ring.anchor, ring=true} end
-  route.quests, route.places, route.petal, route.flight = ring.quests, ring.places, ring.petal, ring.flight
+  route.quests, route.places, route.petal, route.flight, route.hint = ring.quests, ring.places, ring.petal, ring.flight, ring.hint
   return routeRows(rows, state, route) or rows
  end
  if route and route.ring then route = nil end
