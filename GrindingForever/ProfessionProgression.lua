@@ -752,9 +752,9 @@ function Progression.SortValues(recipe, state)
 end
 
 -- Orders recipes for a sort mode: 'chance' (best first), 'cost' (cheapest skill point first) or
--- 'profit' (most first). Recipes without a value go last, gray recipes last of all for chance and
--- cost; ties keep name order. For 'chance', recipes the player can craft now (entry.craftable) come first among
--- equal chances (skillup-chance 04). entries: {name=..., craftable=..., values=SortValues(...)}; sorted in place.
+-- 'profit' (most first). For chance, gray recipes come after the rest and unknown chances last of all; for cost,
+-- unpriced recipes then gray last; ties keep name order. For 'chance', recipes the player can craft now
+-- (entry.craftable) come first among equal known chances (skillup-chance 04). entries: {name=..., craftable=..., values=SortValues(...)}; sorted in place.
 function Progression.SortEntries(entries, mode)
     local function key(entry)
         local v=entry.values or {}
@@ -777,7 +777,9 @@ function Progression.SortEntries(entries, mode)
         local bg,bv=key(b)
         if ag~=bg then return ag<bg end
         if av~=bv then return av<bv end
-        if mode=='chance' and not a.craftable~=not b.craftable then return a.craftable==true end
+        -- Same known chance: craftable first (skillup-chance 04). Not among unknown chances (red, unlearned).
+        -- "not x ~= not y" compares the two as booleans, so nil and false count alike.
+        if mode=='chance' and ag<2 and not a.craftable~=not b.craftable then return a.craftable==true end
         return tostring(a.name or '')<tostring(b.name or '')
     end)
     return entries

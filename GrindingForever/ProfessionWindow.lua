@@ -72,9 +72,9 @@ end
 
 -- Can the player craft it now: the game's own count of crafts the bags allow. The game's live answer first, so a
 -- bag change counts before the game rebuilds its rows; the row's copy otherwise.
+local function readable(v) return not (E and E.Public) or E.Public(v) end
 local function craftable(info)
     local live = C_TradeSkillUI and call(C_TradeSkillUI.GetRecipeInfo, info.recipeID)
-    local function readable(v) return not (E and E.Public) or E.Public(v) end
     local count = type(live) == 'table' and readable(live) and live.numAvailable
     if type(count) ~= 'number' or not readable(count) then count = info.numAvailable end
     return type(count) == 'number' and readable(count) and count > 0
@@ -105,7 +105,7 @@ function W.BuildSorted(source, mode)
     local entries = {}
     for _, data in ipairs(rows) do
         local info = data.recipeInfo
-        entries[#entries + 1] = {name = info.name, data = data, craftable = craftable(info),
+        entries[#entries + 1] = {name = info.name, data = data, craftable = mode == 'chance' and craftable(info),
             values = P.SortValues(recipeFor(info, profession), state)}
     end
     P.SortEntries(entries, mode)
@@ -290,7 +290,7 @@ if events then
             attach()
         elseif recipeList then
             if event == 'INPUT_DEVICE_INTERFACE_TRANSITION' then W.SyncMenu() end
-            -- Crafting fires list updates in bursts: re-sort once after the burst.
+            -- Crafting and bag changes fire in bursts: re-sort once after the burst.
             if W.pending then return end
             if C_Timer and C_Timer.After then
                 W.pending = true
