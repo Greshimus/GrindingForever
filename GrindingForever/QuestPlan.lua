@@ -1120,7 +1120,13 @@ local function dungeonChains()
     for _ in pairs(facts) do key = key + 1 end
     if chainsOf and chainsKey == key then return chainsOf end
     local out, quests, roots = {}, questList(), {}
-    for _, d in pairs(facts) do
+    -- Dungeons in name order, so a quest joined to two (Three Kings of Flame: Blackrock Depths and Upper Blackrock
+    -- Spire) names the same one on every load.
+    local names = {}
+    for name in pairs(facts) do names[#names + 1] = name end
+    table.sort(names)
+    for _, name in ipairs(names) do
+        local d = facts[name]
         for _, ref in ipairs(type(d.quests) == 'table' and d.quests or EMPTY) do
             local id = type(ref) == 'table' and num(ref.id) or num(ref)
             -- A quest joined to the dungeon (zone-rings 30) leads no series: its earlier steps are work of their own.

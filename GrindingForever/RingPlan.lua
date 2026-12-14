@@ -1663,10 +1663,7 @@ end
 function R.PickOne(out, s)
     if type(out) ~= 'table' or type(s) ~= 'table' then return end
     local held, shown = {}, {}
-    local function taken(q)
-        local l = s.quests and s.quests[q]
-        return type(l) == 'table' and (l.inLog == true or l.inLog == 1) or s.completed and s.completed[q] and true or false
-    end
+    local function taken(q) return inLog(s, q) or s.completed and s.completed[q] and true or false end
     local n = 0
     for i = 1, #out do
         local row = out[i]
@@ -1847,13 +1844,13 @@ end
 function R.RunOrder(rows, s, name)
     local d = P.DungeonFacts()[name]
     local entrance = d and asSpot(d.entrance)
-    local fetch, near, run, out_, rest = {}, {}, {}, {}, {}
+    local fetch, near, run, wayOut, rest = {}, {}, {}, {}, {}
     for _, row in ipairs(rows) do
         local prep = type(row) == 'table' and row.dungeonPrep
         if prep and (row.kind == 'dungeonRun' or row.kind == 'information' or row.dungeonPrepPhase == 'During') then
             if row.kind == 'dungeonRun' then table.insert(run, 1, row) else run[#run + 1] = row end
         elseif prep and row.kind == 'turnin' and R.OnTheWayOut(row.destination, entrance) then
-            out_[#out_ + 1] = row   -- a hand-in beside the entrance (Bodley, zone-rings 30): the run's last rows
+            wayOut[#wayOut + 1] = row   -- a hand-in beside the entrance (Bodley, zone-rings 30): the run's last rows
         elseif prep and row.dungeonPrepPhase ~= 'After' and not row.dungeonPrepDeferred and type(row.destination) == 'table' then
             if entrance and row.destination.mapID == entrance.mapID then near[#near + 1] = row else fetch[#fetch + 1] = row end
         else
@@ -1868,8 +1865,8 @@ function R.RunOrder(rows, s, name)
     fetch, at = routeOf(fetch, pos, s)
     pickups, at = routeOf(pickups, at or pos, s)
     steps = routeOf(steps, at or pos, s)
-    for _, list in ipairs({fetch, pickups, steps, run, out_, rest}) do for _, r in ipairs(list) do out[#out + 1] = r end end
-    return out, #fetch + #near + #run + #out_
+    for _, list in ipairs({fetch, pickups, steps, run, wayOut, rest}) do for _, r in ipairs(list) do out[#out + 1] = r end end
+    return out, #fetch + #near + #run + #wayOut
 end
 -- Whether a hand-in spot stands beside a dungeon's entrance, so it is made on the way out of the run (Bodley in
 -- Blackrock Mountain, beside the Blackrock Spire and Depths doors; zone-rings 30, Q4).
@@ -1900,9 +1897,15 @@ function R.WayOutPending(ids, s, name)
     local d = P.DungeonFacts()[name]
     local entrance = d and asSpot(d.entrance)
     if not entrance or type(s) ~= 'table' then return false end
+    -- Gone from the mountain (flown off, hearthed) without the hand-in: the run ends; the hand-in waits for a Trip.
+    local pos = asSpot(s.position)
+    if pos then
+        local away = yards(pos, entrance)
+        if not away or away > 2 * WAY_OUT_YARDS then return false end
+    end
     for q in pairs(ids or EMPTY) do
-        local l = type(q) == 'number' and s.quests and s.quests[q]
-        if type(l) == 'table' and (l.inLog == true or l.inLog == 1) and (l.ready == true or l.ready == 1)
+        local l = type(q) == 'number' and live(s, q)
+        if l and inLog(s, q) and (l.ready == true or l.ready == 1)
             and R.OnTheWayOut(endSpot(q, entrance), entrance) then return true end
     end
     return false
