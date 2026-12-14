@@ -100,6 +100,19 @@ local function rosterTeaches(role, newCap, profession)
     if role:find('Junior') then return false end
     return GATHERING[profession] == true or SECONDARY[profession] == true
 end
+-- A trainer of GF's own list with the roster's record of the same trainer (crafting-plan 25): its npc and spot
+-- (Polestar's, which the session uses too), or the list's own when the roster has no record.
+local function fromRoster(list, s)
+    for _, e in ipairs(s.name and list or NONE) do
+        if e.name == s.name and e.mapID == s.mapID then
+            local out = {}
+            for k, v in pairs(s) do out[k] = v end
+            out.npcID, out.x, out.y = e.npcID, e.x, e.y
+            return out
+        end
+    end
+    return s
+end
 -- Every trainer (for the character's faction) who teaches this rank.
 local function trainersFor(profession, newCap, faction)
     local out = {}
@@ -107,19 +120,7 @@ local function trainersFor(profession, newCap, faction)
     local roster = ns.ProfessionOnboardingTrainers or NONE
     if fixed then
         for _, s in ipairs(fixed) do
-            if sides(s, faction) then
-                -- The roster's record of the same trainer (crafting-plan 25) gives the npc and, when the list has
-                -- none, the spot.
-                local r
-                for _, e in ipairs(s.name and roster[SKILL_IDS[profession]] or NONE) do
-                    if e.name == s.name and e.mapID == s.mapID then r = e; break end
-                end
-                if r and not (s.npcID and s.x) then
-                    s = {npcID = s.npcID or r.npcID, name = s.name, mapID = s.mapID, x = s.x or r.x, y = s.y or r.y,
-                        town = s.town, faction = s.faction}
-                end
-                out[#out + 1] = s
-            end
+            if sides(s, faction) then out[#out + 1] = fromRoster(roster[SKILL_IDS[profession]], s) end
         end
         return out
     end

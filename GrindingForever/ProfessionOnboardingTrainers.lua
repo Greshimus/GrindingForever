@@ -302,7 +302,6 @@ do
             {npcID = 1676, name = "Finbus Geargrind", mapID = 1431, x = 77.38, y = 48.82, zone = "Duskwood", faction = "Alliance", role = "Expert Engineer", generated = true, source = polestar},
             {npcID = 8736, name = "Buzzek Bracketswing", mapID = 1446, x = 52.34, y = 27.72, zone = "Tanaris", faction = "Both", role = "Master Engineer", generated = true, source = polestar},
             {npcID = 5518, name = "Lilliam Sparkspindle", mapID = 1453, x = 62.1, y = 30.32, zone = "Stormwind City", faction = "Alliance", role = "Expert Engineer", generated = true, source = polestar},
-            {npcID = 219663, name = "Nogg", mapID = 1454, x = 75.82, y = 25.22, zone = "Orgrimmar", faction = "Horde", role = "Expert Engineer", generated = true, source = polestar},
             {npcID = 11017, name = "Roxxik", mapID = 1454, x = 76.17, y = 25.16, zone = "Orgrimmar", faction = "Horde", role = "Artisan Engineer", generated = true, source = polestar},
             {npcID = 5174, name = "Springspindle Fizzlegear", mapID = 1455, x = 68.48, y = 43.55, zone = "Ironforge", faction = "Alliance", role = "Artisan Engineer", generated = true, source = polestar},
             {npcID = 11029, name = "Trixie Quikswitch", mapID = 1455, x = 67.47, y = 42.88, zone = "Ironforge", faction = "Alliance", role = "Expert Engineer", generated = true, source = polestar},
