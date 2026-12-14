@@ -13112,6 +13112,7 @@ end
 -- that is due, "Train <rank> <profession>" (or a rank book's "Buy"/"Use") under "At <Hub>", before that town's
 -- Crafting sessions. A session that already trains the rank inline isn't doubled. Skip: this town only.
 R.trainSkips={}
+ns.TrainSkips=R.trainSkips -- CapitalVisit's errands planned on the ring (zone-rings 29, Q3) honour the same skips
 -- The character's state for TrainingErrands.lua (it loads after Main.lua, so it asks for this at call time).
 function ns.TrainingLive()
  local snapshot=R.Snapshot()

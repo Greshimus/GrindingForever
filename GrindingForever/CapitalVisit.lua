@@ -275,7 +275,7 @@ local function choose(reasons, s, plan)
     -- A Town on the ring under way that covers every reason: a Hub errand there (owner, Q3).
     for _, key in ipairs(order) do
         local t = tally[key]
-        if t.place.kind == 'town' and #t.covered == n and ring and t.place.ring == ring.mapID then return {errand = t.place} end
+        if t.place.kind == 'town' and #t.covered == n and ring and t.place.ring == ring.mapID then return {errand = t.place, covered = t.covered} end
     end
     local hearth = C.Hearth().bind
     local best
@@ -533,6 +533,33 @@ local function tripRows(out, v, s)
         end
     end
 end
+-- The Hub errand (Q3): every due reason doable at a Town on the ring under way. TrainingErrands' own rows for that Town
+-- (same ids, Skip and Done as when standing there: Main.lua's R.WithTraining), planned in advance as steps of the ring
+-- right after its first steps in that Town. Rows already there (the player in the Town) or skipped there are left out.
+local ERRAND_KINDS = {class = true, rank = true}
+local function errandRows(out, v, s)
+    local T, place = ns.TrainingErrands, v.errand
+    local live = T and T.Current()
+    if not (live and place.spot) then return end
+    if live.classTraining == nil then live.classTraining = C.ClassTraining(s) end
+    local town = {key = place.name .. ':' .. tostring(place.spot.mapID), name = place.name, mapID = place.spot.mapID,
+        near = function(site) local d = yards(site, place.spot) return d ~= nil and d <= TOWN_YARDS end}
+    local present, after, firstHeld = {}, nil, nil
+    for k, row in ipairs(out) do
+        present[row.id or row] = true
+        local spot = type(row.destination) == 'table' and townOf(row.destination)
+        if spot and spot.name == place.name and (not after or after == k - 1) then after = k end
+        if row.planAwaiting and not firstHeld then firstHeld = k end
+    end
+    after = after or (firstHeld and firstHeld - 1) or #out
+    local skips = ns.TrainSkips or NONE
+    for _, row in ipairs(T.Rows(live, town)) do
+        if ERRAND_KINDS[row.trainErrand] and not present[row.id] and not P.Dismissed(row.id) and skips[row.profession] ~= town.key then
+            after = after + 1
+            insert(out, after, row)
+        end
+    end
+end
 -- QuestPlan's P.Apply, once the plan is applied: the visit's rows. Held: one line under Later (returned rows go
 -- there). Leading: its stops, then the way back, on top (returns their count so the step list heads them "Now").
 -- Returns lead (number of rows leading), later (a row for under Later) and the visit's name.
@@ -556,8 +583,12 @@ function C.Apply(out, s, plan)
             for i, row in ipairs(rows) do out[i] = row end
             for _, row in ipairs(kept) do out[#out + 1] = row end
             if rows[1] then
-                rows[1].recommendationReason = format('Plan: %s visit for %s. Getting there: %s.', saved.kind == 'capital' and 'Capital' or 'Town',
-                    #v.covered > 0 and reasonsText(v.covered) or 'what\'s left', tostring(saved.how))
+                -- First line the due reasons (owner, Q6), then the stop itself; the way there under it.
+                local first = rows[1]
+                local body = tostring(first.body or ''):gsub('^Due: [^\n]*\n?', '')
+                if #v.covered > 0 then first.body = format('Due: %s.', reasonsText(v.covered)) .. (body ~= '' and '\n' .. body or '') end
+                first.recommendationReason = format('Plan: %s visit to %s. Getting there: %s.',
+                    saved.kind == 'capital' and 'Capital' or 'Town', tostring(saved.name), tostring(saved.how))
             end
             return #rows, nil, visitTitle(saved.kind, saved.name)
         end
@@ -565,6 +596,7 @@ function C.Apply(out, s, plan)
     local v = C.Plan(s, plan)
     if not v then return 0 end
     tripRows(out, v, s)
+    if v.errand then errandRows(out, v, s) end
     if not v.place then return 0 end
     if petalUnderWay(plan, out) then return 0, laterRow(v, s, plan) end
     start(v, s, plan, false)
