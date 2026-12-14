@@ -5860,7 +5860,6 @@ local function regionFor(mapID)
   mapID=info.parentMapID
  end
 end
-Q.RegionForMap=regionFor
 
 -- A travel leg: the step the player chose to travel to (Q.SelectTravelStep), the only kind GF makes. explicit=true
 -- marks it so the load step can drop an old automatic one (live-audit 14).
@@ -6182,8 +6181,8 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
    elseif not Q.handInItems[id] and(prepCandidates[id] or canSuggestPickup(id,q))then
     local loc=questContact(id,'accept',s,true,completionist)
     local distance=not completionist and loc and E.Distance(s.position,loc)
-    local explicit=leg and loc and loc.mapID==legMap
-    local reachable=completionist or prepCandidates[id] or explicit or distance and distance<=3000
+    local onLegMap=leg and loc and loc.mapID==legMap
+    local reachable=completionist or prepCandidates[id] or onLegMap or distance and distance<=3000
      or not distance and loc and loc.mapID==current
     if Q.seasonalQuests[id] and liveSeasonal(id)=='offer' then
      add(id,'accept',nil,loc and loc.mapID==current and loc or nil,'Accept '..q.title)
