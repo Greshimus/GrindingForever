@@ -745,23 +745,27 @@ function Progression.SortValues(recipe, state)
     local chance=standing and standing.chance
     if standing and standing.kind=='red' then chance=nil end
     local described=Progression.Describe(recipe,state,nil,1) or {}
-    local values={chance=chance,costPerPoint=chance and chance>0 and described.costPerSkillCopper or nil}
+    local values={chance=chance,kind=chance and standing.kind,costPerPoint=chance and chance>0 and described.costPerSkillCopper or nil}
     local value=Progression.ItemValue(Progression.ProductID(recipe))
     if value and described.costCopper then values.profit=value-described.costCopper end
     return values
 end
 
 -- Orders recipes for a sort mode: 'chance' (best first), 'cost' (cheapest skill point first) or
--- 'profit' (most first). For chance, gray recipes come after the rest and unknown chances last of all; for cost,
--- unpriced recipes then gray last; ties keep name order. For 'chance', recipes the player can craft now
--- (entry.craftable) come first among equal known chances (skillup-chance 04). entries: {name=..., craftable=..., values=SortValues(...)}; sorted in place.
+-- 'profit' (most first). For chance: colours orange, yellow, green, gray (and capped), then unknown chances; within
+-- a colour the percent as the row shows it, rounded; among the same shown percent, recipes the player can craft now
+-- (entry.craftable) first (skillup-chance 04, owner 2026-12-14). For cost, unpriced recipes then gray last. Ties
+-- keep name order. entries: {name=..., craftable=..., values=SortValues(...)}; sorted in place.
+local COLOUR_RANK={orange=0,yellow=1,green=2,gray=3,capped=3}
+local UNKNOWN_CHANCE=4
+function Progression.ShownPercent(chance) return math.floor(chance*100+0.5) end
 function Progression.SortEntries(entries, mode)
     local function key(entry)
         local v=entry.values or {}
         if mode=='chance' then
-            if v.chance==nil then return 2,0 end
-            if v.chance<=0 then return 1,0 end
-            return 0,-v.chance
+            if v.chance==nil then return UNKNOWN_CHANCE,0 end
+            if v.chance<=0 then return COLOUR_RANK.gray,0 end
+            return COLOUR_RANK[v.kind] or COLOUR_RANK.yellow,-Progression.ShownPercent(v.chance)
         elseif mode=='cost' then
             if v.chance~=nil and v.chance<=0 then return 2,0 end
             if v.costPerPoint==nil then return 1,0 end
@@ -777,9 +781,9 @@ function Progression.SortEntries(entries, mode)
         local bg,bv=key(b)
         if ag~=bg then return ag<bg end
         if av~=bv then return av<bv end
-        -- Same known chance: craftable first (skillup-chance 04). Not among unknown chances (red, unlearned).
+        -- Same shown percent: craftable first (skillup-chance 04). Not among unknown chances (red, unlearned).
         -- "not x ~= not y" compares the two as booleans, so nil and false count alike.
-        if mode=='chance' and ag<2 and not a.craftable~=not b.craftable then return a.craftable==true end
+        if mode=='chance' and ag<UNKNOWN_CHANCE and not a.craftable~=not b.craftable then return a.craftable==true end
         return tostring(a.name or '')<tostring(b.name or '')
     end)
     return entries

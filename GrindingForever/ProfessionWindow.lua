@@ -1,7 +1,8 @@
 -- The game's profession window (skillup-chance ticket 02): each recipe row shows its skill-up chance in the game's
 -- difficulty color, and a "Sort by" section at the bottom of the game's own Filter menu orders the list by skill-up
 -- chance, cheapest skill point or craft profit. A GF sort shows one flat list; Default gives the game's list back.
--- Among equal skill-up chances, recipes the bags allow crafting now come first (skillup-chance 04).
+-- The chance sort goes by colour (orange to gray), then the percent shown; among the same shown percent, recipes the
+-- bags allow crafting now come first (skillup-chance 04).
 -- GF adds nothing while SkillUp Forever is loaded (it has its own sort), with the gamepad interface on, in a linked or
 -- guild window, or when the player turns it off in GF's settings.
 --
@@ -192,7 +193,7 @@ local function decorate(row, elementData, state, profession)
         text:SetPoint('RIGHT', row, 'RIGHT', -6, 0)
         rowTexts[row] = text
     end
-    text:SetText(math.floor((standing.chance or 0) * 100 + 0.5) .. '%')
+    text:SetText(P.ShownPercent(standing.chance or 0) .. '%')
     text:SetTextColor(color(P.DifficultyColors[standing.kind] or 'ffffff'))
     text:Show()
     -- Keep a long recipe name from running under the percent.
