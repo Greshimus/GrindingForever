@@ -858,6 +858,7 @@ local function bandFrom(list, s, from, speed, faction)
 end
 -- In a town: within this of a step's spot (a capital: anywhere on its map).
 local TOWN_YARDS = 250
+R.TOWN_YARDS = TOWN_YARDS
 -- ---------------------------------------------------------------- Critical quests off the ring (ticket 08)
 -- A Critical quest (a dungeon breadcrumb or a step of a dungeon's quest series, QuestPlan's P.Critical) is due once
 -- the character is within about DUE_LEVELS of its dungeon's lowest level (and hasn't outleveled it). On the ring under
@@ -893,7 +894,12 @@ local function professionLine(spots, zone)
     local T = ns.TrainingErrands
     local live = T and T.Current()
     if not live then return nil end
-    return T.TripLine(live, function(site) return inTownOf(site, spots) end, zone)
+    -- A rank whose trainer stands in a Capital is a stop of the Trip instead (CapitalVisit, Q8).
+    local CV, due = ns.CapitalVisit, {}
+    for _, d in ipairs(T.Due(live)) do
+        if not (CV and CV.TakesRank(d, E.state)) then due[#due + 1] = d end
+    end
+    return T.TripLine(live, function(site) return inTownOf(site, spots) end, zone, due)
 end
 -- QuestPlan's P.Build, before routing: the due Critical quests' steps away from the ring under way (`homeMap`'s ring)
 -- become one trip per zone (`make`/`add` build blocks), and the errands in their towns move onto it: every step of an
@@ -955,6 +961,7 @@ local CLASS_TRAVEL = {    -- spell, where it lands (about)
     {spell = 11419, name = 'Portal: Darnassus', mapID = 1457, x = 40.0, y = 82.0},
 }
 local CAST_SECONDS, QUICKER_SECONDS = 10, 30
+R.CAST_SECONDS, R.QUICKER_SECONDS = CAST_SECONDS, QUICKER_SECONDS
 local CAPITAL_NAME = {[1453] = 'Stormwind City', [1454] = 'Orgrimmar', [1455] = 'Ironforge', [1456] = 'Thunder Bluff',
     [1457] = 'Darnassus', [1458] = 'Undercity'}
 -- The town a stop is in, for the trip's lines: a capital when the spot lies inside the city's own map (Turak Runetotem is

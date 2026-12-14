@@ -14,10 +14,11 @@ if not (P and R and E and D) then return end
 
 local C = {}
 ns.CapitalVisit = C
-local format, concat, sort, huge = string.format, table.concat, table.sort, math.huge
+local format, concat, sort, insert, remove = string.format, table.concat, table.sort, table.insert, table.remove
+local sqrt, huge = math.sqrt, math.huge
 local NONE = {}
-local TOWN_YARDS, ARRIVED_YARDS = 250, 150
-local HEARTH_SECONDS, CAST_SECONDS, QUICKER_SECONDS = 10, 10, 30
+local TOWN_YARDS, ARRIVED_YARDS = R.TOWN_YARDS, 150
+local HEARTH_SECONDS, CAST_SECONDS, QUICKER_SECONDS = 10, R.CAST_SECONDS, R.QUICKER_SECONDS
 local KEEP_SLOTS = 3        -- bags nearly full and at least this many slots of trade goods: worth banking or auctioning
 local TRADE_GOODS = 7       -- item class of crafting materials (leather, cloth, ore, herbs...)
 
@@ -38,7 +39,7 @@ local NEVER = {[60860] = true, [60870] = true}
 local function at(m, p, name) return p and {mapID = p[3] or m, x = p[1], y = p[2], name = name} or nil end
 local function yards(a, b)
     local p, q = P.World(a), P.World(b)
-    if p and q and p[1] == q[1] then return math.sqrt((p[2] - q[2]) ^ 2 + (p[3] - q[3]) ^ 2) end
+    if p and q and p[1] == q[1] then return sqrt((p[2] - q[2]) ^ 2 + (p[3] - q[3]) ^ 2) end
 end
 local function money(s) return tonumber(s and s.money) or tonumber(E.Call(GetMoney)) or 0 end
 local function questFacts(q) local d = ns.ForeverQuestData return d and d.quests and d.quests[q] end
@@ -77,13 +78,17 @@ local function townOf(loc)
     return best
 end
 C.TownOf = townOf
+local function capitalPlace(m, cap)
+    return {key = 'capital:' .. m, kind = 'capital', map = m, name = cap.name, spot = at(m, cap.inn, cap.name)}
+end
+local function visitTitle(kind, name) return format('%s visit \194\183 %s', kind == 'capital' and 'Capital' or 'Town', tostring(name)) end
 -- The place a trainer stands: a Capital of the player's faction, or a Town; key, kind, name, spot.
 local function placeOf(site, s)
     local m = capitalOf(site)
     local cap = m and CAPITALS[m]
     if cap then
         if cap.faction ~= s.faction then return nil end
-        return {key = 'capital:' .. m, kind = 'capital', map = m, name = cap.name, spot = at(m, cap.inn, cap.name)}
+        return capitalPlace(m, cap)
     end
     local t = townOf(site)
     if t then return {key = 'town:' .. t.name, kind = 'town', ring = t.ring, name = t.name, spot = t.spot} end
@@ -122,7 +127,7 @@ function C.Way(s, from, to, name)
         local spell = h.ready and 'your Hearthstone' or 'Astral Recall'
         return {seconds = HEARTH_SECONDS + d / speed, by = 'hearth', arrive = home, text = format('Use %s to %s', spell, h.bind)}
     end
-    for _, t in ipairs(R.ClassTravel and R.ClassTravel(s) or NONE) do
+    for _, t in ipairs(R.ClassTravel()) do
         local land = {mapID = t.mapID, x = t.x, y = t.y}
         local via = CAST_SECONDS + (P.TravelSeconds(land, to, speed, s.faction) or huge)
         if via < best.seconds - QUICKER_SECONDS then
@@ -135,14 +140,7 @@ function C.Way(s, from, to, name)
 end
 
 -- ---------------------------------------------------------------- what makes a visit due
-local function abilityList(training, limit)
-    local names = {}
-    for i, sv in ipairs(training.list or NONE) do
-        if i > limit then names[#names + 1] = format('%d more', #training.list - limit) break end
-        names[#names + 1] = sv.rank and (sv.name .. ' (' .. sv.rank .. ')') or sv.name
-    end
-    return concat(names, ', ')
-end
+local function abilityList(training, limit) return P.AbilityNames(training.list or NONE, limit) end
 local function classTrainers(s)
     local out = {}
     for _, t in ipairs(D.classTrainers and D.classTrainers[tostring(s.class or ''):upper()] or NONE) do
@@ -165,7 +163,7 @@ local function classReason(s)
 end
 -- For TrainingErrands.lua's class-training Hub errand (Main.lua's ns.TrainingLive).
 function C.ClassTraining(s)
-    local r = type(s) == 'table' and classReason(s)
+    local r = type(s) == 'table' and not (E.db and E.db.capitalVisit) and classReason(s)
     if not r then return nil end
     return {count = #r.training.list, cost = r.cost, affordable = true, text = r.text .. ': ' .. abilityList(r.training, 6) .. '.',
         trainers = classTrainers(s)}
@@ -192,6 +190,15 @@ local function professionReasons(s)
     end
     return out
 end
+-- A due profession rank (T.Due) the visit, or a Trip's stop, takes: its trainer stands in a Capital of the faction.
+function C.TakesRank(d, s)
+    if type(d) ~= 'table' or d.how ~= 'trainer' or type(s) ~= 'table' then return false end
+    for _, site in ipairs(d.trainers or NONE) do
+        local p = site.mapID and placeOf(site, s)
+        if p and p.kind == 'capital' then return true end
+    end
+    return false
+end
 -- Trade goods (leather, cloth, ore, herbs...) filling the bags: slots of them.
 local function keepSlots(bags)
     local n = 0
@@ -207,7 +214,7 @@ local function bagReason(s)
     if not (bags and bags.low and keepSlots(bags) >= KEEP_SLOTS) then return nil end
     local r = {kind = 'bags', key = 'bags', places = {}, sites = {}, text = format('bags full (%d free): bank or auction what you keep', bags.free)}
     for m, cap in pairs(CAPITALS) do
-        if cap.faction == s.faction then r.places['capital:' .. m] = {key = 'capital:' .. m, kind = 'capital', map = m, name = cap.name, spot = at(m, cap.inn, cap.name)} end
+        if cap.faction == s.faction then r.places['capital:' .. m] = capitalPlace(m, cap) end
     end
     return r
 end
@@ -356,7 +363,7 @@ local function walking(rows, arrive)
             local d = here and yards(here, row.destination) or huge
             if d < bd then bi, bd = i, d end
         end
-        local row = table.remove(left, bi)
+        local row = remove(left, bi)
         out[#out + 1] = row
         here = type(row.destination) == 'table' and row.destination or here
     end
@@ -366,8 +373,15 @@ end
 -- ---------------------------------------------------------------- the plan's visit
 -- The Petal under way (held, owner Q7): locked into a Petal not yet finished, or with no lock, a ring Petal leading
 -- whose objectives are in the log.
+-- The Petal lock's name (its ring and Petal), or nil without one.
+local function lockName()
+    local lock = R.CurrentLock and R.CurrentLock()
+    return lock and (tostring(lock.map) .. ':' .. tostring(lock.key)) or nil
+end
 local function petalUnderWay(plan, out)
     local lock = R.CurrentLock and R.CurrentLock()
+    -- After a visit, what is still due waits for the next finished Petal (owner, Q2).
+    if lock and E.db.capitalVisitAfter == lockName() then return true end
     if lock then return not lock.done end
     local b = ringNow(plan)
     if not (b and b.ringPetal) then return false end
@@ -424,7 +438,10 @@ local function stops(v, s, out, saved)
         for _, r in ipairs(v.covered) do
             if r.kind == 'class' and (r.cost or 0) > money(s) then sellFirst = true end
         end
-        if bank or sellFirst or saved.sell then
+        -- Selling rides along whenever trade goods are carried (owner, Q1: hides to sell).
+        local bags = P.BagState and P.BagState()
+        if bags and not bags.slotsOf and P.ItemSlots then bags.slotsOf = P.ItemSlots() end
+        if bank or sellFirst or saved.sell or bags and keepSlots(bags) > 0 then
             saved.sell = true
             rows[#rows + 1] = stopRow(saved, 'ah', 'Sell at the auction house', 'List what you don\'t keep; sell the rest to a vendor.', at(place.map, cap.ah, 'Auction House'), {visitSell = true})
         end
@@ -436,7 +453,7 @@ local function stops(v, s, out, saved)
     -- Selling first when the training costs more than the money carried (owner, Q6).
     if sellFirst then
         for i, row in ipairs(ordered) do
-            if row.visitSell then table.insert(ordered, 1, table.remove(ordered, i)) break end
+            if row.visitSell then insert(ordered, 1, remove(ordered, i)) break end
         end
     end
     return ordered
@@ -458,7 +475,7 @@ local function laterRow(v, s, plan)
     body[#body + 1] = 'Starts when this Petal is finished; Go now starts it at once and comes back to this Petal.'
     -- Skipped, it comes back at the next level or for another place.
     return {id = format('gf-visit:due:%s:%s', p.key, tostring(s.level)), kind = 'information', category = 'Questing', planAwaiting = true, questStep = false, capitalVisitDue = true,
-        title = format('%s visit \194\183 %s', p.kind == 'capital' and 'Capital' or 'Town', p.name), body = concat(body, ' '),
+        title = visitTitle(p.kind, p.name), body = concat(body, ' '),
         destination = P.Spot(p.spot, p.name)}
 end
 -- Where the player arrives: the hearth's inn or the teleport's spot, else the Capital's flight master.
@@ -511,7 +528,7 @@ local function tripRows(out, v, s)
             local row = reasonRow(saved, t.reason, t.place, s)
             if row and not P.Dismissed(row.id) then
                 row.id, row.tripStop = format('gf-visit:trip:%s:%s', t.reason.key, tostring(s.level)), true
-                table.insert(out, after + 1, row)
+                insert(out, after + 1, row)
             end
         end
     end
@@ -528,7 +545,7 @@ function C.Apply(out, s, plan)
         local back = backRow(saved, s)
         local arrived = saved.back and yards(s.position, saved.back) and yards(s.position, saved.back) <= ARRIVED_YARDS
         if not rows[1] and (not back or P.Dismissed(back.id) or arrived) then
-            E.db.capitalVisit = nil
+            E.db.capitalVisit, E.db.capitalVisitAfter = nil, lockName()
         else
             if back and not P.Dismissed(back.id) then rows[#rows + 1] = back end
             local taken = {}
@@ -542,7 +559,7 @@ function C.Apply(out, s, plan)
                 rows[1].recommendationReason = format('Plan: %s visit for %s. Getting there: %s.', saved.kind == 'capital' and 'Capital' or 'Town',
                     #v.covered > 0 and reasonsText(v.covered) or 'what\'s left', tostring(saved.how))
             end
-            return #rows, nil, format('%s visit \194\183 %s', saved.kind == 'capital' and 'Capital' or 'Town', tostring(saved.name))
+            return #rows, nil, visitTitle(saved.kind, saved.name)
         end
     end
     local v = C.Plan(s, plan)

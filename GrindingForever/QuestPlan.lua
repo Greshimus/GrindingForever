@@ -833,6 +833,7 @@ local function abilityNames(list, limit)
     end
     return concat(names, ', ')
 end
+P.AbilityNames = abilityNames
 function P.TrainingNote(s, training, speed)
     if not training or (#training.list == 0 and not training.guess) then return nil end
     local t, seconds = nearestClassTrainer(s, speed)
@@ -1558,6 +1559,7 @@ local function itemSlots()
     end
     return slotsOf
 end
+P.ItemSlots = itemSlots
 -- Free spaces in ordinary bags (quivers, herb bags and other special bags can't hold quest items). Which items fill the
 -- bags is read only when space is short or a bag trip is under way.
 function P.BagState()
