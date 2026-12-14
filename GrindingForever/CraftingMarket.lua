@@ -4,7 +4,7 @@
 --   flip (vendor-flips 02, owner 2026-12-12; GLOSSARY.md): a raw flip is a listing (last "Scan auction house" read)
 --   whose buyout is strictly under what a vendor pays for its stack, any item, greys too, bids never, no cut or
 --   deposit. One row per listing, so each gain is seen on its own (crafting-plan 26 reverses vendor-flips 02's one
---   row per item); each listing is priced as the very item listed, by its own link (a random-suffix sword), else by
+--   row per item); each listing is priced as the very item listed, by its own link (any "of the Bear" item), else by
 --   its item number. A row drops off once its search shows none under the vendor price, or only dearer ones (it was
 --   bought). A crafted flip is a known recipe whose missing reagents cost no more than a vendor pays for the craft
 --   when it still gives a skill-up ("breaks even + skill-up"), at least 1c less otherwise; a loss never. Raw and
@@ -35,13 +35,12 @@ M.FRESH_DAYS, M.CUT, M.PROFIT = 14, 0.95, 1.10
 M.AUCTION_MIN = 5000 -- copper: the least a stack must gain over the vendor to be worth posting (ticket 20)
 -- About 2 levels' worth of each leveling consumable (owner, 2026-12-08). Ammo only for hunters.
 M.KEEP = {food = 20, bandage = 20, healpotion = 6, potion = 4, oil = 4, ammo = 1000}
-local KIND_WORD = {food = 'food', bandage = 'bandages', healpotion = 'potions', potion = 'potions', oil = 'oils', ammo = 'ammo'}
 -- Classes that heal themselves: bandages are pointless to them (owner, 2026-12-10; ticket 19). They buy none, and
 -- the ones in their bags are sold.
 local SELF_HEAL = {DRUID = true, PALADIN = true, SHAMAN = true, PRIEST = true}
 -- Healing and mana potions (Alchemy and Forever's First Aid potions), with their required levels (classic item
 -- facts; the healing ones match the client data in ProfessionPathFacts). Known even before the game loads the item,
--- so the best potion for the character's level never waits on it (ticket 23).
+-- so which potions the bags keep never waits on it (ticket 23).
 local HEAL_MANA = {[118] = 1, [858] = 3, [929] = 12, [1710] = 21, [3928] = 35, [13446] = 45,
     [2455] = 5, [3385] = 14, [3827] = 22, [6149] = 31, [13443] = 41, [13444] = 49}
 -- The mana potions among them (Minor to Major), and the classes with no mana to restore.
@@ -209,11 +208,10 @@ end
 local function usable(state, item, kind, level)
     return classCan(state, item, kind) and minLevel(state, item) <= level
 end
--- Upgrade check: state.upgrade(item) returns false/nil, true, or the gain as a fraction (0.18 = +18%).
+-- Upgrade check: state.upgrade(item) returns false/nil, true, or the gain as a fraction (0.18 = +18%); any gain counts.
 local function upgrade(state, item)
     local u = state.upgrade and state.upgrade(item)
-    if u == true or (num(u) and u > 0) then return true, num(u) end
-    return false
+    return u == true or (num(u) and u > 0) or false
 end
 -- Equipped ordinary bag slots: state.bagSlots = {size, ...} for the four bag slots (0 = empty; a special bag counts
 -- as huge so it is never replaced). Takes the smallest slot a bag of `size` improves, after the bags already counted.
@@ -338,9 +336,6 @@ end
 -- Raw vendor flips (vendor-flips 02, owner 2026-12-12) from the last auction read's buyout listings (state.listings
 -- {{item, count, buyout, link}}; nil before a read and while GF steps aside for Auctionator or TSM). No cut or
 -- deposit: nothing is posted, the vendor buys it. One entry per listing (crafting-plan 26).
--- What a vendor pays: the listing's own link first, as the game prices the very item listed (crafting-plan 26: GF
--- read 13s 77c for an Edged Bastard Sword by its item number, where the owner's vendor pays 13s 75c), else the item
--- number when there is no link or the game has no price for it.
 -- The read's listings never change once it is done, but the panel redraws every second something changes: the
 -- entries are worked out once per read, not once per redraw.
 local flipCache = setmetatable({}, {__mode = 'k'})
@@ -349,6 +344,7 @@ local function flipsOfRead(state)
     local cached = flipCache[listings]
     if cached then return cached end
     local out, vendorOf = {}, {}
+    -- What a vendor pays for one, by the listing's link or its item number (the header says which first).
     local function vendorUnit(key)
         if vendorOf[key] == nil then vendorOf[key] = vendorSell(state, key) or false end
         return vendorOf[key] or nil
@@ -390,10 +386,7 @@ function M.WorthBuying(state)
         if r.product and type(r.reagents) == 'table' and next(r.reagents) then recipes[#recipes + 1] = r end
     end
     sort(recipes, function(a, b) return (a.id or 0) < (b.id or 0) end)
-    -- Profit (ticket 18, owner 2026-12-10): only when a vendor pays more for one craft than the player must pay now.
-    -- What the bags and bank hold costs nothing; the rest is bought (vendor supplies at the vendor, else the auction
-    -- house). The product's auction price never counts. One entry per auction house reagent to buy, with every
-    -- profitable craft it feeds beneath it, best gain first.
+    -- Crafted flips, costed as the header says (ticket 18).
     local byReagent = {}
     local P = ns.ProfessionProgression
     -- A craft that still gives a skill-up is a flip when it breaks even; any other needs a gain of 1c or more, and a
@@ -561,6 +554,26 @@ local function search(item)
     local bar = AuctionHouseFrame.SearchBar
     if bar.StartSearch then pcall(bar.StartSearch, bar) end
 end
+-- An item the game hasn't loaded has no vendor price yet, so its crafted flip can't be told (crafting-plan 26 review).
+-- Ask the game to load every known recipe's product; GET_ITEM_INFO_RECEIVED then redraws the panel.
+-- An item asked for stays asked for: one that fails to load is not asked for again.
+local requested = {}
+local function askToLoad(state)
+    local api = C_Item
+    if type(api) ~= 'table' or type(api.RequestLoadItemDataByID) ~= 'function' then return end
+    local isCached = api.IsItemDataCachedByID
+    for _, r in ipairs(state.recipes or NONE) do
+        local item = num(r.product)
+        if item and not requested[item] then
+            local ok, cached = false, false
+            if isCached then ok, cached = pcall(isCached, item) end
+            if not (ok and cached) then
+                requested[item] = true
+                pcall(api.RequestLoadItemDataByID, item)
+            end
+        end
+    end
+end
 -- What the lists were drawn from: GF's prices, and what auction searches showed (a flip row drops off on a search).
 local function pricesStamp()
     local AP = ns.AuctionPrices
@@ -586,7 +599,7 @@ local function build()
         panel.wait = (panel.wait or 0) + (elapsed or 0)
         if panel.wait < 1 then return end
         panel.wait = 0
-        if pricesStamp() ~= panel.stamp then M.Refresh() end
+        if pricesStamp() ~= panel.stamp or panel.dirty then panel.dirty = nil; M.Refresh() end
     end)
     return panel
 end
@@ -622,6 +635,7 @@ function M.Refresh()
     -- read, or while GF steps aside for Auctionator or TSM).
     local AP = ns.AuctionPrices
     if AP and state.listings == nil then state.listings, state.searched = AP.Listings and AP.Listings(), AP.Searched end
+    askToLoad(state)
     local name = M.Name or function(id) return 'Item ' .. id end
     local lists = M.Lists(state, name)
     local i, y = 0, 0
@@ -692,11 +706,17 @@ function M.PanelShown() return panel ~= nil and panel:IsShown() == true end
 
 local events = type(CreateFrame) == 'function' and CreateFrame('Frame')
 if events then
-    for _, event in ipairs({'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED', 'BAG_UPDATE_DELAYED'}) do
+    for _, event in ipairs({'AUCTION_HOUSE_SHOW', 'AUCTION_HOUSE_CLOSED', 'BAG_UPDATE_DELAYED', 'GET_ITEM_INFO_RECEIVED'}) do
         pcall(events.RegisterEvent, events, event)
     end
-    events:SetScript('OnEvent', function(_, event)
-        if event == 'AUCTION_HOUSE_SHOW' then
+    events:SetScript('OnEvent', function(_, event, item, success)
+        if event == 'GET_ITEM_INFO_RECEIVED' then
+            -- Only items the panel asked for, once loaded; they come in bursts, so the panel's next tick redraws once.
+            if requested[item] == true and success ~= false then
+                requested[item] = 'loaded'
+                if panel then panel.dirty = true end
+            end
+        elseif event == 'AUCTION_HOUSE_SHOW' then
             if panel then panel.hidden = nil end
             M.Refresh()
         elseif event == 'AUCTION_HOUSE_CLOSED' then

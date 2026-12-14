@@ -12984,24 +12984,6 @@ local function marketState(snapshot)
  -- Bags and bank (the bank as last seen), for what a profitable craft costs to buy (crafting-plan 18).
  local itemCount=C_Item and C_Item.GetItemCount or GetItemCount
  state.owned=function(id)return read(itemCount,id,true)end
- -- The item's "Use:" line from the game's tooltip, to tell stat buffs (crafting-plan 19); nil until the item is cached.
- local tooltipItem=C_TooltipInfo and C_TooltipInfo.GetItemByID
- local itemCached=C_Item and C_Item.IsItemDataCachedByID
- local useLines={}
- state.useText=function(id)
-  if useLines[id]==nil then
-   local data=tooltipItem and read(tooltipItem,id)
-   local found
-   for _,line in ipairs(type(data)=='table'and type(data.lines)=='table'and data.lines or{})do
-    local text=type(line)=='table'and line.leftText
-    if type(text)=='string'and text:find('^Use:')then found=text;break end
-   end
-   -- "No Use line" is remembered only once the item's data has loaded: until then the tooltip holds placeholder lines.
-   if found or type(data)=='table'and read(itemCached,id)then useLines[id]=found or false end
-   return found
-  end
-  return useLines[id]or nil
- end
  state.auction=function(id)
   local api=Auctionator and Auctionator.API and Auctionator.API.v1
   if api then return read(api.GetAuctionPriceByItemID,'GrindingForever',id),read(api.GetAuctionAgeByItemID,'GrindingForever',id)end
