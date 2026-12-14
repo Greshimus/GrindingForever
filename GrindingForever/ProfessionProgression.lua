@@ -753,7 +753,8 @@ end
 
 -- Orders recipes for a sort mode: 'chance' (best first), 'cost' (cheapest skill point first) or
 -- 'profit' (most first). Recipes without a value go last, gray recipes last of all for chance and
--- cost; ties keep name order. entries: {name=..., values=SortValues(...)}; sorted in place.
+-- cost; ties keep name order. For 'chance', recipes the player can craft now (entry.craftable) come first among
+-- equal chances (skillup-chance 04). entries: {name=..., craftable=..., values=SortValues(...)}; sorted in place.
 function Progression.SortEntries(entries, mode)
     local function key(entry)
         local v=entry.values or {}
@@ -776,6 +777,7 @@ function Progression.SortEntries(entries, mode)
         local bg,bv=key(b)
         if ag~=bg then return ag<bg end
         if av~=bv then return av<bv end
+        if mode=='chance' and not a.craftable~=not b.craftable then return a.craftable==true end
         return tostring(a.name or '')<tostring(b.name or '')
     end)
     return entries

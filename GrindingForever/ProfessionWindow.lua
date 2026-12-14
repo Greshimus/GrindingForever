@@ -1,6 +1,7 @@
 -- The game's profession window (skillup-chance ticket 02): each recipe row shows its skill-up chance in the game's
 -- difficulty color, and a "Sort by" section at the bottom of the game's own Filter menu orders the list by skill-up
 -- chance, cheapest skill point or craft profit. A GF sort shows one flat list; Default gives the game's list back.
+-- Among equal skill-up chances, recipes the bags allow crafting now come first (skillup-chance 04).
 -- GF adds nothing while SkillUp Forever is loaded (it has its own sort), with the gamepad interface on, in a linked or
 -- guild window, or when the player turns it off in GF's settings.
 --
@@ -69,6 +70,16 @@ local function recipeFor(info, profession)
     return {spellID = info.recipeID, profession = profession, known = info.learned == true, name = info.name}
 end
 
+-- Can the player craft it now: the game's own count of crafts the bags allow. The game's live answer first, so a
+-- bag change counts before the game rebuilds its rows; the row's copy otherwise.
+local function craftable(info)
+    local live = C_TradeSkillUI and call(C_TradeSkillUI.GetRecipeInfo, info.recipeID)
+    local function readable(v) return not (E and E.Public) or E.Public(v) end
+    local count = type(live) == 'table' and readable(live) and live.numAvailable
+    if type(count) ~= 'number' or not readable(count) then count = info.numAvailable end
+    return type(count) == 'number' and readable(count) and count > 0
+end
+
 -- ---------------------------------------------------------------- the sorted list
 -- Recipes in the game's provider, depth first, once each (the Favorites copy is skipped).
 local function collect(node, out, seen)
@@ -93,8 +104,9 @@ function W.BuildSorted(source, mode)
     collect(source:GetRootNode(), rows, {})
     local entries = {}
     for _, data in ipairs(rows) do
-        entries[#entries + 1] = {name = data.recipeInfo.name, data = data,
-            values = P.SortValues(recipeFor(data.recipeInfo, profession), state)}
+        local info = data.recipeInfo
+        entries[#entries + 1] = {name = info.name, data = data, craftable = craftable(info),
+            values = P.SortValues(recipeFor(info, profession), state)}
     end
     P.SortEntries(entries, mode)
     local sorted = CreateTreeDataProvider()
@@ -269,7 +281,8 @@ local events = type(CreateFrame) == 'function' and CreateFrame('Frame')
 if events then
     events:RegisterEvent('ADDON_LOADED')
     events:RegisterEvent('PLAYER_LOGIN')
-    for _, event in ipairs({'SKILL_LINES_CHANGED', 'TRADE_SKILL_LIST_UPDATE', 'INPUT_DEVICE_INTERFACE_TRANSITION'}) do
+    for _, event in ipairs({'SKILL_LINES_CHANGED', 'TRADE_SKILL_LIST_UPDATE', 'BAG_UPDATE_DELAYED',
+        'INPUT_DEVICE_INTERFACE_TRANSITION'}) do
         pcall(events.RegisterEvent, events, event)
     end
     events:SetScript('OnEvent', function(_, event, name)
