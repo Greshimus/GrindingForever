@@ -1517,7 +1517,7 @@ local function reorderable(row)
     if mustDo(row) then return false end
     if row.overworldTravel then
         local leg = E.db and E.db.questTravelLeg
-        if type(leg) == 'table' and leg.explicit then return false end
+        if type(leg) == 'table' then return false end -- a leg is always one the player chose (live-audit 14)
     end
     return true
 end
@@ -2871,11 +2871,11 @@ function P.ProfessionPace(name, level)
 end
 
 -- ---------------------------------------------------------------- gold plan
--- Prices: the lowest buyout per item GF saw while the player browsed the auction house (less the 5% cut), else the
+-- Prices: the lowest buyout per item GF saved from the auction house (AuctionPrices.lua; less the 5% cut), else the
 -- vendor price. Gathering: what each gathering profession brings in on a questing route, by the best material its
 -- skill and the character's level allow. Farming: only when gold is behind the milestone pace, about how long the best
 -- gold per minute at the character's level takes to catch up, as one note in the Farming tab (never a step row).
-local AUCTION_DAYS, AUCTION_CUT, MAX_PRICES = 14, 0.95, 4000
+local AUCTION_DAYS, AUCTION_CUT = 14, 0.95
 local ROUTE_GATHERS = {Herbalism = 8, Mining = 6}       -- nodes picked up along a questing route per hour (estimate)
 local FARM_GATHERS = {Herbalism = 40, Mining = 30}      -- nodes per hour in a gathering session (estimate)
 local BEAST_SHARE, FARM_BEAST_SHARE = 0.35, 0.9          -- kills that can be skinned: questing, farming beasts (estimate)
@@ -2889,37 +2889,6 @@ local MATERIALS = {
     Skinning = {{1, 2318, 1.3, 1}, {100, 2319, 1.3, 20}, {150, 4234, 1.3, 30}, {200, 4304, 1.3, 40}, {250, 8170, 1.3, 50}},
 }
 P.priceStamp = 0
--- One auction house browse: the lowest buyout per item (GetAuctionItemInfo is read directly: its item ID is the 17th value).
-function P.ReadAuctions()
-    if not E.db then return end
-    local n = num(call(GetNumAuctionItems, 'list')) or 0
-    if n <= 0 or type(GetAuctionItemInfo) ~= 'function' then return end
-    local low = {}
-    for i = 1, n do
-        local r = {pcall(GetAuctionItemInfo, 'list', i)}
-        local count, buyout, item = num(r[4]), num(r[11]), num(r[18])
-        if r[1] and item and buyout and buyout > 0 and count and count > 0 then
-            local unit = buyout / count
-            if not low[item] or unit < low[item] then low[item] = unit end
-        end
-    end
-    local prices = type(E.db.auctionPrices) == 'table' and E.db.auctionPrices or {}
-    E.db.auctionPrices = prices
-    local now, added = num(call(time)) or 0, 0
-    for item, unit in pairs(low) do
-        if not prices[item] then added = added + 1 end
-        prices[item] = {p = floor(unit + 0.5), t = now}
-    end
-    if added > 0 then
-        local count, oldest, oldestT = 0, nil, nil
-        for item, v in pairs(prices) do
-            count = count + 1
-            if not oldestT or (v.t or 0) < oldestT then oldest, oldestT = item, v.t or 0 end
-        end
-        if count > MAX_PRICES and oldest then prices[oldest] = nil end
-    end
-    P.priceStamp, P.cache, P.road = P.priceStamp + 1, nil, nil
-end
 -- What an item fetches: auction price when seen in the last two weeks, else the vendor price.
 function P.ItemPrice(item)
     local seen = E.db and type(E.db.auctionPrices) == 'table' and E.db.auctionPrices[item]
@@ -3352,12 +3321,10 @@ end
 local events = type(CreateFrame) == 'function' and call(CreateFrame, 'Frame')
 if events then
     for _, event in ipairs({'TRAINER_SHOW', 'TRAINER_UPDATE', 'QUEST_DETAIL', 'QUEST_COMPLETE', 'PLAYER_LEVEL_UP', 'LEARNED_SPELL_IN_TAB', 'SPELLS_CHANGED',
-        'AUCTION_ITEM_LIST_UPDATE', 'PLAYER_REGEN_ENABLED'}) do pcall(events.RegisterEvent, events, event) end
+        'PLAYER_REGEN_ENABLED'}) do pcall(events.RegisterEvent, events, event) end
     events:SetScript('OnEvent', function(_, event)
         if event == 'PLAYER_REGEN_ENABLED' then
             if P.watchDeferred then pcall(P.SyncWatches, P.last, E.state) end
-        elseif event == 'AUCTION_ITEM_LIST_UPDATE' then
-            pcall(P.ReadAuctions)
         elseif event == 'QUEST_DETAIL' or event == 'QUEST_COMPLETE' then
             pcall(P.RecordOffer)
             if event == 'QUEST_COMPLETE' then pcall(P.LearnEnd) end

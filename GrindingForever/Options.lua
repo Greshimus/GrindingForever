@@ -84,7 +84,6 @@ end
 -- GF's pieces, looked up when used: they load in order and some build their windows later.
 local function plan() return ns.QuestPlan end
 local function questMap() return ns.QuestMap end
-local function planner() return ns.ForeverQuestPlanner end
 local function window() return ns.NormalUI end
 local function nodes() return ns.MapControls99 end
 local function call(fn, ...) if type(fn) == 'function' then return fn(...) end end
@@ -115,7 +114,6 @@ local MAP = {
     {'minimapObjectivesOff', 'Objective spots on the minimap', 'Nearby objective spots on the minimap: claw marks for creatures to kill, a hand for things to loot or use.', true},
     {'patrolsOff', 'Patrol paths', 'The paths of named mobs your quests need, as lines on the world map and a dotted trail on the minimap.', true},
 }
-local CONTINENT = {['Eastern Kingdoms'] = 'ek', Kalimdor = 'kalimdor'}
 local function farmingRoute()
     local F = ns.FarmingPlanner
     if not F then return end
@@ -146,10 +144,6 @@ local function build()
     for _, row in ipairs(AUTOMATIC) do O.Checkbox(row[1], row[2], row[3], flag(row[1])) end
     O.Checkbox('planWatch', 'Track the plan\'s quests in the objective tracker', 'GF adds the current trip\'s quests to the game\'s objective tracker.',
         function() return not saved('planWatchOff', true)() end, function(on) call(plan() and plan().SetWatch, on) end)
-    O.Choice('continent', 'Quest continent', 'Automatic lets GF choose; otherwise GF keeps its quests on one continent.',
-        {{'auto', 'Automatic'}, {'ek', 'Eastern Kingdoms'}, {'kalimdor', 'Kalimdor'}},
-        function() local Q = planner() return CONTINENT[Q and call(Q.PreferredContinent) or ''] or 'auto' end,
-        function(value) local Q = planner() call(Q and Q.SetContinentPreference, value) end)
 
     O.Section('Holidays')
     local holidays = ns.HolidayQuestData and ns.HolidayQuestData.order or {}

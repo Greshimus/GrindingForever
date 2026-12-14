@@ -4965,6 +4965,10 @@ local function initialize()
  d.pace=nil
  -- The "Plan ahead" switch is gone (live-audit 15): GF's plan always leads.
  d.questPlanOff=nil
+ -- Keys nothing reads any more (live-audit 14): the old plan debug log, the old quest hold, the "Quest continent"
+ -- setting, and a travel leg GF set by itself (only a leg the player chose is ever made now).
+ d.debugPlanTop,d.debugPlanTopLast,d.questHeld,d.questContinentPreference=nil,nil,nil,nil
+ if type(d.questTravelLeg)~='table' or d.questTravelLeg.explicit~=true then d.questTravelLeg=nil end
  E.db=d;ns.db=d;E.farmFlags=d.farmFlags
  ns.UIStyle.Initialize(d)
  ns.NormalUI.RefreshBackgroundOpacity()
@@ -5097,11 +5101,6 @@ SlashCmdList.GRINDINGFOREVERLIVE=function(message)
   local label=E.Public(version) and type(version)=='string' and version or 'Grinding Forever'
   ns.Print(label..' | recipes '..count..' | route '..#E.route..' | journal '..tostring(E.journal~=nil))
   for key,value in pairs(E.issues)do ns.Print(tostring(key)..': '..tostring(value))end
- elseif message=='continent' or message:match('^continent ') then
-  local planner=ns.ForeverQuestPlanner
-  if planner and planner.SetContinentPreference(message:match('^continent (%a+)$')) then
-   ns.Print('Quest continent preference: '..(planner.PreferredContinent()or'Automatic')..'.')
-  else ns.Print('Use /gfg continent auto, /gfg continent ek, or /gfg continent kalimdor.')end
  else ns.UI.Showcase.Command(message)end
 end
 E.Initialize=initialize;E.Save=save
@@ -5833,10 +5832,9 @@ function Q.Anchor(s)
   return(next(D.zoneQuests[id]or{})or next(Q.zoneCandidates[id]or{}))~=nil
  end
  if not zone(anchor)and zone(current)then anchor=current;if E.db then E.db.questAnchor=current end end
- -- The ordinary quest area follows a real zone move. An explicitly selected
- -- travel leg remains intentional; an old automatic anchor is not an order.
+ -- The ordinary quest area follows a real zone move. A travel leg the player chose remains intentional.
  local leg=E.db and E.db.questTravelLeg
- if current~=anchor and zone(current) and not (leg and leg.explicit) then
+ if current~=anchor and zone(current) and not leg then
   anchor=current;if E.db then E.db.questAnchor=current end
  end
  return anchor or current
@@ -5863,21 +5861,9 @@ local function regionFor(mapID)
  end
 end
 Q.RegionForMap=regionFor
-function Q.PreferredContinent()
- local preference=E.db and E.db.questContinentPreference
- if preference=='Eastern Kingdoms' or preference=='Kalimdor'then return preference end
- return nil
-end
-function Q.SetContinentPreference(choice)
- if not E.db or choice~='auto' and choice~='ek' and choice~='kalimdor'then return false end
- E.db.questContinentPreference=choice=='ek' and 'Eastern Kingdoms' or choice=='kalimdor' and 'Kalimdor' or nil
- local leg=E.db.questTravelLeg
- if leg and not leg.explicit then Q.ClearTravelLeg()end
- if Q.InvalidateRefreshCache then Q.InvalidateRefreshCache()end
- if ns.NormalUI and ns.NormalUI.root then ns.NormalUI.Resync(true)end
- return true
-end
 
+-- A travel leg: the step the player chose to travel to (Q.SelectTravelStep), the only kind GF makes. explicit=true
+-- marks it so the load step can drop an old automatic one (live-audit 14).
 function Q.TravelLeg()
  local leg=travelEnabled() and E.db.questTravelLeg
  if type(leg)=='table' and type(leg.mapID)=='number' and type(leg.stepID)=='string' then return leg end
@@ -5930,10 +5916,6 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
  local current=s.position and s.position.mapID or anchor
  local completionist=E.db and E.db.journey=='Completionist'
  local legMap=leg and leg.mapID
- local travelID,travelKind
- if leg and leg.stepID then travelID,travelKind=leg.stepID:match('^fq:(%d+):([^:]+):')end
- local acceptedTravel=travelID and travelKind~='accept' and s.quests[tonumber(travelID)] and s.quests[tonumber(travelID)].inLog==true
- local trustedTravel=leg and (leg.explicit or acceptedTravel)
  local candidates={}
  local prep=ns.DungeonPrep
  local prepPlan=prep and prep.Plan and prep.Plan(s)
@@ -6200,7 +6182,7 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
    elseif not Q.handInItems[id] and(prepCandidates[id] or canSuggestPickup(id,q))then
     local loc=questContact(id,'accept',s,true,completionist)
     local distance=not completionist and loc and E.Distance(s.position,loc)
-    local explicit=trustedTravel and loc and loc.mapID==legMap
+    local explicit=leg and loc and loc.mapID==legMap
     local reachable=completionist or prepCandidates[id] or explicit or distance and distance<=3000
      or not distance and loc and loc.mapID==current
     if Q.seasonalQuests[id] and liveSeasonal(id)=='offer' then
@@ -6376,7 +6358,7 @@ local function markQuestRisk(rows,s)
  end
 end
 
--- A step the player chose to travel to (an explicit leg) leads until it is reached or gone. Otherwise GF's plan is the
+-- A step the player chose to travel to (a travel leg) leads until it is reached or gone. Otherwise GF's plan is the
 -- only order (owner, 2026-12-07: a leg GF set by itself never lifts a step over the plan's first), and its first step
 -- is marked as travel when it is in another zone.
 local function continueOverworldTravel(rows,s)
@@ -6384,7 +6366,7 @@ local function continueOverworldTravel(rows,s)
  if not travelEnabled() then return end
  local current=s.position and s.position.mapID
  local leg=Q.TravelLeg()
- if leg and leg.explicit then
+ if leg then
   local at
   for i,row in ipairs(rows)do
    if travelDestination(row,row.id==leg.stepID)==leg.mapID then
@@ -7327,35 +7309,6 @@ local function styleStepCard(row, width, headerHeight, expanded)
  row.workflowCream:SetShown(expanded)
  row:SetEnamelTint()
 end
-local function layoutDungeonOffer(root,panel,y,width,hidden)
- local prep=ns.DungeonPrep
- local offer=not hidden and prep and prep.VisibleOffer()
- local card=root.dungeonOffer
- if not offer then if card then card:Hide() end;return y end
- if not card then
-  card=CreateFrame('Frame',nil,panel)
-  local fill=card:CreateTexture(nil,'BACKGROUND');fill:SetAllPoints(card);ns.UIStyle.Fill(fill,"activeWash",.17,.38,.26,.18)
-  local edge=card:CreateTexture(nil,'BORDER');edge:SetPoint('TOPLEFT');edge:SetPoint('BOTTOMLEFT');edge:SetWidth(3);ns.UIStyle.Fill(edge,"active",.11,.33,.23,.85)
-  card.title=text(card,19);card.detail=text(card,14)
-  card.choose=N.WoodButton(card,'Get Quests',142,function()prep.Choose()end)
-  card.skip=N.WoodButton(card,'Skip',60,function()prep.DismissOffer();N.Refresh(true)end)
-  root.dungeonOffer=card
- end
- card.choose:SetScript('OnClick',function()prep.Choose()end)
- card.title:SetText(offer.title);card.detail:SetText(offer.body)
- card.title:SetWordWrap(true);card.detail:SetWordWrap(true)
- point(card.title,card,10,7,width-20);card.title:SetHeight(0)
- local detailY=8+card.title:GetStringHeight()+3
- point(card.detail,card,10,detailY,width-20);card.detail:SetHeight(0)
- local buttonY=detailY+card.detail:GetStringHeight()+5
- card.choose.label:SetText(offer.mode=='run' and 'Start Run Plan' or offer.turnins and 'Finish Quests' or 'Get Quests')
- point(card.choose,card,10,buttonY,math.min(142,width-76),30)
- point(card.skip,card,width-62,buttonY,54,30)
- local height=buttonY+34
- point(card,panel,28,y,width,height)
- card:Show()
- return y+height+5
-end
 local function alignStepDestination(context,status)
  if not context or not context:IsShown()then return end
  local statusText=status:IsShown() and status:GetText()
@@ -7398,7 +7351,6 @@ function N.LayoutStepRows(visible,start)
  y=layoutEnhancementIcons(r,panel,y,compact,true,visible)
  local onboarding=ns.ProfessionOnboarding
  if onboarding then y=onboarding.LayoutOpportunity(r,panel,y,width,hidden or W.recipeCompact)end
- y=layoutDungeonOffer(r,panel,y,width,hidden)
  for _,b in ipairs(r.workflowBodyIndicators or{})do b:Hide()end
  for _,h in ipairs(r.tripHeadings or{})do h:Hide()end
  local groups,trips=W.TripGroups(visible);local headings=0
@@ -13406,7 +13358,7 @@ end)(ADDON,GF)
   local legMap,legStep=leg and leg.mapID,leg and leg.stepID
   local ranks={}
   for i,name in ipairs(ns.ForeverFacts.professions)do ranks[i]=Q.ProfessionRank(s,ns.ForeverFacts.professionIDs[name])end
-  local signature=tostring(s.level)..':'..tostring(s.class)..':'..tostring(s.race)..':'..tostring(s.faction)..':'..tostring(E.db and E.db.journey)..':'..tostring(Q.PreferredContinent())..':'..tostring(leg and leg.explicit)..':'..table.concat(ranks,',')
+  local signature=tostring(s.level)..':'..tostring(s.class)..':'..tostring(s.race)..':'..tostring(s.faction)..':'..tostring(E.db and E.db.journey)..':'..table.concat(ranks,',')
   local completionist=E.db and E.db.journey=='Completionist'
   local shape,logIDs
   if p then shape,logIDs=Q.BuildCacheShape(s)end
@@ -13724,7 +13676,7 @@ end)(ADDON,GF)
 ;(function(_,ns)
 local E,P,N=ns.Forever,ns.ProfessionGuide,ns.NormalUI
 if not E or not P or not N then return end
-local prep={dismissed={prep={},run={}}}
+local prep={}
 ns.DungeonPrep=prep
 local D=ns.ForeverQuestData
 local function key(name)return ns.DungeonNameKey and ns.DungeonNameKey(name or '') or (name or ''):lower()end
@@ -14140,7 +14092,7 @@ function prep.Start(value)
  local previous=goal()
  E.db.dungeonPrepGoal={name=instance.name,paused=false,savedIndex=previous and previous.savedIndex or N.model and N.model.index}
  if ns.QuestPlan and ns.QuestPlan.RunDungeon then ns.QuestPlan.RunDungeon(instance.name)end -- held for later (ticket zone-rings 23)
- E.db.questTravelLeg=nil;prep.instance=instance;prep.active=instance;prep.offer=nil
+ E.db.questTravelLeg=nil;prep.instance=instance;prep.active=instance
  if N.model then N.model.goals.Dungeons=true end
  resync()
  if ns.WindowWorkflow and ns.WindowWorkflow.OpenSteps then ns.WindowWorkflow.OpenSteps()end
@@ -14148,7 +14100,7 @@ function prep.Start(value)
 end
 -- The run's state let go, the player's place in the plan given back (Stop Dungeon Prep, or leaving the dungeon).
 local function endRun(g)
- E.db.dungeonPrepGoal=nil;prep.active,prep.navigation,prep.instance,prep.offer=nil,nil,nil,nil
+ E.db.dungeonPrepGoal=nil;prep.active,prep.navigation,prep.instance=nil,nil,nil
  if N.model and g.savedIndex then N.model.index=g.savedIndex end
 end
 function prep.Stop()
@@ -14175,105 +14127,6 @@ function prep.Status(value)
  local plan=prep.Plan(E.Snapshot(),instance)
  return {instance=instance,name=instance.name,paused=g.paused==true,active=not g.paused and plan.phase~='Complete' and plan.phase~='Unavailable',
   phase=plan.phase,done=plan.done,total=plan.total,message=plan.message,availability=plan.availability,matches=not value or key(type(value)=='table' and value.name or value)==key(instance.name)}
-end
-local function canOffer()
- -- Dungeons are never recommended: GF's plan always leads (Stage 1; live-audit 17), with only its level reminder.
- -- Preparing one stays the player's own choice in the Dungeons tab. (The offer code left behind: live-audit 14.)
- return false
-end
-function prep.VisibleOffer()if canOffer()then return prep.offer end end
-local function offerSignature(offer)
- return offer and table.concat({offer.key,offer.mode,offer.pickups,offer.runCount,offer.body},'|')
-end
-local function questCount(count)
- return count..(count==1 and ' quest' or ' quests')
-end
-local function hasHigherPriority(offer,current)
- if not current then return true end
- if offer.priority~=current.priority then return offer.priority>current.priority end
- if offer.preferred~=current.preferred then return offer.preferred end
- if offer.deadline~=current.deadline then return offer.deadline<current.deadline end
- if offer.distance~=current.distance then return offer.distance<current.distance end
- return offer.key<current.key
-end
-local earlyDungeons={}
-for name,levels in pairs({
- ['Ragefire Chasm']={13,18},['Ruins of Lordaeron']={15,22},['Wailing Caverns']={15,24},
- ['Shadowfang Keep']={20,30},['Blackfathom Deeps']={24,32},['Excavation Site: Wetlands']={26,33},
-})do earlyDungeons[key(name)]=levels end
-function prep.ProgressionTravel(s,instance,entrance,distance,deadline)
- if not (earlyDungeons[key(instance.name)] and E.db and E.db.journey=='Leveling' and s.level<=30 and s.position)then return end
- local planner=ns.ForeverQuestPlanner
- local current=planner.RegionForMap(s.position.mapID)
- local target=planner.RegionForMap(entrance.mapID)
- if not target then return end
- local zone=ns.ForeverCatalog and ns.ForeverCatalog.zones and ns.ForeverCatalog.zones[entrance.mapID]
- local place=entrance.zone or zone and zone.name or instance.name
- local remaining=deadline-s.level
- if distance and distance<=6500 and remaining<=5 then
-  return {priority=2,hint='Head to '..place..' for the run.'}
- end
- if remaining<=2 and current then
-  return {priority=4,hint='Plan a trip to '..(current~=target and target or place)..' while this dungeon is in range.'}
- end
-end
-function prep.UpdateOffer(force,level)
- local previous=offerSignature(prep.offer)
- if not canOffer()then prep.offer=nil;return previous~=nil end
- local now=E.Time();if not force and prep.checked and now-prep.checked<5 then return false end
- prep.checked=now;prep.offer=nil
- local s=E.Snapshot();s.level=level or s.level or 1
- local planner=ns.ForeverQuestPlanner
- local preferred=planner and (planner.PreferredContinent() or s.position and planner.RegionForMap(s.position.mapID))
- for name,instance in pairs(E.dungeons)do
-  local k=key(name)
-  local window=earlyDungeons[k]
-  local minimum=instance.minimum or window and window[1]
-  local maximum=instance.maximum or window and window[2]
-  if minimum and maximum and s.level>=minimum and s.level<=maximum then
-   local entrance=ns.DungeonEntrance(instance)
-   if entrance and planner and not planner.AutomaticPickupAllowed(entrance,s)then entrance=nil end
-   local distance=entrance and E.Distance(s.position,entrance)
-   local nearby=distance and distance<=3000
-   local deadline=window and math.min(maximum,30) or maximum
-   local travel=not nearby and entrance and planner and prep.ProgressionTravel(s,instance,entrance,distance,deadline)
-   if nearby or travel then
-    local plan=prep.Plan(s,instance)
-    local pickups,runCount,turnins=0,0,0
-    for id in pairs(plan.frontier)do
-     if plan.stages[id]=='Before'then pickups=pickups+1
-     elseif plan.stages[id]=='After'then turnins=turnins+1 end
-    end
-    for _ in pairs(plan.runPending)do runCount=runCount+1 end
-    local finish=pickups==0 and runCount==0 and turnins>0
-    local mode=pickups>0 and 'prep' or runCount>0 and 'run' or finish and 'prep' or nil
-    if mode and not prep.dismissed[mode][k]then
-     local body,title
-     if finish then
-      title,body='Finish Quests for '..name,'Turn in '..questCount(turnins)..' to finish this dungeon plan.'
-     elseif mode=='run'then
-      title,body='Run '..name,questCount(runCount)..' ready for this run. Follow the route to the entrance.'
-     else
-      title,body='Get Quests for '..name,'Finish '..questCount(pickups)..' before the run, including available pickups and prerequisites.'
-     end
-     if travel and travel.hint then body=body..' '..travel.hint end
-     local offer={instance=instance,entrance=entrance,key=k,mode=mode,distance=distance or math.huge,
-      pickups=pickups,runCount=runCount,turnins=finish,deadline=deadline,
-      preferred=preferred~=nil and planner.RegionForMap(entrance.mapID)==preferred,
-      priority=travel and travel.priority or (mode=='run' and 3 or 2),title=title,body=body}
-     if hasHigherPriority(offer,prep.offer)then prep.offer=offer end
-    end
-   end
-  end
- end
- return previous~=offerSignature(prep.offer)
-end
-function prep.Choose()
- local offer=prep.VisibleOffer();if not offer then return false end
- return prep.Start(offer.instance)
-end
-function prep.DismissOffer()
- local offer=prep.VisibleOffer();if offer then prep.dismissed[offer.mode][offer.key]=true;prep.offer=nil;prep.UpdateOffer(true)end
 end
 local priority=E.Priority
 E.Priority=function(row,s)
@@ -14443,7 +14296,7 @@ function P.Refresh(...)
  end
  prep.planState=nil
  local normal=refresh(...)
- if not instance or g.paused or ns.FarmingPlanner and ns.FarmingPlanner.route then prep.UpdateOffer(false);return normal end
+ if not instance or g.paused or ns.FarmingPlanner and ns.FarmingPlanner.route then return normal end
  return prep.BuildGuideRows(normal,instance)
 end
 -- Dungeon details: the Dungeons tab, open on that dungeon (zone-rings 31).
@@ -14467,7 +14320,6 @@ function P.Skip(...)
   return prep.Details(sel.dueDungeon)
  end
  if prep.active and sel and sel.kind=='dungeonRun' and sel.dungeonPrep then
-  prep.dismissed.run[key(prep.active.name)]=true
   return prep.Stop()
  end
  -- Skip on a fetch step of the run: "not this run" (zone-rings 31, Q7).
@@ -14486,12 +14338,6 @@ function P.Done(...)
  end
  if prep.IsRunStep(sel)then return prep.Stop()end
  return done(...)
-end
-local tick=N.Tick
-function N.Tick(...)
- local result=tick(...)
- if prep.UpdateOffer(false)then N.Refresh(true)end
- return result
 end
 end)(ADDON,GF)
 

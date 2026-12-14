@@ -830,7 +830,7 @@ function V.Score(quest, s)
     elseif goldPart >= 0.2 then
         reason = 'Gold: ' .. V.Money(gold) .. ' with rewards.'
     end
-    local result = {quest = quest, total = total, bonus = math.floor(math.min(1.5, total) * 200 + 0.5),
+    local result = {quest = quest, total = total,
         gear = gear, xp = xp, xpShare = xpShare, xpPart = xpPart, gold = gold, goldPart = goldPart, profession = bestProf,
         reason = reason, waiting = waiting, role = ctx.spec or ctx.role, roleSource = ctx.roleSource, live = live ~= nil, items = items}
     if not waiting then cache[key] = result end
