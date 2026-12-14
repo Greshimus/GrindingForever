@@ -5423,6 +5423,8 @@ function Q.Eligible(id,s)
  if q.notOnForever and live.inLog~=true then return false end -- in GF's data but not in the game (QuestPlan.lua)
  -- Live acceptance is stronger evidence than incomplete custom-race metadata.
  if live.inLog==true then return true end
+ -- Another version of its set held or done: shut off for good (RingPlan.lua R.ShutOff, zone-rings 32).
+ if ns.RingPlan and ns.RingPlan.ShutOff(id,s) then return false end
  -- A quest begun by handing over an item it also starts from (Forever's Librarian books) needs that item in the bags.
  local plan=ns.QuestPlan
  if plan and plan.StartItemMissing and plan.StartItemMissing(id)then return false end

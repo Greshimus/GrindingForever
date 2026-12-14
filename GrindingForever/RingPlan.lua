@@ -509,11 +509,22 @@ end
 -- ('elsewhere') follows that zone when it's worth it (by score). Never a bag run. A ring with no Petal for the player
 -- at their level has no block at all (zone-rings 27: rings never finish, Petals do). nil: on no ring, and the next
 -- place is chosen by score.
+-- A trip whose only steps are Pick-one rows: unpicked versions are no work of a ring (zone-rings 32, Q2), so such a ring
+-- is done (it never leads, the Band ranks it as having nothing at the player's level, Completionist calls it done).
+local function onlyPicks(b)
+    local any = false
+    for _, st in ipairs(b and b.stops or {}) do
+        if st.row and not st.row.pickOne then return false end
+        any = any or st.row ~= nil
+    end
+    return any
+end
+R.OnlyPicks = onlyPicks
 function R.Current(blocks, s)
     local function find(map)
         if not map then return nil end
         for i, b in ipairs(blocks or {}) do
-            if b.ring and b.mapID == map and not b.bagRun then return i end
+            if b.ring and b.mapID == map and not b.bagRun and not onlyPicks(b) then return i end
         end
     end
     -- The Petal lock decides first (zone-rings 26): the ring of the Petal locked into, or of the last one finished,
@@ -665,12 +676,12 @@ end
 -- Leaving the ring (zone-rings 27, owner 2026-12-11: rings never finish, Petals do): one question, does this ring still
 -- have a Petal for the player at their level right now? The steps planned are the player's own (their quests, and
 -- the pickups they can take at their level: Main.lua leaves out those above it), so 'loop' when none of them is on the
--- ring. Completionist the same.
+-- ring. Completionist the same. A Pick-one row is no Petal work (zone-rings 32).
 function R.Leave(lock, rows)
     local first = lock.plan.blocks[1]
     local set = questSet(first.mapID)
     for _, row in ipairs(rows) do
-        if type(row.quest) == 'number' and (set and set[row.quest] or first.quests and first.quests[row.quest]) then return nil end
+        if type(row.quest) == 'number' and not row.pickOne and (set and set[row.quest] or first.quests and first.quests[row.quest]) then return nil end
     end
     return 'loop'
 end
@@ -734,8 +745,9 @@ local function intent(s, rows, moved, held)
     local all, pos = rings(), s.position
     if not (all and type(pos) == 'table') then return nil end
     local offered = {}
+    -- A Pick-one row is no version on offer: unpicked versions never count (zone-rings 32, Q2).
     for _, row in ipairs(rows or NONE) do
-        if type(row) == 'table' and row.kind == 'accept' and type(row.quest) == 'number' then offered[row.quest] = true end
+        if type(row) == 'table' and row.kind == 'accept' and type(row.quest) == 'number' and not row.pickOne then offered[row.quest] = true end
     end
     local best, bestShare, bestD
     for map, ring in pairs(all) do
@@ -828,7 +840,8 @@ local function bandOrder(list, s, travel)
         local ring = ringOf(b, all)
         local atLevel, lowest = false, nil
         for _, st in ipairs(ring and b.stops or NONE) do
-            local row = st.row
+            -- A Pick-one row is no work at any level (zone-rings 32): unpicked versions never count.
+            local row = st.row and not st.row.pickOne and st.row
             if row and row._questRisk ~= 'gray' then atLevel = true end
             local f = row and type(row.quest) == 'number' and questFacts(row.quest)
             local lv = f and tonumber(f.level or f.min_level)
@@ -1600,47 +1613,161 @@ local function insidePickups(out, s, here)
     end
     return rows
 end
--- ---------------------------------------------------------------- Pick-one quests (zone-rings 30, Q5)
--- Where taking one quest shuts off the others (Bodley's four Left Piece quests, one per dungeon) the player picks, as
--- with Writs: GF never picks. Before one is held the giver's step is one row, "Pick one: Mor Grayhoof (Blackrock
--- Spire), Isalien (Dire Maul), ...", each version with its place; once one is held (or done) GF plans only that one,
--- and the others never appear again. A set: quests from one giver, each shutting off every other (the data's
--- blockedQuests). Only Bodley's sets for now (PICK_ONE_GIVERS); other such sets in the data are planned as before.
-local PICK_ONE_GIVERS = {[16033] = true}
-local pickMemo = {}
+-- ---------------------------------------------------------------- quests that shut each other off (zone-rings 30, 32)
+-- A set: quests where each one shuts off every other (the data's eligibility.blockedQuests, read both ways; QuestieDB
+-- Forever), found from the data for both factions, nothing listed by hand. Two kinds (ADR 0006, GLOSSARY Pick-one quest):
+-- * A real choice (a Pick-one quest): the versions have different titles and all start on one ring, or all need the
+--   same profession (the Leatherworking specialties); and Bodley's four sets (one title each, zone-rings 30). The player
+--   picks, as with Writs: GF never picks. Before one is held, one "Pick one: Escape Through Force (Darkshore), Escape
+--   Through Stealth (Darkshore)" row at the first giver on the ring they are on; no Trip just to choose.
+-- * Copies (the same quest offered in several places, doubles from one giver, other ways into one chain): no row of
+--   their own; each copy stays on its own ring, one pickup per giver, until any copy is taken.
+-- For both, once any version is held or done GF plans only that one, and the others are gone for good: from the step
+-- list here, and from everything that asks Main.lua's Q.Eligible (R.ShutOff), the Road to 60 included. Unpicked versions
+-- of a real choice never count: the Pick-one row is no work of the Petal lock, the ring finish or the Band.
+local setMemo
+local function blocked(q) local f = questFacts(q) return f and f.eligibility and f.eligibility.blockedQuests or EMPTY end
 local function blocks(a, b)
-    local f = questFacts(a)
-    for _, x in ipairs(f and f.eligibility and f.eligibility.blockedQuests or EMPTY) do if x == b then return true end end
+    for _, x in ipairs(blocked(a)) do if x == b then return true end end
     return false
 end
+-- Every set, once: quest -> its set (sorted IDs). Quests joined by shutting each other off, each way.
+local function allSets()
+    if setMemo then return setMemo end
+    setMemo = {}
+    local data = ns.ForeverQuestData
+    for q in pairs(data and data.quests or EMPTY) do
+        if type(q) == 'number' and not setMemo[q] and blocked(q)[1] then
+            local set, stack, seen = {}, {q}, {[q] = true}
+            while stack[1] do
+                local x = table.remove(stack)
+                set[#set + 1] = x
+                for _, o in ipairs(blocked(x)) do
+                    if not seen[o] and blocks(o, x) then seen[o] = true; stack[#stack + 1] = o end
+                end
+            end
+            if set[2] then
+                sort(set)
+                for _, m in ipairs(set) do setMemo[m] = set end
+            end
+        end
+    end
+    return setMemo
+end
+-- The set a quest belongs to (sorted quest IDs, the quest among them), or nil.
+function R.ShutOffSet(q) return type(q) == 'number' and allSets()[q] or nil end
 local function giverOf(q)
     local f = questFacts(q)
     local st = f and f.starts and f.starts[1]
     return st and st.kind == 'npc' and st.id or nil
 end
--- The Pick-one set a quest belongs to (sorted quest IDs, the quest among them), or nil.
-function R.PickOneSet(q)
-    if type(q) ~= 'number' then return nil end
-    if pickMemo[q] ~= nil then return pickMemo[q] or nil end
-    local giver, set = giverOf(q), nil
-    local f = questFacts(q)
-    if giver and PICK_ONE_GIVERS[giver] then
-        set = {q}
-        for _, o in ipairs(f.eligibility and f.eligibility.blockedQuests or EMPTY) do
-            if blocks(o, q) and giverOf(o) == giver then set[#set + 1] = o end
-        end
-        if #set < 2 then set = nil else sort(set) end
-    end
-    pickMemo[q] = set or false
-    return set
+local BODLEY = 16033
+local function sideAllows(q, faction)
+    local n = tonumber((questFacts(q) or EMPTY).side)
+    return not ((n == 1 and faction ~= 'Alliance') or (n == 2 and faction ~= 'Horde'))
 end
--- One version's place: "Kormok (Scholomance)" for a summon, "Starbreeze Village Relic (Winterspring)" outdoors.
+-- The player's faction's rings that pick a quest up (at a Hub or a Stop): quest -> {{map, hub name}, ...}.
+local pickupIndex = setmetatable({}, {__mode = 'k'})
+local function pickupsOf(q)
+    local all = rings()
+    if not all then return EMPTY end
+    local index = pickupIndex[all]
+    if not index then
+        index = {}
+        local function add(id, map, hub)
+            index[id] = index[id] or {}
+            for _, p in ipairs(index[id]) do if p[1] == map and p[2] == hub then return end end
+            index[id][#index[id] + 1] = {map, hub}
+        end
+        for map, ring in pairs(all) do
+            for _, h in ipairs(type(ring) == 'table' and ring.hubs or EMPTY) do
+                for _, id in ipairs(h.pickup or EMPTY) do add(id, map, h.name) end
+                for _, w in ipairs(h.work or EMPTY) do if w[2] == 'pickup' then add(w[1], map, h.name) end end
+                for _, petal in ipairs(h.petals or EMPTY) do for _, st in ipairs(petal.stops or EMPTY) do
+                    for _, w in ipairs(st.work or EMPTY) do if w[2] == 'pickup' then add(w[1], map, h.name) end end
+                end end
+            end
+        end
+        pickupIndex[all] = index
+    end
+    return index[q] or EMPTY
+end
+-- The versions of a set the player's faction can see.
+local function versionsOf(set)
+    local s, out = E.state, {}
+    local faction = type(s) == 'table' and s.faction
+    for _, q in ipairs(set) do if sideAllows(q, faction) then out[#out + 1] = q end end
+    return out
+end
+-- 'choice' (a real choice, a Pick-one set) or 'copies', for the player's faction (its rings decide "one ring").
+local kindMemo = setmetatable({}, {__mode = 'k'})
+function R.SetKind(set)
+    if type(set) ~= 'table' then return nil end
+    local all = rings() or EMPTY
+    local memo = kindMemo[all] or {}
+    kindMemo[all] = memo
+    if memo[set] then return memo[set] end
+    local versions, kind = versionsOf(set), 'copies'
+    if versions[2] then
+        local bodley, titles, skill, sameSkill, common = true, {}, nil, true, nil
+        local reqs = ns.ForeverQuestData and ns.ForeverQuestData.professionRequirements or EMPTY
+        for i, q in ipairs(versions) do
+            bodley = bodley and giverOf(q) == BODLEY
+            titles[(questFacts(q) or EMPTY).title or q] = true
+            local req = reqs[q]
+            if i == 1 then skill = req and req[1] end
+            sameSkill = sameSkill and req ~= nil and req[1] == skill
+            local maps = {}
+            for _, p in ipairs(pickupsOf(q)) do if i == 1 or common[p[1]] then maps[p[1]] = true end end
+            common = maps
+        end
+        local manyTitles = next(titles, next(titles)) ~= nil
+        if bodley or manyTitles and (next(common) ~= nil or sameSkill) then kind = 'choice' end
+    end
+    memo[set] = kind
+    return kind
+end
+-- The Pick-one set (a real choice) a quest belongs to, or nil. Copies are not Pick-one quests.
+function R.PickOneSet(q)
+    local set = R.ShutOffSet(q)
+    return set and R.SetKind(set) == 'choice' and set or nil
+end
+local function takenBy(s, q)
+    if inLog(s, q) or s.completed and s.completed[q] then return true end
+    local l = live(s, q)
+    return l ~= nil and (l.rewarded == true or l.rewarded == 1)
+end
+-- The version of a set the player holds or has done (the one GF plans), or nil.
+function R.Taken(set, s)
+    if type(set) ~= 'table' or type(s) ~= 'table' then return nil end
+    for _, m in ipairs(set) do if inLog(s, m) then return m end end
+    for _, m in ipairs(set) do if takenBy(s, m) then return m end end
+end
+-- Shut off for good: another version of the quest's set is held or done, and this one isn't in the log (Main.lua's
+-- Q.Eligible asks; so does the Road to 60).
+function R.ShutOff(q, s)
+    local set = R.ShutOffSet(q)
+    if not set or type(s) ~= 'table' or inLog(s, q) then return false end
+    for _, m in ipairs(set) do if m ~= q and takenBy(s, m) then return true end end
+    return false
+end
+-- One version's place. Versions of one title (Bodley's) are told apart by what they ask for, at zone-rings 30's place:
+-- a summon's dungeon ("Kormok (Scholomance)"), else an open-world objective's zone ("Starbreeze Village Relic
+-- (Winterspring)"). Versions with titles of their own by their title and where they start (zone-rings 32, Q3): the
+-- giver's Hub, the one on the ring the player is on first ("Tribal Leatherworking (Thalanaar)"); a dungeon summon by
+-- its dungeon. Either way, with no place of the first kind, the other.
 local function titleOf(q) local f = questFacts(q) return f and f.title or ('quest ' .. q) end
-local function versionPlace(q)
+local function startHub(q, here)
+    local hubs = pickupsOf(q)
+    local best = hubs[1]
+    for _, p in ipairs(hubs) do if p[1] == here then best = p break end end
+    return best and best[2]
+end
+local function versionPlace(q, byTitle, here)
     local joined = R.JoinedDungeons(q)
     if joined then
         local run = ns.DungeonRunLine and select(2, ns.DungeonRunLine(q, joined[1]))
-        local who = run and run.run:match('^Summon (.-) with') or titleOf(q)
+        local who = not byTitle and run and run.run:match('^Summon (.-) with') or titleOf(q)
         local where = joined[1]:gsub(':.*$', ''):gsub('^Lower ', ''):gsub('^Upper ', '')
         return format('%s (%s)', who, where)
     end
@@ -1650,40 +1777,57 @@ local function versionPlace(q)
     local all = rings()
     local ring = pt and all and all[R.HostMap(pt.mapID)]
     local zone = ring and ring.zone or pt and P.ZoneName(pt)
-    local what = o and o.name or titleOf(q)
+    if byTitle then zone = startHub(q, here) or zone else zone = zone or startHub(q, here) end
+    local what = not byTitle and o and o.name or titleOf(q)
     return zone and format('%s (%s)', what, zone) or what
 end
-function R.PickOneText(set)
-    local places = {}
-    for i, q in ipairs(set) do places[i] = versionPlace(q) end
+function R.PickOneText(set, here)
+    local places, versions, titles = {}, versionsOf(set), {}
+    if not versions[1] then versions = set end
+    for _, q in ipairs(versions) do titles[titleOf(q)] = true end
+    local byTitle = next(titles, next(titles)) ~= nil
+    for i, q in ipairs(versions) do places[i] = versionPlace(q, byTitle, here) end
     return 'Pick one: ' .. table.concat(places, ', ')
 end
--- Applies the rule to the step list in place: the held (or done) version alone stays; with none held, the versions'
--- pickups become one "Pick one" row (the first version's, at the same giver).
+-- Applies the rule to the step list in place. A set with a version held or done: that version's steps alone stay.
+-- With none: a real choice's pickups become one "Pick one" row (the pickup on the ring the player is on, else the
+-- first; profession and level gates are Main.lua's, so a non-leatherworker has no pickup and no row); copies keep one
+-- pickup per giver.
 function R.PickOne(out, s)
     if type(out) ~= 'table' or type(s) ~= 'table' then return end
-    local held, shown = {}, {}
-    local function taken(q) return inLog(s, q) or s.completed and s.completed[q] and true or false end
+    local held, chosen, givers = {}, {}, {}
+    local here = R.RingNow(s)
+    local function setOf(row) return type(row) == 'table' and R.ShutOffSet(row.quest) end
+    -- The real choices' rows: the one that stands for the set.
+    for _, row in ipairs(out) do
+        local set = setOf(row)
+        if set and row.kind == 'accept' and R.SetKind(set) == 'choice' and not R.Taken(set, s) then
+            local key, d = set[1], type(row.destination) == 'table' and row.destination
+            local onRing = d and R.RingOf(row, d) == here
+            if not chosen[key] or onRing and not chosen[key].onRing then chosen[key] = {row = row, onRing = onRing} end
+        end
+    end
     local n = 0
     for i = 1, #out do
         local row = out[i]
         out[i] = nil
-        local set = type(row) == 'table' and R.PickOneSet(row.quest)
+        local set = setOf(row)
         local keep = true
         if set then
             local key = set[1]
-            if held[key] == nil then
-                held[key] = false
-                for _, m in ipairs(set) do if taken(m) then held[key] = m end end
-            end
+            if held[key] == nil then held[key] = R.Taken(set, s) or false end
             if held[key] then
                 keep = row.quest == held[key]
-            elseif row.kind == 'accept' and not shown[key] then
-                shown[key] = true
-                row.pickOne, row.title = set, R.PickOneText(set)
-                row.body = row.title .. '. Each one shuts off the others; take the one your group will do. GF plans only the one you hold.'
-            else
-                keep = false
+            elseif R.SetKind(set) == 'choice' then
+                keep = chosen[key] ~= nil and chosen[key].row == row
+                if keep then
+                    row.pickOne, row.title = set, R.PickOneText(set, here)
+                    row.body = row.title .. '. Each one shuts off the others; take the one you want. GF plans only the one you hold.'
+                end
+            elseif row.kind == 'accept' then
+                local g = key .. ':' .. tostring(giverOf(row.quest))
+                keep = not givers[g]
+                givers[g] = true
             end
         end
         if keep then n = n + 1; out[n] = row end
@@ -2017,7 +2161,7 @@ local function ringBlock(b) return (b.ring or b.ringData) and not b.bagRun end
 function R.CompletionistRing(blocks, s)
     local function find(map)
         for i, b in ipairs(blocks or NONE) do
-            if ringBlock(b) and b.mapID == map then return i end
+            if ringBlock(b) and b.mapID == map and not onlyPicks(b) then return i end
         end
     end
     local target = R.ZoneTarget(s)

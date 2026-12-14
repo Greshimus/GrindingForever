@@ -213,6 +213,12 @@ local function unlocked(rec, s, done)
     for _, later in ipairs(Q and Q.breadcrumbs and Q.breadcrumbs[rec.id] or {}) do
         if finished(later, s, done) then return false end
     end
+    -- Quests that shut each other off (RingPlan.lua, zone-rings 32): one version done, here or earlier on the road, and
+    -- the others are gone (Camping 101 at one Hub, not at every one; one Escape quest, not both).
+    local set = ns.RingPlan and ns.RingPlan.ShutOffSet(rec.id)
+    for _, other in ipairs(set or {}) do
+        if other ~= rec.id and finished(other, s, done) then return false end
+    end
     return true
 end
 
