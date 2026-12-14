@@ -417,7 +417,7 @@ function R.Lock(plan, rows, s)
     local b = plan and plan.blocks and plan.blocks[1]
     if not (b and b.ringHub) then return nil end
     local here, old = R.HubAt(s and s.position), P.locked and P.locked.ring
-    -- The due Critical quests already weighed (ticket 08); a refit keeps the plan's own set.
+    -- The Class trips already weighed (ticket 19); a refit keeps the plan's own set.
     local due = plan.refitted and old and old.due or not plan.refitted and R.DueSet(rows, s) or {}
     return {hub = (not plan.refitted or old and old.hub == here) and here or nil, key = key(rows), due = due}
 end
@@ -441,7 +441,7 @@ function R.Decide(lock, rows, s)
     if R.Home(s, first) then r.home = true end
     local hub = R.HubAt(s and s.position)
     if not hub or R.HostMap(s.position.mapID) ~= first.mapID then return false end
-    -- A Critical quest elsewhere came due: leave the ring here (ticket 08).
+    -- A Class trip came due: leave the ring here (ticket 19). A due dungeon never does (zone-rings 31).
     if R.DueElsewhere(lock, rows, s, r.due) then return 'hub' end
     local now = key(rows)
     if r.hub == hub and r.key == now then return false end
@@ -1299,57 +1299,41 @@ function R.Critical(blocks, s, make, add, homeMap)
         R.held = true
         return blocks
     end
-    -- Class trips first (ticket 19); Completionist takes them too but no dungeon trips.
-    blocks = classTrips(blocks, s, make, add, current)
-    if completionist() then return blocks end
-    current = nil
-    for _, b in ipairs(blocks) do if b.ring and b.mapID == homeMap then current = b end end
-    local trips, zones, capitalSteps = {}, {}, false
+    -- Class trips (ticket 19), Completionist too. A due dungeon never makes a trip (zone-rings 31, ADR 0008): its
+    -- quests wait for the Dungeon run the player starts with Prepare Quests.
+    return classTrips(blocks, s, make, add, current)
+end
+-- QuestPlan's P.Build, after R.Critical: a trip made only of Critical quests' pickups and objectives is no trip (zone-rings
+-- 31: "GF never makes a trip for one Critical quest"). Those steps go under Later (`tail`); its hand-ins stay, a hand-in
+-- Trip. The ring under way (`homeMap`'s), the bag trip and Class trips keep theirs. Returns the blocks left.
+local function criticalStep(st, s)
+    return type(st.row.quest) == 'number' and P.Critical(st.row.quest, s) ~= nil
+end
+function R.NoCriticalTrips(blocks, s, tail, homeMap, make, add)
+    local out = {}
     for _, b in ipairs(blocks) do
-        if not b.bagRun and not b.classTrip then
+        local only, some = not (b.bagRun or b.classTrip or b.holiday or (b.ring and b.mapID == homeMap)), false
+        for _, st in ipairs(only and b.stops or NONE) do
+            if not criticalStep(st, s) then only = false break end
+            if st.row.kind ~= 'turnin' then some = true end
+        end
+        if only and some then
+            local rest
             for _, st in ipairs(b.stops) do
-                -- The ring under way keeps its own steps; its Capital Hub's (Orgrimmar on the Durotar ring, zone-rings
-                -- 27) are a town the trip stops in, as when the capital had no ring.
-                local mine = b == current and not inCapital(st.loc)
-                local d = not mine and type(st.loc) == 'table' and R.Due(st.row.quest, s)
-                if d and b == current then capitalSteps = true end
-                if d then
-                    local t = trips[st.loc.mapID]
-                    if not t then
-                        t = {spots = {}, due = {}, dungeon = d, quest = st.row.quest, block = make(st.loc.mapID, P.ZoneName(st.loc))}
-                        trips[st.loc.mapID], zones[#zones + 1] = t, st.loc.mapID
+                if st.row.kind ~= 'turnin' then
+                    tail[#tail + 1] = st
+                else
+                    if not rest then
+                        rest = make(b.mapID, b.zone)
+                        for k, v in pairs(b) do if not TRIP_KEYS[k] then rest[k] = v end end
                     end
-                    t.spots[#t.spots + 1], t.due[st] = st.loc, true
+                    if not add(rest, st) then tail[#tail + 1] = st end
                 end
             end
+            if rest and rest.stops[1] then out[#out + 1] = rest end
+        else
+            out[#out + 1] = b
         end
-    end
-    if not zones[1] then return blocks end
-    local function tripFor(st, from)
-        local t = trips[type(st.loc) == 'table' and st.loc.mapID]
-        if t and t.due[st] then return t end
-        if from.ring or from.critical then if st.row.kind == 'objective' then return nil end end
-        -- On the ring under way only its Capital Hub's steps can go (the town the trip stops in).
-        if from == current and not inCapital(st.loc) then return nil end
-        for _, k in ipairs(zones) do if inTownOf(st.loc, trips[k].spots) then return trips[k] end end
-    end
-    local marker = {}
-    local out = carve(blocks, function(b) return (b == current and not capitalSteps) or b.bagRun or b.classTrip end, tripFor, make, add)
-    for _, k in ipairs(zones) do
-        local t, b = trips[k], trips[k].block
-        local d, data = t.dungeon, ns.ForeverQuestData
-        local q = data and data.quests and data.quests[t.quest]
-        b.critical, b.siblingOf, b.dungeon = true, marker, d
-        -- For the dungeon rule (R.TripOrder): where GF sends the player first, and the quest that made it due.
-        b.dungeonAt, b.dungeonQuest = t.spots[1], t.quest
-        b.criticalLine = format('Plan: you\'re within %d levels of %s (%s-%s), so GF goes for %s now, with the other errands in %s.',
-            DUE_LEVELS, d.name, tostring(d.lo), tostring(d.hi or '?'), q and q.title or ('quest ' .. t.quest), b.zone)
-        b.trainLine = trainLine(s, t.spots, b.zone)
-        b.professionLine = professionLine(t.spots, b.zone)
-        -- Annora inside Uldaman (crafting plan ticket 10): pointed out on the run, never a trip of her own.
-        local annora = ns.ProfessionTrips and ns.ProfessionTrips.DungeonLine(d.name)
-        if annora then b.alsoLines = {annora} end
-        out[#out + 1] = b
     end
     return out
 end
@@ -1360,58 +1344,44 @@ local function handInOnly(b)
     return true
 end
 -- QuestPlan's P.Build: every trip in one fixed order (live-audit 06; zone-rings spec "Class trips", ADR 0006), never by
--- score. By kind: the Class trips (ticket 19) as they came due, the dungeon trips by the dungeon rule (P.SortDungeons:
--- lowest level range first while leveling or not in a group, nearest first at the level cap in a group, ties by quest
--- ID), the Profession trips (crafting plan ticket 10), the trip that leads (`lead`: the ring under way or the Band's
--- pick), the hand-in Trips, then every other trip in the Band's order seen from the lead's zone. The bag trip and a
--- Holiday go in front afterwards (P.Build). The order changes only when the trips do (one done, abandoned or come due, a
--- level-up turning quests gray, joining or leaving a group at the cap), never from values changing or from walking.
+-- score. By kind: the Class trips (ticket 19) as they came due, the Profession trips (crafting plan ticket 10), the trip
+-- that leads (`lead`: the ring under way or the Band's pick), the hand-in Trips, then every other trip in the Band's
+-- order seen from the lead's zone. No dungeon trips (zone-rings 31: a Dungeon run leads only once the player starts it).
+-- The bag trip and a Holiday go in front afterwards (P.Build). The order changes only when the trips do (one done,
+-- abandoned or come due, a level-up turning quests gray), never from values changing or from walking.
 function R.TripOrder(blocks, s, lead, speed, faction)
-    local class, dungeons, prof, handIns, rest = {}, {}, {}, {}, {}
+    local class, prof, handIns, rest = {}, {}, {}, {}
     -- Seen from the middle of the lead's zone, else of the zone the player is in: never their exact spot.
     local zone = lead and lead.mapID or type(s.position) == 'table' and s.position.mapID
     local from = zone and {mapID = zone, x = 50, y = 50} or nil
-    -- A Class, dungeon or Profession trip picked to lead keeps its kind's place.
-    if lead and (lead.critical or lead.professionTrip) then lead = nil end
+    -- A Class or Profession trip picked to lead keeps its kind's place.
+    if lead and (lead.classTrip or lead.professionTrip) then lead = nil end
     for _, b in ipairs(blocks) do
         b.handIn = nil
         if b == lead then
         elseif b.professionTrip then prof[#prof + 1] = b
         elseif b.classTrip then class[#class + 1] = b
-        elseif b.critical then dungeons[#dungeons + 1] = b
         elseif handInOnly(b) then b.handIn, handIns[#handIns + 1] = true, b
         else rest[#rest + 1] = b end
     end
-    P.SortDungeons(dungeons, s, function(b) return b.dungeon, b.dungeonAt, b.dungeonQuest or 0 end)
     bandFrom(handIns, s, from, speed, faction)
     bandFrom(rest, s, from, speed, faction)
     local n = 0
-    for _, list in ipairs({class, dungeons, prof, {lead}, handIns, rest}) do
+    for _, list in ipairs({class, prof, {lead}, handIns, rest}) do
         for _, b in ipairs(list) do n = n + 1 blocks[n] = b end
     end
 end
--- R.Decide, standing in a Hub of the ring under way: a Critical quest elsewhere has come due since the order was
--- planned (a level-up out on a Petal, a plan made mid-ring), so the Hub plans afresh. `known` = the quests due when it
--- was planned at a Hub.
+-- R.Decide, standing in a Hub of the ring under way: a Class trip came due since the order was planned (a level-up out
+-- on a Petal, a plan made mid-ring), so the Hub plans afresh; Completionist too (ticket 19). `known` = the Class trips
+-- due when it was planned at a Hub. A due dungeon never leaves the ring (zone-rings 31).
 function R.DueElsewhere(lock, rows, s, known)
-    -- A Class trip that came due (a level-up out on a Petal): Completionist too (ticket 19).
     for _, d in ipairs(R.ClassDue(s)) do if not (known and known['class:' .. d.chain.key]) then return true end end
-    if completionist() then return false end
-    local first, onRing = lock.plan.blocks[1], {}
-    for _, b in ipairs(lock.plan.blocks) do
-        if b.ringData == first.ringData then for q in pairs(b.quests or {}) do onRing[q] = true end end
-    end
-    for _, row in ipairs(rows) do
-        local q = row.quest
-        if type(q) == 'number' and not onRing[q] and not (known and known[q]) and type(row.destination) == 'table' and R.Due(q, s) then return true end
-    end
     return false
 end
--- R.Lock: the due Critical quests a plan made at a Hub already weighed (none when the plan was made mid-ring).
+-- R.Lock: the Class trips a plan made at a Hub already weighed (none when the plan was made mid-ring).
 function R.DueSet(rows, s)
     local due = {}
     if R.held then return due end
-    for _, row in ipairs(rows) do if type(row.quest) == 'number' and R.Due(row.quest, s) then due[row.quest] = true end end
     for _, d in ipairs(R.ClassDue(s)) do due['class:' .. d.chain.key] = true end
     return due
 end
@@ -1499,6 +1469,34 @@ function R.StepDungeon(row, inside)
         return d
     end
 end
+-- The ring the player is questing now: the Petal lock's while it is under way, else the ring of the zone they stand in.
+function R.RingNow(s)
+    local lock = currentLock()
+    if lock and not lock.done then return lock.map end
+    local pos = type(s) == 'table' and s.position
+    return type(pos) == 'table' and R.HostMap(pos.mapID) or nil
+end
+-- The dungeon whose Dungeon run the player started and is preparing (Prepare Quests, not paused), by name key; or nil.
+local function preparing()
+    local g = E.db and E.db.dungeonPrepGoal
+    return type(g) == 'table' and not g.paused and nameKey(g.name) or nil
+end
+R.Preparing = preparing
+-- The dungeon a step waits for when it is a step of that dungeon's quest series done outdoors in the zone of its
+-- entrance, off the ring under way (zone-rings 31, Q1 and Q2: Ambassador Malcin's head for An Unholy Alliance, outside
+-- Razorfen Downs in The Barrens); nil otherwise. Pickups and objectives only (hand-ins go on a Capital visit or hand-in
+-- Trip). On the ring under way it is ring work (Q8); in another zone, ordinary work. A run under way takes it along.
+function R.WaitsNearEntrance(row, s)
+    if type(row) ~= 'table' or (row.kind ~= 'accept' and row.kind ~= 'objective') or type(row.quest) ~= 'number' then return nil end
+    local dest = row.destination
+    if type(dest) ~= 'table' or not dest.mapID or not P.Critical(row.quest, s) then return nil end
+    local c = P.DungeonChains()[row.quest]
+    local d = c and c.dungeon and (P.DungeonFacts()[c.dungeon.name] or c.dungeon)
+    local entrance = d and asSpot(d.entrance)
+    if not (entrance and dest.mapID == entrance.mapID) or R.HostMap(dest.mapID) == R.RingNow(s) then return nil end
+    if preparing() == nameKey(d.name) then return nil end
+    return d
+end
 -- The dungeons the player is in (a dungeon with wings matches each wing), as a set of names, or nil.
 function R.Inside(s)
     local inside, kind = E.Call(IsInInstance)
@@ -1568,6 +1566,193 @@ local function insidePickups(out, s, here)
     end
     return rows
 end
+-- ---------------------------------------------------------------- due dungeons (zone-rings 31, ADR 0008)
+-- A dungeon is due from DUE_LEVELS below its lowest level until it is outleveled. Its quests: every one of its own the
+-- character holds ("in hand") or can take now (faction, level, earlier steps done). Never counted: quests picked up
+-- inside, quests started by a random drop (an item), paid-for and holiday quests.
+local function pickedUpInside(name, q)
+    for _, id in ipairs(R.InsidePickups()[name] or EMPTY) do if id == q then return true end end
+    return false
+end
+local function canTake(q, f, s)
+    if tonumber(f.min_level) and tonumber(f.min_level) > (tonumber(s.level) or 1) then return false end
+    local planner = ns.ForeverQuestPlanner
+    if planner and planner.Eligible then
+        local ok, yes = pcall(planner.Eligible, q, s)
+        return ok and yes and true or false
+    end
+    -- Without the planner (offline): earlier steps done.
+    for _, p in ipairs(f.prerequisites or EMPTY) do
+        if type(p.pre) == 'number' and p.pre > 0 and not p.breadcrumb and not (s.completed and s.completed[p.pre]) then return false end
+    end
+    return true
+end
+-- Where to pick a quest up: its giver's spot nearest the player by travel time, and the time; nil when GF places none.
+local function giverSpot(q, f, s)
+    local ev = ns.QuestLocationEvidence and ns.QuestLocationEvidence[q]
+    local points = ev and ev.startPoints
+    if not (type(points) == 'table' and points[1]) then
+        local st = f.starts and f.starts[1]
+        local data = ns.ForeverQuestData
+        points = st and data and data.spawns and data.spawns[tostring(st.kind) .. ':' .. tostring(st.id)] or EMPTY
+    end
+    local speed = P.RunSpeed and P.RunSpeed(s) or 7
+    local best, bestT
+    for _, pt in ipairs(points) do
+        local loc = asSpot(pt)
+        if loc and loc.mapID and loc.mapID >= 1400 and loc.mapID < 1500 then
+            local t = type(s.position) == 'table' and P.TravelSeconds(s.position, loc, speed, s.faction) or nil
+            if not best or (t and (not bestT or t < bestT)) then best, bestT = loc, t end
+        end
+    end
+    return best, bestT
+end
+local function sideOk(ref, f, s)
+    local side = type(ref) == 'table' and ref.faction
+    if side == 'Horde' or side == 'Alliance' then return side == s.faction end
+    local n = tonumber(f.side)
+    return not ((n == 1 and s.faction ~= 'Alliance') or (n == 2 and s.faction ~= 'Horde'))
+end
+-- Every due dungeon with quests for the character, in live-audit 06's dungeon order (P.SortDungeons): {name, dungeon,
+-- held = {titles}, missing = {{quest, title, loc, zone, far (another continent), minutes}}, total}.
+function R.DueDungeons(s)
+    local level = type(s) == 'table' and tonumber(s.level)
+    if not level then return {} end
+    local planner, out = ns.ForeverQuestPlanner, {}
+    local here = type(s.position) == 'table' and P.World(s.position)
+    for name, d in pairs(P.DungeonFacts()) do
+        local lo, hi = tonumber(d.lo), tonumber(d.hi)
+        if lo and level >= lo - DUE_LEVELS and not (hi and level > hi) then
+            local e = {name = name, dungeon = d, held = {}, missing = {}}
+            local seen = {}
+            for _, ref in ipairs(type(d.quests) == 'table' and d.quests or EMPTY) do
+                local q = type(ref) == 'table' and tonumber(ref.id) or tonumber(ref)
+                local f = q and questFacts(q)
+                local live = q and s.quests and s.quests[q]
+                local seasonal = q and planner and planner.seasonalQuests and planner.seasonalQuests[q]
+                if f and not seen[q] and not NEVER[q] and not seasonal and not f.repeatable and sideOk(ref, f, s)
+                    and not (s.completed and s.completed[q]) then
+                    seen[q] = true
+                    if type(live) == 'table' and (live.inLog == true or live.inLog == 1) then
+                        e.held[#e.held + 1] = f.title or ('quest ' .. q)
+                    elseif not startsWithItem(f) and not pickedUpInside(name, q) and canTake(q, f, s) then
+                        local loc, t = giverSpot(q, f, s)
+                        local w = loc and P.World(loc)
+                        e.missing[#e.missing + 1] = {quest = q, title = f.title or ('quest ' .. q), loc = loc,
+                            zone = loc and P.ZoneName(loc) or nil, far = here and w and here[1] ~= w[1] or false,
+                            minutes = t and math.max(1, math.floor(t / 60 + 0.5)) or nil}
+                    end
+                end
+            end
+            e.total = #e.held + #e.missing
+            if e.total > 0 then out[#out + 1] = e end
+        end
+    end
+    P.SortDungeons(out, s, function(e) return e.dungeon, asSpot(e.dungeon.entrance), e.name end)
+    return out
+end
+-- At the entrance (zone-rings 31, Q5 C): within ticket 16's NEAR_ENTRANCE of a due dungeon's entrance, with no run under
+-- way, its line rises to the top once. Not now puts it back under Later for this visit (R.notNow, by name), until the
+-- player has walked well away from the entrance.
+R.notNow = {}
+function R.AtEntrance(s, e)
+    local entrance = e and asSpot(e.dungeon.entrance)
+    local dist = entrance and type(s) == 'table' and type(s.position) == 'table' and yards(s.position, entrance)
+    if not dist or dist > NEAR_ENTRANCE * 3 then R.notNow[e and e.name or ''] = nil end
+    return dist ~= nil and dist <= NEAR_ENTRANCE and not preparing() and not R.notNow[e.name]
+end
+function R.NotNow(name) if name then R.notNow[name] = true end end
+
+-- ---------------------------------------------------------------- the Dungeon run (zone-rings 31, Q3, Q4, Q7)
+-- Main.lua's Prepare Quests, once its steps are built: the run leads the list in one route. First the fetch stops (its
+-- steps before the run away from the entrance's zone: givers and earlier steps, other continents included), in route
+-- order from where the player stands; then the steps in the entrance's zone (pickups, outdoor objectives); then
+-- "Run <dungeon>", its notes and the steps inside. Hand-ins after the run and everything else follow as they were.
+-- Returns the list and the number of rows in the run.
+local function routeOf(list, from, s)
+    local speed, out = P.RunSpeed and P.RunSpeed(s) or 7, {}
+    local left = {}
+    for i, r in ipairs(list) do left[i] = r end
+    while left[1] do
+        -- A quest's objectives and hand-in come after its pickup.
+        local pending = {}
+        for _, r in ipairs(left) do if r.kind == 'accept' and r.quest then pending[r.quest] = true end end
+        local bi, bt
+        for i, r in ipairs(left) do
+            if r.kind == 'accept' or not (r.quest and pending[r.quest]) then
+                local t = from and P.TravelSeconds(from, r.destination, speed, s.faction) or huge
+                if not bi or t < bt then bi, bt = i, t end
+            end
+        end
+        local r = table.remove(left, bi or 1)
+        out[#out + 1], from = r, r.destination
+    end
+    return out, from
+end
+function R.RunOrder(rows, s, name)
+    local d = P.DungeonFacts()[name]
+    local entrance = d and asSpot(d.entrance)
+    local fetch, near, run, rest = {}, {}, {}, {}
+    for _, row in ipairs(rows) do
+        local prep = type(row) == 'table' and row.dungeonPrep
+        if prep and (row.kind == 'dungeonRun' or row.kind == 'information' or row.dungeonPrepPhase == 'During') then
+            if row.kind == 'dungeonRun' then table.insert(run, 1, row) else run[#run + 1] = row end
+        elseif prep and row.dungeonPrepPhase ~= 'After' and not row.dungeonPrepDeferred and type(row.destination) == 'table' then
+            if entrance and row.destination.mapID == entrance.mapID then near[#near + 1] = row else fetch[#fetch + 1] = row end
+        else
+            rest[#rest + 1] = row
+        end
+    end
+    -- In the entrance's zone the pickups go first, so every quest is in hand for its outdoor steps.
+    local pickups, steps = {}, {}
+    for _, r in ipairs(near) do if r.kind == 'accept' then pickups[#pickups + 1] = r else steps[#steps + 1] = r end end
+    local pos = type(s) == 'table' and s.position
+    local out, at = {}, nil
+    fetch, at = routeOf(fetch, pos, s)
+    pickups, at = routeOf(pickups, at or pos, s)
+    steps = routeOf(steps, at or pos, s)
+    for _, list in ipairs({fetch, pickups, steps, run, rest}) do for _, r in ipairs(list) do out[#out + 1] = r end end
+    return out, #fetch + #near + #run
+end
+
+-- Skip on a fetch step of the run under way (Q7): "not this run": that quest drops out of the run, and the route starts
+-- at the next stop. A later Capital visit can still pick it up. True when the step was one (Main.lua's P.Skip).
+function R.SkipFromRun(row)
+    local g = E.db and E.db.dungeonPrepGoal
+    if not (type(g) == 'table' and not g.paused and type(row) == 'table' and row.dungeonPrep and type(row.quest) == 'number'
+        and row.kind == 'accept') then return false end
+    g.skipped = type(g.skipped) == 'table' and g.skipped or {}
+    g.skipped[row.quest] = true
+    return true
+end
+-- The run's steps without the quests skipped from it.
+function R.DropSkipped(rows)
+    local g = E.db and E.db.dungeonPrepGoal
+    local skipped = type(g) == 'table' and type(g.skipped) == 'table' and g.skipped
+    if not skipped then return rows end
+    local out = {}
+    for _, row in ipairs(rows) do
+        if not (type(row) == 'table' and row.dungeonPrep and skipped[row.quest]) then out[#out + 1] = row end
+    end
+    return out
+end
+
+-- Why a dungeon's quest is never one of Prepare's fetch stops: 'never' (paid-for or holiday: never planned), 'drop'
+-- (started by an item that drops), else nil. The Road to 60's dungeon line uses it too (QuestRoadmap.lua).
+function R.NotFetched(q)
+    local planner = ns.ForeverQuestPlanner
+    if NEVER[q] or planner and planner.seasonalQuests and planner.seasonalQuests[q] then return 'never' end
+    if startsWithItem(questFacts(q)) then return 'drop' end
+end
+-- "Bring the End (Undercity, other continent, about 15 min)".
+function R.MissingText(m)
+    local parts = {}
+    if m.zone then parts[#parts + 1] = m.zone end
+    if m.far then parts[#parts + 1] = 'other continent' end
+    if m.minutes then parts[#parts + 1] = format('about %d min', m.minutes) end
+    return #parts > 0 and format('%s (%s)', m.title, table.concat(parts, ', ')) or m.title
+end
+
 -- QuestPlan's P.Apply, inside a dungeon: takes that dungeon's steps out of the list (they are no part of the plan)
 -- and returns them in order, hand-ins first, then pickups, then objectives; nil outside. Adds a pickup step for each
 -- quest the dungeon gives out inside that the character can take now (R.InsidePickups).
@@ -1596,13 +1781,18 @@ function R.TakeInside(out, s)
     end)
     return taken
 end
--- The dungeon trip's first stop, ahead of time: "Plan: inside Ragefire Chasm: hand in Searching for the Lost Satchel;
--- Testing an Enemy's Strength." (the steps waiting for that run, QuestPlan's P.awaiting).
+-- The Run step of a Dungeon run (Main.lua's Prepare Quests; zone-rings 31), ahead of time: "Plan: inside Ragefire
+-- Chasm: hand in Searching for the Lost Satchel; Testing an Enemy's Strength." (the steps waiting for that run,
+-- QuestPlan's P.awaiting), and Annora on an Uldaman run (crafting plan ticket 10). Takes a block with b.dungeon, or a
+-- dungeon's name.
 function R.InsideLine(b)
-    local d = b and b.critical and b.dungeon
-    local list = d and P.awaiting and P.awaiting[d.name]
-    if not (list and list.titles[1]) then return nil end
-    return format('Plan: inside %s: %s.', d.name, table.concat(list.titles, '; '))
+    local name = type(b) == 'string' and b or b and b.critical and b.dungeon and b.dungeon.name
+    local list = name and P.awaiting and P.awaiting[name]
+    local lines = {}
+    if list and list.titles[1] then lines[#lines + 1] = format('Plan: inside %s: %s.', name, table.concat(list.titles, '; ')) end
+    local annora = name and ns.ProfessionTrips and ns.ProfessionTrips.DungeonLine(name)
+    if annora then lines[#lines + 1] = annora end
+    return lines[1] and table.concat(lines, ' ') or nil
 end
 
 -- ---------------------------------------------------------------- Completionist (live-audit 17)

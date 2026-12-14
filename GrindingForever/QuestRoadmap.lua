@@ -425,7 +425,8 @@ end
 -- Dungeons (live-audit 11, owner's Q4): a line after the stretch in which each comes due (its lowest level minus
 -- R.DUE_LEVELS, as R.Due; never once outleveled), two at once in the dungeon rule's order (P.SortDungeons). It says
 -- which of its quests are picked up on the way (the giver's Hub on a ring visited by then at the quest's level), which
--- need a trip (by town) and how many are picked up inside. The run adds no XP, gold or time: the road counts questing.
+-- Prepare Quests would fetch on the Dungeon run ("Trip to fetch", by town; zone-rings 31), and how many are picked up
+-- inside or started by a drop. No trip is counted: the run adds no XP, gold or time, the road counts questing.
 local function townOf(map, point)
     local ring = rp().Rings()[map]
     local best, bestD
@@ -454,16 +455,20 @@ local function dungeonLine(st, name, d, byId, lineAt, dueFrom)
         local id = type(ref) == 'table' and num(ref.id) or num(ref)
         local side = type(ref) == 'table' and ref.faction or nil
         local rec = id and (side == nil or side == st.sim.faction) and byId[id]
-        if rec and not st.done[id] and not seen[id] then
+        -- What Prepare Quests would fetch (zone-rings 31): never a paid-for or holiday quest; one started by a drop is
+        -- counted, never fetched.
+        local why = rec and R.NotFetched and R.NotFetched(id)
+        if rec and why ~= 'never' and not st.done[id] and not seen[id] then
             seen[id] = true
             c.quests = c.quests + 1
             if #c.ids < 6 then c.ids[#c.ids + 1] = id end
             local point, zone
-            if not R.StepDungeon({quest = id, kind = 'accept'}, true) then point = questPlace(id, rec.q) end
+            if why ~= 'drop' and not R.StepDungeon({quest = id, kind = 'accept'}, true) then point = questPlace(id, rec.q) end
             -- The giver's own map (a dungeon quest's zone is the dungeon's map), on its Host Zone's ring.
             zone = point and point.mapID
             local map = zone and R.HostMap(zone)
-            if not point then c.inside = c.inside + 1
+            if why == 'drop' then c.drops = (c.drops or 0) + 1
+            elseif not point then c.inside = c.inside + 1
             elseif R.Has(map) and (st.seenAt[map] or 0) >= rec.min then c.onWay[#c.onWay + 1] = questTitle(id)
             else
                 local town = R.Has(map) and townOf(map, point) or P.ZoneName({mapID = zone})
@@ -771,6 +776,7 @@ function P.ChapterText(c)
         for _, t in ipairs(c.trips or {}) do trips[#trips + 1] = t.town .. ': ' .. concat(t.titles, ', ') end
         if trips[1] then parts[#parts + 1] = 'Trip to fetch: ' .. concat(trips, '; ') end
         if (c.inside or 0) > 0 then parts[#parts + 1] = format('%d picked up inside', c.inside) end
+        if (c.drops or 0) > 0 then parts[#parts + 1] = format('%d started by a drop', c.drops) end
         return concat(parts, '. ')
     elseif c.kind == 'grind' then
         return format('%s no quests left for these levels: kill mobs at your level or run dungeons, about %s', levels(c), hours(c.seconds))

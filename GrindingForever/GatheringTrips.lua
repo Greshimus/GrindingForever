@@ -10,8 +10,8 @@
 -- - Route: among the herb (ore) Farm routes on the player's continent whose mobs are not above the character, the one
 --   reaching the goal soonest: skill-ups each lap from nodes still orange (one) or yellow (half), plus the ride from the
 --   Hub and back.
--- - One trip at a time, for the profession furthest behind. A bag trip, a due Critical quest's dungeon trip, a Class trip
---   and a live Holiday go ahead of it (its rows sit just before the ring's own); it never starts while a Holiday runs.
+-- - One trip at a time, for the profession furthest behind. A bag trip, a Class trip and a live Holiday go ahead of it
+--   (a due dungeon makes no trip, zone-rings 31) (its rows sit just before the ring's own); it never starts while a Holiday runs.
 -- - Skinning gets no trip (skinning what the ring's kills give keeps it in step with the level).
 -- Crafting needs (farm routes ticket 14; owner's readback 2026-12-07): a recipe the player ticked to track themself
 -- (never one GF tracks for its own crafting steps) whose supplies are short in the bags calls a trip too, for any

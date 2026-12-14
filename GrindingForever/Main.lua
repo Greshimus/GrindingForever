@@ -7483,14 +7483,18 @@ function N.LayoutStepRows(visible,start)
     local prep=ns.DungeonPrep
     local dungeonRun=step.kind=='dungeonRun'
     local preparing=dungeonRun and step.dungeonPrep and prep and prep.active~=nil and not (ns.FarmingPlanner and ns.FarmingPlanner.route)
-    r.done.label:SetText(step.specChoice and 'Pick' or 'Done') -- a specialization choice (ProfessionTrips.lua)
-    r.skip.label:SetText(preparing and 'Stop Dungeon Prep' or dungeonRun and 'Stop Directions' or 'Skip')
-      local showDone=manual and not dungeonRun
+    -- A due dungeon's line: Prepare Quests and Dungeon details (Not now at the entrance); every other step of a Dungeon
+    -- run under way: Stop Dungeon Prep and Skip ("not this run" on a fetch step). Zone-rings 31.
+    local due=step.dueDungeon~=nil
+    local runStep=not dungeonRun and step.dungeonPrep and prep and prep.active~=nil and not (ns.FarmingPlanner and ns.FarmingPlanner.route)
+    r.done.label:SetText(due and 'Prepare Quests' or runStep and 'Stop Dungeon Prep' or step.specChoice and 'Pick' or 'Done') -- a specialization choice (ProfessionTrips.lua)
+    r.skip.label:SetText(due and (step.dueAtEntrance and 'Not now' or 'Dungeon details') or preparing and 'Stop Dungeon Prep' or dungeonRun and 'Stop Directions' or 'Skip')
+      local showDone=manual and not dungeonRun or due or runStep
       r.done:SetShown(showDone);r.skip:Show()
      if farm and r.inlineFarm then r.inlineFarm:Show()end
      if search and r.inlineSearch then r.inlineSearch:Show()end
-      actionWidths[1]=showDone and 78 or 0
-     actionWidths[2]=dungeonRun and 180 or 78
+      actionWidths[1]=showDone and (due and 140 or runStep and 150 or 78) or 0
+     actionWidths[2]=dungeonRun and 180 or due and 140 or 78
       actionWidths[3]=farm and 120 or 0
       actionWidths[4]=search and 100 or 0
      centerStepControls(row,by,width-20,30,8,r.stepActionButtons or {r.done,r.skip},actionWidths,15)
@@ -14367,12 +14371,15 @@ function prep.BuildGuideRows(normal,instance)
    end
   end
  end
- if next(plan.runPending) and not inside(instance) and plan.phase=='During' then
+ -- The run ends at the entrance from the start, after the fetch and the entrance zone's steps (zone-rings 31).
+ if not inside(instance) and (plan.phase=='During' or plan.phase=='Before' and (next(plan.runPending) or next(plan.frontier))) then
+  -- The steps waiting inside and Annora on an Uldaman run, named ahead (ticket 16; zone-rings 31).
+  local inner=ns.RingPlan and ns.RingPlan.InsideLine(instance.name)
   local names={};for id in pairs(plan.runPending)do
    local ref=plan.references[id];names[#names+1]=(D.quests[id] and D.quests[id].title or ref and ref.name or ('Quest '..id))
   end;table.sort(names)
   rows[#rows+1]={id='gf-dungeon-run:'..key(instance.name),kind='dungeonRun',category='Dungeons',
-   title='Run '..instance.name,body='During the dungeon: '..table.concat(names,'; ')..'.',destination=entrance,
+   title='Run '..instance.name,body=(names[1] and ('During the dungeon: '..table.concat(names,'; ')..'.') or 'Run the dungeon with every quest in hand.')..(inner and (' '..inner) or ''),destination=entrance,
    dungeonPrep=true,dungeonPrepPhase='During',priority=1130}
  end
  if plan.phase=='Unavailable' or #rows==0 or plan.phase=='Before' and not next(plan.frontier) and not next(plan.runPending)then
@@ -14382,25 +14389,67 @@ function prep.BuildGuideRows(normal,instance)
   if #reasons>0 then rows[#rows+1]={id='gf-dungeon-goal:waiting',kind='information',category='Dungeons',
    title='Preparing '..instance.name,body=table.concat(reasons,'\n'),dungeonPrep=true,dungeonPrepPhase='Before'}end
  end
- P.steps=E.Order(rows,s);P.firstPending=P.steps[1] and P.steps[1].id
+ local R=ns.RingPlan
+ if R and R.DropSkipped then rows=R.DropSkipped(rows)end -- Skip on a fetch step: "not this run" (zone-rings 31)
+ P.steps=E.Order(rows,s)
+ -- One Dungeon run leads the list (zone-rings 31): the fetch in route order, the entrance zone's steps, then the run.
+ if R and R.RunOrder and not inside(instance)then
+  local n;P.steps,n=R.RunOrder(P.steps,s,instance.name)
+  if n>0 and ns.QuestPlan and ns.QuestPlan.MarkRun then ns.QuestPlan.MarkRun(P.steps,instance.name,n)end
+ end
+ P.firstPending=P.steps[1] and P.steps[1].id
  return P.steps
 end
 local refresh=P.Refresh
 function P.Refresh(...)
  local instance,g=selected()
  if instance and not g.paused and inside(instance)then g.seenInside=true end
+ -- The run ends on leaving the dungeon (zone-rings 31): hand-ins elsewhere go on a Capital visit or hand-in Trip.
+ if instance and g.seenInside and not inside(instance)then
+  E.db.dungeonPrepGoal=nil;prep.active,prep.navigation,prep.instance=nil,nil,nil
+  if N.model and g.savedIndex then N.model.index=g.savedIndex end
+  instance,g=nil,nil
+ end
  prep.planState=nil
  local normal=refresh(...)
  if not instance or g.paused or ns.FarmingPlanner and ns.FarmingPlanner.route then prep.UpdateOffer(false);return normal end
  return prep.BuildGuideRows(normal,instance)
 end
+-- Dungeon details: the Dungeons tab, open on that dungeon (zone-rings 31).
+function prep.Details(name)
+ local J=ns.DungeonJournal
+ if not (J and J.frame)then if ns.ToggleDungeonBrowser then ns.ToggleDungeonBrowser()end
+ elseif not J.frame:IsShown()then J.frame:Show()end
+ J=ns.DungeonJournal
+ if J and J.Select then J.Select(name)end
+ return true
+end
 local skip=P.Skip
 function P.Skip(...)
- if prep.active and P.selected and P.selected.kind=='dungeonRun' and P.selected.dungeonPrep then
+ local sel=P.selected
+ -- A due dungeon's line (zone-rings 31): Dungeon details; at the entrance, Not now (back under Later this visit).
+ if sel and sel.dueDungeon then
+  if sel.dueAtEntrance then
+   if ns.RingPlan then ns.RingPlan.NotNow(sel.dueDungeon)end
+   resync();return true
+  end
+  return prep.Details(sel.dueDungeon)
+ end
+ if prep.active and sel and sel.kind=='dungeonRun' and sel.dungeonPrep then
   prep.dismissed.run[key(prep.active.name)]=true
   return prep.Stop()
  end
+ -- Skip on a fetch step of the run: "not this run" (zone-rings 31, Q7).
+ if prep.active and ns.RingPlan and ns.RingPlan.SkipFromRun(sel and sel.routeGroup and sel.routeGroup.activeRow or sel)then resync();return true end
  return skip(...)
+end
+-- Prepare Quests on a due dungeon's line; Stop Dungeon Prep on every other step of the run (zone-rings 31).
+local done=P.Done
+function P.Done(...)
+ local sel=P.selected
+ if sel and sel.dueDungeon then return prep.Start(sel.dueDungeon)end
+ if prep.active and sel and sel.dungeonPrep and sel.kind~='dungeonRun' then return prep.Stop()end
+ return done(...)
 end
 local tick=N.Tick
 function N.Tick(...)

@@ -1946,9 +1946,12 @@ function P.Build(rows, s, pace, bags)
     local committed = committedTrip(byZone)
     -- Standing in a Capital or a zone with no Hub of its own counts as the ring that carries it (zone-rings 27).
     local homeMap = committed or here and ns.RingPlan and ns.RingPlan.HostMap(here) or here
-    -- Critical quests elsewhere whose dungeon is near: a trip of their own, with the errands in their town (RingPlan.lua,
-    -- ticket zone-rings 08).
-    if ns.RingPlan then blocks = ns.RingPlan.Critical(blocks, s, newBlock, addStop, homeMap) end
+    -- Class trips (RingPlan.lua, ticket zone-rings 19). No trip is ever made of Critical quests alone (zone-rings 31):
+    -- their pickups and objectives go under Later and wait for their ring, a trip that goes there anyway, or the run.
+    if ns.RingPlan then
+        blocks = ns.RingPlan.Critical(blocks, s, newBlock, addStop, homeMap)
+        blocks = ns.RingPlan.NoCriticalTrips(blocks, s, tail, homeMap, newBlock, addStop)
+    end
     for _, b in ipairs(blocks) do
         routeBlock(b, start, speed, faction, P.firstRow)
         -- A Holiday starting at a Hub: the ring's walk from here is the Return point (holiday rings ticket 06).
@@ -2207,6 +2210,15 @@ local function markTrips(out, plan, afterRows)
         quests = blocks[1].quests, minutes = blocks[1].minutes}) or tripLine('Now', blocks[1])
     P.trips = {gen = tripGen, now, tripLine('Then', blocks[2]), laterLine(blocks)}
 end
+-- A Dungeon run under way (zone-rings 31; Main.lua's Prepare Quests): its first `n` rows are "Now: Razorfen Downs run ·
+-- 5 stops", everything after them Later.
+function P.MarkRun(rows, name, n)
+    tripGen = tripGen + 1
+    for i, row in ipairs(rows) do
+        if type(row) == 'table' then row._trip, row._tripGen = i <= n and 1 or 3, tripGen end
+    end
+    P.trips = {gen = tripGen, format('Now: %s run · %d %s', name, n, n == 1 and 'stop' or 'stops'), 'Then', 'Later'}
+end
 -- The group of each step shown (1 Now, 2 Then, 3 Later) and the heading lines, or nil when the list isn't the plan's
 -- (the Gathering or Crafting view, a farming circuit). Steps GF builds after the plan (a group of nearby
 -- objectives, a route card) take the group of the step before them.
@@ -2236,10 +2248,13 @@ local criticalLine, questTitle = S1.criticalLine, S1.title
 -- Objectives GF places out in the world, away from the entrance, stay steps. Outleveled and gray, the quest goes to
 -- Completionist as before. Hand-ins and pickups inside a dungeon wait for the run too (ticket zone-rings 16,
 -- RingPlan.lua's R.StepDungeon): they belong to the dungeon's trip, never a ring.
-function S1.awaits(row)
+function S1.awaits(row, s)
     if type(row.quest) ~= 'number' or not (row.questStep or row.groupObjectives) or row.dungeonPrep or row.dungeonPrerequisite
         or call(IsInInstance) or not ns.RingPlan then return nil end
     local d = ns.RingPlan.StepDungeon(row)
+    if d then return d end
+    -- Outdoors in the zone of its entrance, off the ring under way (zone-rings 31): waits for the Dungeon run.
+    d = ns.RingPlan.WaitsNearEntrance(row, s)
     if d then return d end
     -- A dungeon the player will run later (ticket zone-rings 23): its pickups and objectives wait for the run too.
     local later = E.db and type(E.db.dungeonLater) == 'table' and E.db.dungeonLater
@@ -2285,7 +2300,9 @@ local function sortOut(out, s, pace)
             local critical = P.Critical(q, s)
             row._critical = critical
             if critical then
-                if row._questRisk == 'gray' then row._questRisk = nil end
+                -- Never dropped as gray; and its pickup is taken as soon as the character can take it, however far off
+                -- its dungeon is (zone-rings 31, Q8: A Host of Evil at 29 on The Barrens ring): never held back as red.
+                if row._questRisk == 'gray' or row.kind == 'accept' then row._questRisk = nil end
                 setReason(row, {criticalLine(critical)})
             elseif ns.RingPlan and ns.RingPlan.ClassChainOf(q, s) then
                 -- A due Class trip's quest is never dropped as gray, nor held back as red or elite: warriors solo
@@ -2309,7 +2326,7 @@ local function sortOut(out, s, pace)
                 end
             end
         end
-        local dungeon = not drop and type(row) == 'table' and S1.awaits(row)
+        local dungeon = not drop and type(row) == 'table' and S1.awaits(row, s)
         if dungeon then
             drop = true
             local list = awaiting[dungeon.name]
@@ -2325,10 +2342,47 @@ local function sortOut(out, s, pace)
     sort(left, function(a, b) return a.title < b.title end)
     return left, awaiting
 end
--- One line per dungeon under Later: its quests waiting for the run.
-local function awaitingRows(awaiting)
-    local names, rows = {}, {}
-    for name in pairs(awaiting or EMPTY) do names[#names + 1] = name end
+-- A due dungeon (zone-rings 31, ADR 0008): one line under Later, "Razorfen Downs is due: 1 of 3 quests in hand", the
+-- quests still missing and where, with Prepare Quests and Dungeon details (Main.lua). It replaces the dungeon's
+-- "Waiting for your … run" line and names those steps. GF never moves the player for it.
+function S1.dueRow(e, list)
+    -- The quests waiting for the run are in hand too, steps of its series the dungeon's own list may not name.
+    local have = {}
+    for _, t in ipairs(e.held) do have[t] = true end
+    for _, t in ipairs(list and list.titles or EMPTY) do
+        if not have[t] then have[t] = true e.held[#e.held + 1] = t e.total = e.total + 1 end
+    end
+    local held = #e.held
+    local missing = {}
+    for _, m in ipairs(e.missing) do missing[#missing + 1] = ns.RingPlan.MissingText(m) end
+    local body = {}
+    if missing[1] then body[#body + 1] = 'Missing: ' .. concat(missing, '; ') .. '.' end
+    if list and list.titles[1] then body[#body + 1] = format('Waiting for the run: %s.', concat(list.titles, ', ')) end
+    body[#body + 1] = 'Prepare Quests when you have a group: GF fetches the missing quests on the way in.'
+    local hi = tonumber(e.dungeon.hi)
+    if hi then body[#body + 1] = format('If you outlevel it (above level %d), they move to Completionist.', hi) end
+    local quests = e.total == 1 and 'quest' or 'quests'
+    -- At the entrance with no run under way (Q5 C): on top once, with Prepare Quests and Not now.
+    local here = ns.RingPlan.AtEntrance(e._s, e)
+    return {id = 'gf-plan:due:' .. e.name, kind = 'information', category = 'Dungeons', planAwaiting = not here or nil, planDue = true,
+        questStep = false, dueDungeon = e.name, duePrepare = true, dueDetails = true, dueHeld = held, dueTotal = e.total,
+        dueMissing = missing, dueAtEntrance = here or nil,
+        title = here and format('You\'re at %s. %d of %d %s in hand', e.name, held, e.total, quests)
+            or format('%s is due: %d of %d %s in hand', e.name, held, e.total, quests),
+        body = concat(body, ' ')}
+end
+-- One line per dungeon under Later: a due dungeon's line (lowest range first), then its quests waiting for the run.
+local function awaitingRows(awaiting, s)
+    local names, rows, due = {}, {}, {}
+    for _, e in ipairs(ns.RingPlan and type(s) == 'table' and ns.RingPlan.DueDungeons(s) or EMPTY) do
+        due[e.name] = true
+        e._s = s
+        -- Prepare Quests pressed: the run leads the list, so the line has nothing left to offer.
+        local prep = ns.RingPlan.Preparing and ns.RingPlan.Preparing()
+        local key = prep and (e.name:lower():gsub('^the ', ''):gsub('[^%w]', ''))
+        if not dismissed('gf-plan:due:' .. e.name) and not (prep and key == prep) then rows[#rows + 1] = S1.dueRow(e, awaiting and awaiting[e.name]) end
+    end
+    for name in pairs(awaiting or EMPTY) do if not due[name] then names[#names + 1] = name end end
     sort(names)
     for _, name in ipairs(names) do
         local list = awaiting[name]
@@ -2781,11 +2835,16 @@ function P.Apply(out, s)
         for k, row in ipairs(after) do table.insert(out, pos + k - 1, row) end
     end
     -- A dungeon's own quests waiting for the run: one line each, under Later.
-    for _, row in ipairs(S1.awaitingRows(P.awaiting)) do out[#out + 1] = row end
+    local onTop = {}
+    for _, row in ipairs(S1.awaitingRows(P.awaiting, s)) do
+        if row.dueAtEntrance then onTop[#onTop + 1] = row else out[#out + 1] = row end
+    end
     -- A Gathering trip under way: its rows just before the ring's own (GatheringTrips.lua, farm routes ticket 13).
     if ns.GatheringTrips then ns.GatheringTrips.Insert(out, plan, s, at) end
     -- A faraway trainer's Profession trip (ahead of a Gathering trip) and the specialization choices (ticket 10).
     if ns.ProfessionTrips then ns.ProfessionTrips.Insert(out, plan, s, at) end
+    -- A due dungeon's line at its entrance goes on top (zone-rings 31, Q5 C).
+    for i, row in ipairs(onTop) do table.insert(out, i, row) end
     P.StartingStep(s, out)
     markTrips(out, plan, after)
     -- Every plan step names its destination (a step added later without one would break the guide arrow's text).
