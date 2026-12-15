@@ -484,6 +484,18 @@ local function judgedWeights(class, spec, form)
     return specWeights(class, spec)
 end
 
+-- The weights of the spec the talents show, never the "/gfp role" choice (farm routes ticket 23, owner: "I want GF to
+-- determine spec"): weights, the spec's name ("Fire", "Feral", "Feral bear" for bear talents; nil before any talent
+-- points) and whether talents decided it (false: the leveling fallback gear uses).
+function V.TalentWeights()
+    local _, class = call(UnitClass, 'player')
+    class = str(class) or 'WARRIOR'
+    local role, _, spec, form, talented = detectRole(class, Spec.active())
+    local weights = judgedWeights(class, spec, form)
+        or (role == 'leveling' and levelingWeights(class)) or WEIGHTS[role] or WEIGHTS.strength
+    return weights, spec and (spec .. (form == 'bear' and ' bear' or '')) or nil, talented == true
+end
+
 local function context(s)
     local _, class = call(UnitClass, 'player')
     class = str(class) or (s and s.class and tostring(s.class):upper()) or 'WARRIOR'

@@ -10848,6 +10848,23 @@ function R.Open()
   B.fishMapWidth=140
   B.fishMap=N.WoodButton(fishCard,"Show on world map",B.fishMapWidth,function()if ns.FishingMap then ns.FishingMap.ShowAll()end end)
   B.fishMap.gfFarmRole="showFishingMap"
+  -- Stat fish card (farm routes ticket 23): up to 3 fish whose food suits the spec; a row click picks that fish.
+  local statCard=farmCream(f,"statFishCard");statCard:Hide()
+  local statTitle=text(statCard,13);statTitle:SetJustifyH("LEFT");statTitle:SetWordWrap(true)
+  local statBody=text(statCard,12);statBody:SetJustifyH("LEFT");statBody:SetWordWrap(true)
+  B.statCard,B.statTitle,B.statBody,B.statRows=statCard,statTitle,statBody,{}
+  for i=1,3 do
+   local row=CreateFrame("Button",nil,statCard);row.gfFarmRole="statFishRow";row:Hide()
+   row.label=text(row,12);row.label:SetJustifyH("LEFT");row.label:SetWordWrap(true);row.label:SetAllPoints()
+   local glow=row:CreateTexture(nil,"HIGHLIGHT");glow:SetAllPoints();ns.UIStyle.Fill(glow,"raised",1,1,1,.25)
+   row:SetScript("OnClick",function(self)
+    local m=self.fish and R.byID and R.byID[self.fish]
+    if m and not K.selected[m.id]then hideTip();R.ToggleMaterial(m)end
+   end)
+   row:SetScript("OnEnter",function(self)if self.fish then tooltip(self,"Pick this fish","Its waters show on the world map.")end end)
+   row:SetScript("OnLeave",hideTip)
+   B.statRows[i]=row
+  end
   -- Writs card for crafters (repeatables ticket 09): closed it shows its first line; Show lists the writs.
   local writsCard=farmCream(f,"writsCard");writsCard:Hide()
   local writsTitle=text(writsCard,13);writsTitle:SetJustifyH("LEFT");writsTitle:SetWordWrap(true)
@@ -10873,6 +10890,17 @@ function R.Open()
    return FS.Card(nil,skill,p,nil,rank)
   end
   function B.FishText(card)return card.title.."\n"..table.concat(card.lines,"\n")end
+  -- The Stat fish card, worked out at most every 2 seconds or when a food's tooltip arrives; none with a fish picked.
+  function B.StatFishCard()
+   local SF,FS=ns.StatFish,ns.FishingSpots;if not(SF and FS)then return nil end
+   for _,m in ipairs(B.selected)do if FS.Gives(m.id)then return nil end end
+   local now=read(GetTime)or 0
+   if B.statAt and now-B.statAt<2 and B.statEpoch==SF.epoch then return B.statShown end
+   local ok,card=pcall(SF.Card)
+   B.statAt,B.statEpoch,B.statShown=now,SF.epoch,ok and type(card)=='table'and card or nil
+   return B.statShown
+  end
+  if ns.StatFish then ns.StatFish.OnChange=function()if f:IsShown()then R.Fill()end end end
   B.limitLabel=text(selection,10,"Max 4 materials per route");ns.UIStyle.Text(B.limitLabel,"mutedInk",.43,.34,.22);B.limitLabel:Hide()
   B.routeSummary=text(popup,13);B.routeSummary:SetWordWrap(true);B.routeSummary:SetJustifyH("LEFT")
   B.routeStatus=text(popup,13);B.routeStatus:SetWordWrap(true);B.routeStatus:SetJustifyH("LEFT")
@@ -11456,6 +11484,26 @@ function R.Open()
    local fish=B.FishHere();B.fishShown=fish
    if fish then contentTop=placeCard(fishCard,fishTitle,fishBody,B.fishPin,fish.title,table.concat(fish.lines,"\n"),contentTop,B.fishMap)
    else fishCard:Hide()end
+   local stat=B.StatFishCard()
+   if stat then
+    local pad,inner=8*unit,footerWidth-16*unit
+    setFarmFont(statTitle,13,12,unit,B.fontExpansion);setFarmFont(statBody,12,11,unit,B.fontExpansion)
+    statTitle:SetWidth(inner);statTitle:SetText(stat.title)
+    local y=pad;local titleHeight=math.max(20*unit,statTitle:GetStringHeight()+3*unit)
+    farmPlace(statTitle,statCard,pad,y,inner,titleHeight);y=y+titleHeight+2*unit
+    for i,row in ipairs(B.statRows)do
+     local data=stat.rows[i]
+     if data then
+      setFarmFont(row.label,12,11,unit,B.fontExpansion);row.label:SetWidth(inner);row.label:SetText(data.text)
+      local rowHeight=row.label:GetStringHeight()+4*unit
+      row.fish=data.fish;farmPlace(row,statCard,pad,y,inner,rowHeight);row:Show();y=y+rowHeight+2*unit
+     else row.fish=nil;row:Hide()end
+    end
+    statBody:SetWidth(inner);statBody:SetText(table.concat(stat.lines,"\n"))
+    local bodyHeight=statBody:GetStringHeight()+3*unit
+    farmPlace(statBody,statCard,pad,y+2*unit,inner,bodyHeight);y=y+2*unit+bodyHeight+pad
+    farmPlace(statCard,f,inset,contentTop,footerWidth,y);statCard:Show();contentTop=contentTop+y+8*unit
+   else statCard:Hide()end
    local writs=B.WritsCard()
    if writs then
     B.writsToggle.label:SetText(B.writsOpen and"Hide"or"Show")

@@ -296,6 +296,53 @@ function FS.Gives(item)
     return false
 end
 
+-- ---------------------------------------------------------------- for the Stat fish card (farm routes ticket 23)
+
+-- The nearest water on the player's continent where a fish bites at the player's Fishing skill (with boosts):
+-- {zone_id, zone, place, yards, seasonal}; else the easiest such water on the other continent, with elsewhere = true and
+-- no yards. Nil when it bites nowhere at that skill, or the player has no place on the world map.
+-- The card asks for several fish at once: the last place's water list is kept (same place to 1/200 of the map).
+local near = {}
+function FS.NearestBite(item, skill, position, world)
+    if not data() or type(skill) ~= "number" then return nil end
+    world = world or FS.DefaultWorld()
+    local here = worldOf(position, world)
+    if not here then return nil end
+    local key = concat({ position.mapID, floor(position.x * 200), floor(position.y * 200), tostring(world) }, ":")
+    if near.key ~= key then near = { key = key, waters = watersNear(here, world) } end
+    for _, water in ipairs(near.waters) do
+        local chance, seasonal = fishIn(water.place, item)
+        if chance and water.place.catch_from <= skill then
+            return { zone_id = water.zone_id, zone = water.zone, place = water.place.name, yards = water.yards,
+                seasonal = seasonal or false }
+        end
+    end
+    local best
+    for zoneID, zone in pairs(data().zones) do
+        for _, place in ipairs(zone.places or {}) do
+            local chance, seasonal = fishIn(place, item)
+            if chance and place.catch_from <= skill and (not best or place.catch_from < best.catch_from
+                or place.catch_from == best.catch_from and zoneID < best.zone_id) then
+                best = { zone_id = zoneID, zone = zone.name, place = place.name, catch_from = place.catch_from,
+                    seasonal = seasonal or false, elsewhere = true }
+            end
+        end
+    end
+    return best
+end
+
+-- The lowest Fishing skill at which a fish bites in any water, or nil when no water gives it.
+function FS.EasiestBite(item)
+    local d, low = data(), nil
+    if not d then return nil end
+    for _, zone in pairs(d.zones) do
+        for _, place in ipairs(zone.places or {}) do
+            if fishIn(place, item) and (not low or place.catch_from < low) then low = place.catch_from end
+        end
+    end
+    return low
+end
+
 -- ---------------------------------------------------------------- for the world map (farm routes ticket 22)
 
 -- Every water with its zone and its mark: the shore spot nearest the middle of its spots, so a mark always stands on

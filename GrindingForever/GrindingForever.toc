@@ -122,4 +122,5 @@ TurnInErrands.lua
 QuestRoadmap.lua
 QuestMap.lua
 FishingMap.lua
+StatFish.lua
 Options.lua
