@@ -1637,6 +1637,10 @@ local WRITTEN_SETS = {
     {kind = 'copies', 96638, 96652, 96656, 96659},
 }
 local writtenKind = {}
+-- Appends to `out` each quest of `list` not yet in `seen`.
+local function appendNew(out, seen, list)
+    for _, m in ipairs(list) do if not seen[m] then seen[m] = true; out[#out + 1] = m end end
+end
 local setMemo
 local function blocked(q) local f = questFacts(q) return f and f.eligibility and f.eligibility.blockedQuests or EMPTY end
 local function blocks(a, b)
@@ -1647,9 +1651,10 @@ end
 -- other off, each way.
 local function allSets()
     if setMemo then return setMemo end
-    setMemo = {}
     local data = ns.ForeverQuestData
-    for q in pairs(data and data.quests or EMPTY) do
+    if not data then return EMPTY end   -- not loaded yet: nothing kept, so a later call finds the sets
+    setMemo = {}
+    for q in pairs(data.quests or EMPTY) do
         if type(q) == 'number' and not setMemo[q] and blocked(q)[1] then
             local set, stack, seen = {}, {q}, {[q] = true}
             while stack[1] do
@@ -1669,10 +1674,8 @@ local function allSets()
     -- written ones, in their order).
     for _, w in ipairs(WRITTEN_SETS) do
         local set, seen = {}, {}
-        for _, q in ipairs(w) do if not seen[q] then seen[q] = true; set[#set + 1] = q end end
-        for _, q in ipairs(w) do
-            for _, m in ipairs(setMemo[q] or EMPTY) do if not seen[m] then seen[m] = true; set[#set + 1] = m end end
-        end
+        appendNew(set, seen, w)
+        for _, q in ipairs(w) do appendNew(set, seen, setMemo[q] or EMPTY) end
         for _, m in ipairs(set) do setMemo[m] = set end
         writtenKind[set] = w.kind
     end
@@ -1738,8 +1741,9 @@ function R.SetKind(set)
     local memo = kindMemo[all] or {}
     kindMemo[all] = memo
     if memo[set] then return memo[set] end
-    local versions, kind = versionsOf(set), writtenKind[set] or 'copies'
-    if versions[2] and not writtenKind[set] then
+    if writtenKind[set] then memo[set] = writtenKind[set] return memo[set] end
+    local versions, kind = versionsOf(set), 'copies'
+    if versions[2] then
         local bodley, skill, sameSkill, common = true, nil, true, nil
         local reqs = ns.ForeverQuestData and ns.ForeverQuestData.professionRequirements or EMPTY
         for i, q in ipairs(versions) do
@@ -1775,15 +1779,14 @@ end
 -- The quests whose being held or done shuts a quest off: the other versions of its set, and every quest its own data
 -- lists (eligibility.blockedQuests), whether or not that one shuts it off in return (zone-rings 33: one-way shut-offs
 -- such as The New Horde by Cutting Teeth). Quests of the other faction are never held, so they never shut anything off.
-local byMemo = {}
+local shutOffByMemo = {}
 function R.ShutOffBy(q)
-    if type(q) ~= 'number' then return EMPTY end
-    if byMemo[q] then return byMemo[q] end
+    if type(q) ~= 'number' or not ns.ForeverQuestData then return EMPTY end
+    if shutOffByMemo[q] then return shutOffByMemo[q] end
     local out, seen = {}, {[q] = true}
-    local function add(m) if not seen[m] then seen[m] = true; out[#out + 1] = m end end
-    for _, m in ipairs(R.ShutOffSet(q) or EMPTY) do add(m) end
-    for _, m in ipairs(blocked(q)) do add(m) end
-    byMemo[q] = out
+    appendNew(out, seen, R.ShutOffSet(q) or EMPTY)
+    appendNew(out, seen, blocked(q))
+    shutOffByMemo[q] = out
     return out
 end
 -- Shut off for good: a quest that shuts it off is held or done, and this one isn't in the log (Main.lua's Q.Eligible
@@ -1798,11 +1801,13 @@ end
 -- (Winterspring)"). Versions with titles of their own by their title and where they start (zone-rings 32, Q3): the
 -- giver's Hub, the one on the ring the player is on first ("Tribal Leatherworking (Thalanaar)"); a dungeon summon by
 -- its dungeon. Either way, with no place of the first kind, the other.
+-- The Hub on the ring `here` that picks the quest up, or nil.
+local function hubHere(q, here)
+    for _, p in ipairs(pickupsOf(q)) do if p[1] == here then return p[2] end end
+end
 local function startHub(q, here)
-    local hubs = pickupsOf(q)
-    local best = hubs[1]
-    for _, p in ipairs(hubs) do if p[1] == here then best = p break end end
-    return best and best[2]
+    local first = pickupsOf(q)[1]
+    return hubHere(q, here) or first and first[2]
 end
 local function versionPlace(q, byTitle, here)
     local joined = R.JoinedDungeons(q)
@@ -1825,15 +1830,11 @@ end
 -- Versions with titles of their own name each title once: copies of one title (the Engineering school's intros, from
 -- several trainers) by the one that starts on the ring the player is on, else the first.
 local function onePerTitle(versions, here)
-    local function startsHere(q)
-        for _, p in ipairs(pickupsOf(q)) do if p[1] == here then return true end end
-        return false
-    end
     local out, at = {}, {}
     for _, q in ipairs(versions) do
         local t = titleOf(q)
         if not at[t] then out[#out + 1] = q; at[t] = #out
-        elseif startsHere(q) and not startsHere(out[at[t]]) then out[at[t]] = q end
+        elseif hubHere(q, here) and not hubHere(out[at[t]], here) then out[at[t]] = q end
     end
     return out
 end
