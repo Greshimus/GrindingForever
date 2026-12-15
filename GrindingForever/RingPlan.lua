@@ -519,7 +519,6 @@ local function onlyPicks(b)
     end
     return any
 end
-R.OnlyPicks = onlyPicks
 function R.Current(blocks, s)
     local function find(map)
         if not map then return nil end
@@ -1615,11 +1614,12 @@ local function insidePickups(out, s, here)
 end
 -- ---------------------------------------------------------------- quests that shut each other off (zone-rings 30, 32)
 -- A set: quests where each one shuts off every other (the data's eligibility.blockedQuests, read both ways; QuestieDB
--- Forever), found from the data for both factions, nothing listed by hand. Two kinds (ADR 0006, GLOSSARY Pick-one quest):
+-- Forever), found from the data for both factions. The one name written in is Bodley's (BODLEY): his four sets share
+-- one title each yet are a real choice, as zone-rings 30 built them. Two kinds (ADR 0006, GLOSSARY Pick-one quest):
 -- * A real choice (a Pick-one quest): the versions have different titles and all start on one ring, or all need the
---   same profession (the Leatherworking specialties); and Bodley's four sets (one title each, zone-rings 30). The player
---   picks, as with Writs: GF never picks. Before one is held, one "Pick one: Escape Through Force (Darkshore), Escape
---   Through Stealth (Darkshore)" row at the first giver on the ring they are on; no Trip just to choose.
+--   same profession (the Leatherworking specialties); and Bodley's four sets. The player picks, as with Writs: GF never
+--   picks. Before one is held, one "Pick one: Escape Through Force (Grove of the Ancients), Escape Through Stealth
+--   (Grove of the Ancients)" row at the first giver on the ring they are on; no Trip just to choose.
 -- * Copies (the same quest offered in several places, doubles from one giver, other ways into one chain): no row of
 --   their own; each copy stays on its own ring, one pickup per giver, until any copy is taken.
 -- For both, once any version is held or done GF plans only that one, and the others are gone for good: from the step
@@ -1699,6 +1699,13 @@ local function versionsOf(set)
     for _, q in ipairs(set) do if sideAllows(q, faction) then out[#out + 1] = q end end
     return out
 end
+local function titleOf(q) local f = questFacts(q) return f and f.title or ('quest ' .. q) end
+-- Whether the versions have two titles or more (Escape Through Force / Stealth), not one (Camping 101, Bodley's).
+local function manyTitles(versions)
+    local first = versions[1] and titleOf(versions[1])
+    for _, q in ipairs(versions) do if titleOf(q) ~= first then return true end end
+    return false
+end
 -- 'choice' (a real choice, a Pick-one set) or 'copies', for the player's faction (its rings decide "one ring").
 local kindMemo = setmetatable({}, {__mode = 'k'})
 function R.SetKind(set)
@@ -1709,11 +1716,10 @@ function R.SetKind(set)
     if memo[set] then return memo[set] end
     local versions, kind = versionsOf(set), 'copies'
     if versions[2] then
-        local bodley, titles, skill, sameSkill, common = true, {}, nil, true, nil
+        local bodley, skill, sameSkill, common = true, nil, true, nil
         local reqs = ns.ForeverQuestData and ns.ForeverQuestData.professionRequirements or EMPTY
         for i, q in ipairs(versions) do
             bodley = bodley and giverOf(q) == BODLEY
-            titles[(questFacts(q) or EMPTY).title or q] = true
             local req = reqs[q]
             if i == 1 then skill = req and req[1] end
             sameSkill = sameSkill and req ~= nil and req[1] == skill
@@ -1721,8 +1727,7 @@ function R.SetKind(set)
             for _, p in ipairs(pickupsOf(q)) do if i == 1 or common[p[1]] then maps[p[1]] = true end end
             common = maps
         end
-        local manyTitles = next(titles, next(titles)) ~= nil
-        if bodley or manyTitles and (next(common) ~= nil or sameSkill) then kind = 'choice' end
+        if bodley or manyTitles(versions) and (next(common) ~= nil or sameSkill) then kind = 'choice' end
     end
     memo[set] = kind
     return kind
@@ -1738,7 +1743,7 @@ local function takenBy(s, q)
     return l ~= nil and (l.rewarded == true or l.rewarded == 1)
 end
 -- The version of a set the player holds or has done (the one GF plans), or nil.
-function R.Taken(set, s)
+local function taken(set, s)
     if type(set) ~= 'table' or type(s) ~= 'table' then return nil end
     for _, m in ipairs(set) do if inLog(s, m) then return m end end
     for _, m in ipairs(set) do if takenBy(s, m) then return m end end
@@ -1756,7 +1761,6 @@ end
 -- (Winterspring)"). Versions with titles of their own by their title and where they start (zone-rings 32, Q3): the
 -- giver's Hub, the one on the ring the player is on first ("Tribal Leatherworking (Thalanaar)"); a dungeon summon by
 -- its dungeon. Either way, with no place of the first kind, the other.
-local function titleOf(q) local f = questFacts(q) return f and f.title or ('quest ' .. q) end
 local function startHub(q, here)
     local hubs = pickupsOf(q)
     local best = hubs[1]
@@ -1782,10 +1786,9 @@ local function versionPlace(q, byTitle, here)
     return zone and format('%s (%s)', what, zone) or what
 end
 function R.PickOneText(set, here)
-    local places, versions, titles = {}, versionsOf(set), {}
+    local places, versions = {}, versionsOf(set)
     if not versions[1] then versions = set end
-    for _, q in ipairs(versions) do titles[titleOf(q)] = true end
-    local byTitle = next(titles, next(titles)) ~= nil
+    local byTitle = manyTitles(versions)
     for i, q in ipairs(versions) do places[i] = versionPlace(q, byTitle, here) end
     return 'Pick one: ' .. table.concat(places, ', ')
 end
@@ -1801,7 +1804,7 @@ function R.PickOne(out, s)
     -- The real choices' rows: the one that stands for the set.
     for _, row in ipairs(out) do
         local set = setOf(row)
-        if set and row.kind == 'accept' and R.SetKind(set) == 'choice' and not R.Taken(set, s) then
+        if set and row.kind == 'accept' and R.SetKind(set) == 'choice' and not taken(set, s) then
             local key, d = set[1], type(row.destination) == 'table' and row.destination
             local onRing = d and R.RingOf(row, d) == here
             if not chosen[key] or onRing and not chosen[key].onRing then chosen[key] = {row = row, onRing = onRing} end
@@ -1815,7 +1818,7 @@ function R.PickOne(out, s)
         local keep = true
         if set then
             local key = set[1]
-            if held[key] == nil then held[key] = R.Taken(set, s) or false end
+            if held[key] == nil then held[key] = taken(set, s) or false end
             if held[key] then
                 keep = row.quest == held[key]
             elseif R.SetKind(set) == 'choice' then
