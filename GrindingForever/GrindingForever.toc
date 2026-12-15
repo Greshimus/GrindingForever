@@ -121,4 +121,5 @@ WaysideNodes.lua
 TurnInErrands.lua
 QuestRoadmap.lua
 QuestMap.lua
+FishingMap.lua
 Options.lua

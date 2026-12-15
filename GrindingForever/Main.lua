@@ -10844,6 +10844,9 @@ function R.Open()
   B.fishCard,B.fishTitle,B.fishBody=fishCard,fishTitle,fishBody
   B.fishPin=N.WoodButton(fishCard,"Pin on map",110,function()if B.fishShown and ns.FishingSpots then ns.FishingSpots.Pin(B.fishShown)end end)
   B.fishPin.gfFarmRole="pinFishHere"
+  -- Farm routes ticket 22: opens the world map on the player's continent with every water marked, until it closes.
+  B.fishMap=N.WoodButton(fishCard,"Show on world map",140,function()if ns.FishingMap then ns.FishingMap.ShowAll()end end)
+  B.fishMap.gfFarmRole="showFishingMap"
   -- Writs card for crafters (repeatables ticket 09): closed it shows its first line; Show lists the writs.
   local writsCard=farmCream(f,"writsCard");writsCard:Hide()
   local writsTitle=text(writsCard,13);writsTitle:SetJustifyH("LEFT");writsTitle:SetWordWrap(true)
@@ -11427,16 +11430,18 @@ function R.Open()
    for i=#B.selected+1,#B.tray do B.tray[i]:Hide()end
    local contentTop=header
    -- A card above the materials: title with a button on the right, body text under it; returns the next top.
-   local function placeCard(card,title,body,button,titleText,bodyText,top)
+   local function placeCard(card,title,body,button,titleText,bodyText,top,button2)
     local pad,buttonWidth=8*unit,110*unit
+    local secondWidth=button2 and 140*unit or 0;local buttonsWidth=buttonWidth+(button2 and secondWidth+pad or 0)
     setFarmFont(title,13,12,unit,B.fontExpansion);setFarmFont(body,12,11,unit,B.fontExpansion)
-    title:SetWidth(footerWidth-3*pad-buttonWidth);title:SetText(titleText)
+    title:SetWidth(footerWidth-3*pad-buttonsWidth);title:SetText(titleText)
     body:SetWidth(footerWidth-2*pad);body:SetText(bodyText)
     local titleHeight=math.max(25*unit,title:GetStringHeight()+3*unit);local bodyHeight=body:GetStringHeight()+3*unit
     local cardHeight=pad+titleHeight+4*unit+bodyHeight+pad
     farmPlace(card,f,inset,top,footerWidth,cardHeight)
-    farmPlace(title,card,pad,pad,footerWidth-3*pad-buttonWidth,titleHeight)
+    farmPlace(title,card,pad,pad,footerWidth-3*pad-buttonsWidth,titleHeight)
     farmPlace(button,card,footerWidth-pad-buttonWidth,pad,buttonWidth,25*unit)
+    if button2 then farmPlace(button2,card,footerWidth-2*pad-buttonWidth-secondWidth,pad,secondWidth,25*unit);setFarmFont(button2.label,13,12,unit,B.fontExpansion)end
     farmPlace(body,card,pad,pad+titleHeight+4*unit,footerWidth-2*pad,bodyHeight)
     setFarmFont(button.label,13,12,unit,B.fontExpansion)
     card:Show();return top+cardHeight+8*unit
@@ -11448,7 +11453,7 @@ function R.Open()
     farmPlace(B.goldNote,f,inset,contentTop,footerWidth,noteHeight);B.goldNote:Show();contentTop=contentTop+noteHeight+6*unit
    else B.goldNote:Hide()end
    local fish=B.FishHere();B.fishShown=fish
-   if fish then contentTop=placeCard(fishCard,fishTitle,fishBody,B.fishPin,fish.title,table.concat(fish.lines,"\n"),contentTop)
+   if fish then contentTop=placeCard(fishCard,fishTitle,fishBody,B.fishPin,fish.title,table.concat(fish.lines,"\n"),contentTop,B.fishMap)
    else fishCard:Hide()end
    local writs=B.WritsCard()
    if writs then

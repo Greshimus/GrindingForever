@@ -5,8 +5,8 @@
 -- and every bite counts toward a skill-up, even one that gets away, in any water.
 -- With a fish picked: the nearest water where it bites at the player's skill, else (red) the nearest where it bites,
 -- else the easiest water on the other continent. Distances are straight lines in world yards.
--- With none: the nearest water where the player catches and fish still get away, and "outgrown" when the nearest
--- water of all no longer lets any get away.
+-- With none (farm routes ticket 22): skill-ups come from catches only, in any water, so the nearest water where nothing
+-- gets away (green: every cast counts) with the nearest where some still do (yellow: better fish) as a second line.
 -- A card names its water as a destination and never says "here": the player is usually somewhere else (farm routes
 -- ticket 21).
 local _, ns = ...
@@ -165,50 +165,84 @@ local function fishCard(item, skill, waters)
     return card
 end
 
-local function skillUpCard(skill, waters)
-    local nearest, target = waters[1], nil
+-- How a water fishes at the player's skill (farm routes ticket 22): "green" every cast catches (nothing gets away), so
+-- every cast counts toward a skill-up; "yellow" some fish get away (only catches count: slower skill-ups, better fish);
+-- "red" too hard to catch anything. Nil without a skill.
+local function colourOf(place, skill)
+    if type(skill) ~= "number" then return nil end
+    if skill < place.catch_from then return "red" end
+    return skill >= place.no_getaways_from and "green" or "yellow"
+end
+FS.Colour = colourOf
+
+-- Fishing skill-ups come from catches only, in any water, up to the 300 cap (Method's Forever fishing guide, read
+-- 2026-12-14). So the fastest skill-ups are in the nearest green water, and the nearest yellow water is named for
+-- better fish. At the cap (rank 300, without boosts) there are no skill-ups left: the card names better fish.
+local CAP = 300
+local function skillUpCard(skill, waters, rank)
+    local green, yellow, red
     for _, water in ipairs(waters) do
-        local p = water.place
-        if p.catch_from <= skill and skill < p.no_getaways_from then target = water; break end
+        local colour = colourOf(water.place, skill)
+        if colour == "green" then green = green or water elseif colour == "yellow" then yellow = yellow or water
+        else red = red or water end
+        if green and yellow and red then break end
     end
+    local nearest = waters[1]
     if not nearest then return nil end
     local lines = {}
-    local outgrown = skill >= nearest.place.no_getaways_from and nearest ~= target
-    if outgrown then
-        lines[#lines + 1] = "Outgrown: nothing gets away at " .. nearest.place.name .. " from Fishing "
-            .. nearest.place.no_getaways_from .. "."
-            .. (target and (" Next: " .. placeName(target.place, target.zone) .. ".") or "")
+    if type(rank) == "number" and rank >= CAP then
+        local water = yellow or green or nearest
+        lines[1] = "Fishing is at the top (" .. CAP .. "): no more skill-ups."
+        if water == yellow then
+            lines[2] = "Better fish there: some still get away until Fishing " .. water.place.no_getaways_from .. "."
+        elseif water == green then
+            lines[2] = "Every cast catches fish there."
+            if red then
+                lines[3] = "Better fish: " .. placeName(red.place, red.zone) .. ", from Fishing " .. red.place.catch_from
+                    .. " (lures and gear count), " .. floor(red.yards + 0.5) .. " yd."
+            end
+        else
+            lines[2] = needsLine(water.place, skill)
+        end
+        lines[#lines + 1] = fishList(water.place)
+        return cardFor(water, lines, water ~= yellow and water ~= green, water == yellow and "Better fish" or "Fishing")
     end
-    local water = target or nearest
-    if target then
-        lines[#lines + 1] = "Your Fishing catches fish there; some still get away until Fishing "
-            .. water.place.no_getaways_from .. ". Every bite counts toward a skill-up."
-    elseif skill < water.place.catch_from then
-        lines[#lines + 1] = needsLine(water.place, skill)
+    local water = green or yellow or nearest
+    if water == green then
+        lines[1] = "Every cast catches fish there, so every catch counts toward a skill-up."
+        if yellow then
+            lines[2] = "Better fish, slower skill-ups: " .. placeName(yellow.place, yellow.zone) .. ", "
+                .. floor(yellow.yards + 0.5) .. " yd."
+        end
+    elseif water == yellow then
+        lines[1] = "Your Fishing catches fish there; some still get away until Fishing " .. water.place.no_getaways_from
+            .. ", and only catches count toward a skill-up."
     else
-        lines[#lines + 1] = "You've outgrown every water GF knows on this continent; every bite still counts toward a skill-up."
+        lines[1] = needsLine(water.place, skill)
     end
     lines[#lines + 1] = fishList(water.place)
-    return cardFor(water, lines, skill < water.place.catch_from, "Fishing skill-ups")
+    return cardFor(water, lines, water ~= green and water ~= yellow, "Fishing skill-ups")
 end
 
--- The card for a picked fish (item) or, with item nil, for skill-ups; skill is Fishing with boosts. Nil when no water
--- serves it, when the player has no place on the world map, or (skill-ups) without Fishing.
+-- The card for a picked fish (item) or, with item nil, for skill-ups; skill is Fishing with boosts, rank without them
+-- (read from the game when not given: at rank 300 the skill-up card names better fish). Nil when no water serves it,
+-- when the player has no place on the world map, or (skill-ups) without Fishing.
 -- The Farming tab lays out often: the last few answers are kept for the same place (to 1/200 of the map), skill,
 -- item and world function.
 local cache, cached = {}, 0
-function FS.Card(item, skill, position, world)
+function FS.Card(item, skill, position, world, rank)
     if not data() then return nil end
     if item == nil and type(skill) ~= "number" then return nil end
     world = world or (ns.Retail and ns.Retail.Client and ns.Retail.Client.WorldPosition)
     local here = worldOf(position, world)
     if not here then return nil end
+    if item == nil and rank == nil then rank = select(2, FS.FishingSkill()) end
     local key = concat({ position.mapID, floor(position.x * 200), floor(position.y * 200), tostring(skill),
-        tostring(item), tostring(world) }, ":")
+        tostring(item), tostring(world), tostring(rank) }, ":")
     if cache[key] ~= nil then return cache[key] or nil end
     local waters = watersNear(here, world)
     local card
-    if item ~= nil then card = fishCard(item, skill, waters) else card = skillUpCard(skill, waters) end
+    if item ~= nil then card = fishCard(item, skill, waters) else card = skillUpCard(skill, waters, rank) end
     if cached >= 32 then cache, cached = {}, 0 end
     cache[key], cached = card or false, cached + 1
     return card
@@ -221,18 +255,20 @@ function FS.ForPicks(selected, skill, position, world)
     end
 end
 
--- The player's Fishing with boosts (pole, lure, gear: the game's skill modifier), or nil without Fishing.
+-- The player's Fishing with boosts (pole, lure, gear: the game's skill modifier) and without them (the rank), or nil
+-- without Fishing.
 function FS.FishingSkill()
     local count = read(GetNumSkillLines) or 0
     for i = 1, count do
         local ok, name, header, _, rank, _, modifier = pcall(GetSkillLineInfo, i)
         if ok and not header and name == "Fishing" and type(rank) == "number" then
-            return rank + (type(modifier) == "number" and modifier or 0)
+            return rank + (type(modifier) == "number" and modifier or 0), rank
         end
     end
     local planner = ns.FarmingPlanner
     local rank = planner and planner.Skill and read(planner.Skill, "Fishing")
-    return type(rank) == "number" and rank or nil
+    if type(rank) == "number" then return rank, rank end
+    return nil
 end
 
 -- Puts the game's own map pin on a card's spot and tracks it. True when the pin is set.
@@ -254,4 +290,61 @@ function FS.Gives(item)
         end
     end
     return false
+end
+
+-- ---------------------------------------------------------------- for the world map (farm routes ticket 22)
+
+-- Every water with its zone and its mark: the shore spot nearest the middle of its spots, so a mark always stands on
+-- a real shore. Worked out once.
+local waters
+function FS.Waters()
+    if waters then return waters end
+    local d = data()
+    if not d then return {} end
+    waters = {}
+    for zoneID, zone in pairs(d.zones) do
+        for _, place in ipairs(zone.places or {}) do
+            local spots, mx, my, n = place.spots or {}, 0, 0, 0
+            for i = 1, #spots - 1, 2 do mx, my, n = mx + spots[i], my + spots[i + 1], n + 1 end
+            if n > 0 then
+                mx, my = mx / n, my / n
+                local bx, by, bd
+                for i = 1, #spots - 1, 2 do
+                    local dd = (spots[i] - mx) ^ 2 + (spots[i + 1] - my) ^ 2
+                    if not bd or dd < bd then bx, by, bd = spots[i], spots[i + 1], dd end
+                end
+                waters[#waters + 1] = { zone_id = zoneID, zone = zone.name, place = place, x = bx, y = by }
+            end
+        end
+    end
+    sort(waters, function(a, b)
+        if a.zone_id ~= b.zone_id then return a.zone_id < b.zone_id end
+        return a.place.name < b.place.name
+    end)
+    return waters
+end
+
+-- A fish's share of a water's catch ("25%"), or nil when it doesn't bite there.
+function FS.Share(place, item)
+    local chance = fishIn(place, item)
+    return chance and percent(chance) or nil
+end
+FS.FishList = fishList
+FS.PlaceName = placeName
+
+-- A water's shore spot nearest the player (same continent), else its mark: where a click on the map puts the pin.
+function FS.NearestSpot(water, position, world)
+    world = world or (ns.Retail and ns.Retail.Client and ns.Retail.Client.WorldPosition)
+    local here = worldOf(position, world)
+    local spots, bx, by, bd = water.place.spots or {}, water.x, water.y, nil
+    if here then
+        for i = 1, #spots - 1, 2 do
+            local continent, x, y = read(world, water.zone_id, spots[i], spots[i + 1])
+            if continent == here.continent and finite(x) and finite(y) then
+                local dd = (x - here.x) ^ 2 + (y - here.y) ^ 2
+                if not bd or dd < bd then bx, by, bd = spots[i], spots[i + 1], dd end
+            end
+        end
+    end
+    return bx, by
 end
