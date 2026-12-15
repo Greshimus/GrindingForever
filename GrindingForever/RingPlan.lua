@@ -1625,13 +1625,26 @@ end
 -- For both, once any version is held or done GF plans only that one, and the others are gone for good: from the step
 -- list here, and from everything that asks Main.lua's Q.Eligible (R.ShutOff), the Road to 60 included. Unpicked versions
 -- of a real choice never count: the Pick-one row is no work of the Petal lock, the ring finish or the Band.
+-- Two sets go past the data (zone-rings 33, owner 2026-12-14), written in by name like Bodley's:
+-- * The Engineering school (Q4): the Gnome Engineering intros (3630, 3632, 3634, 3635, 3637) and the Goblin
+--   Engineering intros (3526, 3629, 3633, 4181) are one real choice, Gnome named first ("Pick one: Gnome
+--   Engineering (...), Goblin Engineering (...)"): a written set keeps its written order. The data has each school's
+--   intros shut each other off and only the Pledge shut off the other school; the game would let a player do both.
+-- * The Horde The Adventurer versions (Q5): 96638, 96652, 96656 and 96659 are copies of one quest. The data lists only
+--   96656 and 96659 shutting off 96652 and 96638.
+local WRITTEN_SETS = {
+    {kind = 'choice', 3630, 3632, 3634, 3635, 3637, 3526, 3629, 3633, 4181},
+    {kind = 'copies', 96638, 96652, 96656, 96659},
+}
+local writtenKind = {}
 local setMemo
 local function blocked(q) local f = questFacts(q) return f and f.eligibility and f.eligibility.blockedQuests or EMPTY end
 local function blocks(a, b)
     for _, x in ipairs(blocked(a)) do if x == b then return true end end
     return false
 end
--- Every set, once: quest -> its set (sorted IDs). Quests joined by shutting each other off, each way.
+-- Every set, once: quest -> its set (sorted IDs; a written set in its written order). Quests joined by shutting each
+-- other off, each way.
 local function allSets()
     if setMemo then return setMemo end
     setMemo = {}
@@ -1652,9 +1665,20 @@ local function allSets()
             end
         end
     end
+    -- The sets written in by name (zone-rings 33), each joined with the sets its quests already belong to (after the
+    -- written ones, in their order).
+    for _, w in ipairs(WRITTEN_SETS) do
+        local set, seen = {}, {}
+        for _, q in ipairs(w) do if not seen[q] then seen[q] = true; set[#set + 1] = q end end
+        for _, q in ipairs(w) do
+            for _, m in ipairs(setMemo[q] or EMPTY) do if not seen[m] then seen[m] = true; set[#set + 1] = m end end
+        end
+        for _, m in ipairs(set) do setMemo[m] = set end
+        writtenKind[set] = w.kind
+    end
     return setMemo
 end
--- The set a quest belongs to (sorted quest IDs, the quest among them), or nil.
+-- The set a quest belongs to (quest IDs, the quest among them), or nil.
 function R.ShutOffSet(q) return type(q) == 'number' and allSets()[q] or nil end
 local function giverOf(q)
     local f = questFacts(q)
@@ -1714,8 +1738,8 @@ function R.SetKind(set)
     local memo = kindMemo[all] or {}
     kindMemo[all] = memo
     if memo[set] then return memo[set] end
-    local versions, kind = versionsOf(set), 'copies'
-    if versions[2] then
+    local versions, kind = versionsOf(set), writtenKind[set] or 'copies'
+    if versions[2] and not writtenKind[set] then
         local bodley, skill, sameSkill, common = true, nil, true, nil
         local reqs = ns.ForeverQuestData and ns.ForeverQuestData.professionRequirements or EMPTY
         for i, q in ipairs(versions) do
@@ -1748,12 +1772,25 @@ local function taken(set, s)
     for _, m in ipairs(set) do if inLog(s, m) then return m end end
     for _, m in ipairs(set) do if takenBy(s, m) then return m end end
 end
--- Shut off for good: another version of the quest's set is held or done, and this one isn't in the log (Main.lua's
--- Q.Eligible asks; so does the Road to 60).
+-- The quests whose being held or done shuts a quest off: the other versions of its set, and every quest its own data
+-- lists (eligibility.blockedQuests), whether or not that one shuts it off in return (zone-rings 33: one-way shut-offs
+-- such as The New Horde by Cutting Teeth). Quests of the other faction are never held, so they never shut anything off.
+local byMemo = {}
+function R.ShutOffBy(q)
+    if type(q) ~= 'number' then return EMPTY end
+    if byMemo[q] then return byMemo[q] end
+    local out, seen = {}, {[q] = true}
+    local function add(m) if not seen[m] then seen[m] = true; out[#out + 1] = m end end
+    for _, m in ipairs(R.ShutOffSet(q) or EMPTY) do add(m) end
+    for _, m in ipairs(blocked(q)) do add(m) end
+    byMemo[q] = out
+    return out
+end
+-- Shut off for good: a quest that shuts it off is held or done, and this one isn't in the log (Main.lua's Q.Eligible
+-- asks; so does the Road to 60). Abandoned again, it comes back.
 function R.ShutOff(q, s)
-    local set = R.ShutOffSet(q)
-    if not set or type(s) ~= 'table' or inLog(s, q) then return false end
-    for _, m in ipairs(set) do if m ~= q and takenBy(s, m) then return true end end
+    if type(q) ~= 'number' or type(s) ~= 'table' or inLog(s, q) then return false end
+    for _, m in ipairs(R.ShutOffBy(q)) do if takenBy(s, m) then return true end end
     return false
 end
 -- One version's place. Versions of one title (Bodley's) are told apart by what they ask for, at zone-rings 30's place:
@@ -1785,10 +1822,26 @@ local function versionPlace(q, byTitle, here)
     local what = not byTitle and o and o.name or titleOf(q)
     return zone and format('%s (%s)', what, zone) or what
 end
+-- Versions with titles of their own name each title once: copies of one title (the Engineering school's intros, from
+-- several trainers) by the one that starts on the ring the player is on, else the first.
+local function onePerTitle(versions, here)
+    local function startsHere(q)
+        for _, p in ipairs(pickupsOf(q)) do if p[1] == here then return true end end
+        return false
+    end
+    local out, at = {}, {}
+    for _, q in ipairs(versions) do
+        local t = titleOf(q)
+        if not at[t] then out[#out + 1] = q; at[t] = #out
+        elseif startsHere(q) and not startsHere(out[at[t]]) then out[at[t]] = q end
+    end
+    return out
+end
 function R.PickOneText(set, here)
     local places, versions = {}, versionsOf(set)
     if not versions[1] then versions = set end
     local byTitle = manyTitles(versions)
+    if byTitle then versions = onePerTitle(versions, here) end
     for i, q in ipairs(versions) do places[i] = versionPlace(q, byTitle, here) end
     return 'Pick one: ' .. table.concat(places, ', ')
 end
@@ -1804,7 +1857,8 @@ function R.PickOne(out, s)
     -- The real choices' rows: the one that stands for the set.
     for _, row in ipairs(out) do
         local set = setOf(row)
-        if set and row.kind == 'accept' and R.SetKind(set) == 'choice' and not taken(set, s) then
+        if set and row.kind == 'accept' and R.SetKind(set) == 'choice' and not taken(set, s)
+            and not R.ShutOff(row.quest, s) then
             local key, d = set[1], type(row.destination) == 'table' and row.destination
             local onRing = d and R.RingOf(row, d) == here
             if not chosen[key] or onRing and not chosen[key].onRing then chosen[key] = {row = row, onRing = onRing} end
@@ -1815,8 +1869,9 @@ function R.PickOne(out, s)
         local row = out[i]
         out[i] = nil
         local set = setOf(row)
-        local keep = true
-        if set then
+        -- A pickup a held or done quest shuts off (one way, zone-rings 33): gone, as Main.lua's Q.Eligible has it.
+        local keep = not (row.kind == 'accept' and R.ShutOff(row.quest, s))
+        if keep and set then
             local key = set[1]
             if held[key] == nil then held[key] = taken(set, s) or false end
             if held[key] then
