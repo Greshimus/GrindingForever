@@ -312,12 +312,15 @@ local function townName(site) return site.town or (P.ZoneName and P.ZoneName(spo
 local function marks(trip)
     local d, now = db(), E.Time and E.Time() or 0
     local done, skipNow = {}, false
-    -- Skip on the trip's card defers the card itself (GroupedSteps.lua's quest-route:proftrip:<key>).
+    -- Skip on the trip's card defers the card itself (GroupedSteps.lua's quest-route:proftrip:<key>). The card is a quest
+    -- step, so in Completionist Main.lua keeps that deferral in E.CompletionistQuestDeferred instead (live-audit 24).
     for _, id in ipairs({trip.trainID, ID .. 'back', 'quest-route:proftrip:' .. trip.key}) do
         if type(d.manual) == 'table' and d.manual[id] then done[id], d.manual[id] = true, nil end
-        if type(d.deferred) == 'table' and d.deferred[id] then
-            if d.deferred[id] > now then skipNow = true end
-            d.deferred[id] = nil
+        for _, list in ipairs({d.deferred, E.CompletionistQuestDeferred}) do
+            if type(list) == 'table' and list[id] then
+                if list[id] > now then skipNow = true end
+                list[id] = nil
+            end
         end
     end
     return done, skipNow

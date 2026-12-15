@@ -695,6 +695,10 @@ end
 -- The step list's buttons on the trip's rows: Done (Main.lua's P.Done, saved as manual[id]) finishes that row; Skip
 -- (P.Skip, a short deferral) skips the whole trip. Both marks are read once and taken off again, so a later trip's
 -- rows start clean. Returns the steps marked done, and whether any was skipped.
+-- The step list shows the trip as one card (GroupedSteps.lua's quest-route:gathering:<key>), and Skip there defers the
+-- card's own id: in E.db.deferred, or in Completionist E.CompletionistQuestDeferred (the card is a quest step). That is
+-- a skip of the trip too (live-audit 24: the owner's Skip did nothing).
+local CARD_ID = 'quest-route:gathering:'
 local function marks()
     local db, now = E.db, E.Time and E.Time() or 0
     local done, skip = {}, false
@@ -704,6 +708,16 @@ local function marks()
         if type(db.deferred) == 'table' and db.deferred[id] then
             if db.deferred[id] > now then skip = true end
             db.deferred[id] = nil
+        end
+    end
+    for _, list in ipairs({db.deferred, E.CompletionistQuestDeferred}) do
+        if type(list) == 'table' then
+            local ids = {}
+            for id in pairs(list) do if type(id) == 'string' and id:sub(1, #CARD_ID) == CARD_ID then ids[#ids + 1] = id end end
+            for _, id in ipairs(ids) do
+                if type(list[id]) == 'number' and list[id] > now then skip = true end
+                list[id] = nil
+            end
         end
     end
     return done, skip
@@ -732,10 +746,24 @@ end
 -- A trip starts only at a Hub of the ring under way, as a round wraps up there (farm-routes 20, owner's decision 1):
 -- never at another ring's Hub the player passes on the way (Tarren Mill's flight path, the plan on Arathi). With no
 -- ring under way yet (after a reload), only at a Hub of the ring of the zone the player stands in (live-audit 12).
+-- Nor while a Petal is under way (live-audit 24; the Petal lock, zone-rings 26): a Hub passed mid-Petal, its own or
+-- another the player rides through, starts nothing. Under way = a Petal lock not done, or any quest of the ring's
+-- Petal the plan leads with still in the log (taken but not begun, so not locked yet; or the lock not yet re-marked
+-- this pass). Once those quests are handed in, the round has wrapped up.
+local function petalUnderWay(s, b)
+    local lock = R.CurrentLock and R.CurrentLock()
+    if lock and not lock.done then return true end
+    for q in pairs(b and b.quests or NONE) do
+        local l = s.quests and s.quests[q]
+        if type(l) == 'table' and (l.inLog == true or l.inLog == 1) then return true end
+    end
+    return false
+end
 local function canStart(s)
     if R.holiday or R.HubAt(s.position) == nil then return false end
     local here = s.position.mapID
     local b = ringUnderWay()
+    if petalUnderWay(s, b) then return false end
     -- A Capital Hub is a Hub of its Host Zone's ring (zone-rings 27).
     if b then return R.HostMap(here) == b.mapID end
     return R.Has(R.HostMap(here))
