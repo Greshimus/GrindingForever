@@ -5,7 +5,8 @@
 -- only ride along. The Capital covering the most reasons wins (a tie: the nearer to the player, by flight path, road
 -- and boat; never by the hearth); a Town on the ring under way covering every reason makes a Hub errand instead, a
 -- nearer Town off it takes the visit. Held until the
--- Petal under way is finished, unless the player presses "Go now" (Main.lua); then the stops lead in walking order
+-- Petal under way is finished, unless the player presses "Go now" (Main.lua); a visit under way moves to a place
+-- covering the same that is nearer the player (live-audit 29). Once started, the stops lead in walking order
 -- from where the player arrives, and the way back returns to the ring. Same rules for both factions, every class,
 -- levels 1-60 and both Journeys. Paid-for quests (60860/60870), holiday quests and Writs never come along.
 -- Pure planning on QuestPlan's plan; Main.lua gives the hearth (ns.HearthLive) and the "Go now" button.
@@ -522,6 +523,12 @@ local function here(spot)
     if type(spot) ~= 'table' or not spot.mapID then return nil end
     return {mapID = spot.mapID, x = spot.x, y = spot.y, name = R.HubAt(spot) or P.ZoneName(spot)}
 end
+-- Keeps the visit's place, and the way there, in what is saved.
+local function placeTo(saved, p, way)
+    saved.key, saved.kind, saved.map, saved.name, saved.ring = p.key, p.kind, p.map, p.name, p.ring
+    saved.spot, saved.how, saved.arrive = {mapID = p.spot.mapID, x = p.spot.x, y = p.spot.y}, way.text, arrival(way, p)
+    return saved
+end
 -- Starts the visit: kept in the character's settings until its stops and the way back are done.
 local function start(v, s, plan, goNow)
     E.db.capitalVisitN = (tonumber(E.db.capitalVisitN) or 0) + 1
@@ -529,9 +536,8 @@ local function start(v, s, plan, goNow)
     local way = C.Way(s, fromHere(plan, s), p.spot, p.name)
     local bags = false
     for _, r in ipairs(v.covered) do if r.kind == 'bags' then bags = true end end
-    local saved = {v = VISIT_VERSION, n = E.db.capitalVisitN, key = p.key, kind = p.kind, map = p.map, name = p.name, ring = p.ring,
-        spot = {mapID = p.spot.mapID, x = p.spot.x, y = p.spot.y}, goNow = goNow or nil, bank = bags or nil, how = way.text,
-        arrive = arrival(way, p), back = backTo(plan, goNow) or here(leaveFrom(plan, s))}
+    local saved = placeTo({v = VISIT_VERSION, n = E.db.capitalVisitN, goNow = goNow or nil, bank = bags or nil,
+        back = backTo(plan, goNow) or here(leaveFrom(plan, s))}, p, way)
     E.db.capitalVisit = saved
     return saved
 end
@@ -548,6 +554,31 @@ local function resume(saved, s)
     local covered = {}
     for _, r in ipairs(C.Reasons(s)) do if r.places[saved.key] then covered[#covered + 1] = r end end
     return {place = place, covered = covered, later = {}}
+end
+-- The visit under way moves to a nearer place covering everything it is still for (live-audit 29: on the Elder Rise
+-- beside Thunder Bluff's druid trainers, the visit started from Desolace still sent the druid to Bloodhoof Village).
+-- Nearer is measured from where the player stands (owner, live-audit 23), by flight path, road, boat and zeppelin, and
+-- must beat the place kept by QUICKER_SECONDS so the visit never flips between two places about as near. Its number,
+-- "Go now" and the way back are kept. Never once the player is in the kept place. Covered: the reasons the kept place
+-- still covers (resume). True when the visit moved.
+local function moveNearer(saved, s, plan, covered)
+    local pos = s.position
+    if type(pos) ~= 'table' or not pos.mapID or inPlace(pos, saved) or not saved.spot or not covered[1] then return false end
+    local speed, from, ring = speedOf(s), fromHere(plan, s), ringNow(plan)
+    local kept = P.TravelSeconds(from, saved.spot, speed, s.faction) or huge
+    local best, bestT
+    for key, p in pairs(covered[1].places) do
+        -- A Town on the ring under way is a Hub errand, never a visit (owner, Q3).
+        local all = key ~= saved.key and not (p.kind == 'town' and ring and p.ring == ring.mapID)
+        for i = 2, #covered do all = all and covered[i].places[key] ~= nil end
+        if all then
+            local t = P.TravelSeconds(from, p.spot, speed, s.faction) or huge
+            if t + QUICKER_SECONDS < kept and (not bestT or t < bestT or t == bestT and key < best.key) then best, bestT = p, t end
+        end
+    end
+    if not best then return false end
+    placeTo(saved, best, C.Way(s, from, best.spot, best.name))
+    return true
 end
 -- "Go now" (Main.lua): the held visit starts at once; the Petal lock stays as it is.
 function C.GoNow()
@@ -609,6 +640,7 @@ function C.Apply(out, s, plan)
     local saved = state()
     if saved then
         local v = resume(saved, s)
+        if moveNearer(saved, s, plan, v.covered) then v = resume(saved, s) end
         local rows = stops(v, s, out, saved)
         local back = backRow(saved, s)
         local arrived = saved.back and yards(s.position, saved.back) and yards(s.position, saved.back) <= ARRIVED_YARDS
