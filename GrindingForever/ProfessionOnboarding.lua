@@ -810,7 +810,9 @@ watch:SetScript('OnEvent',function(_,event)
     elseif event=='TRAINER_UPDATE' and trainerOpen then readTraining()
     elseif event=='TRAINER_CLOSED' then trainerOpen=false;liveQuote=nil
     elseif event=='PLAYER_ENTERING_WORLD' then trainerOpen=false;liveQuote=nil;quotes={};deferredTrainers={};readBooks()
-    elseif event=='UPDATE_FACTION' then quotes={};liveQuote=nil;if trainerOpen then readTraining()end
+    -- Reputation points only drop the price quotes (live-audit 25). Trainer discounts follow the standing level, and
+    -- the runtime gate plans when a level changes (RefreshGate factionMark); an open trainer window still plans.
+    elseif event=='UPDATE_FACTION' then quotes={};liveQuote=nil;if not trainerOpen then return end;readTraining()
     -- Loot that brings or takes no manual changes nothing here (perf capture, Feralheart 2026-12-06: this line set off
     -- 46 of 62 full plans while questing, nearly all on bag updates).
     elseif event=='BAG_UPDATE_DELAYED' and not readBooks() then return end

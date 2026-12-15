@@ -1172,7 +1172,9 @@ function P.RecipeOpportunities(state,sharedDistances)
   local deferred=row and E.db and E.db.deferred[row.id]
   if row and (not deferred or E.Time()>deferred) then
    rows[#rows+1]=row
-   signature[#signature+1]=row.id..':'..row.destination.mapID..(row.nearbyRecipeVendor and ':near' or '')
+   -- row.id names the recipe and the vendor to go to. Only a different vendor taking the lead plans again (live-audit
+   -- 25); the same vendor coming closer, into the 150-yard "nearby" mark too, waits for the next plan.
+   signature[#signature+1]=row.id
   end
  end
  return rows,table.concat(signature,';')
@@ -1196,7 +1198,7 @@ function E.CheckRecipeVendorPosition()
  moved.position=position
  local _,signature=P.RecipeOpportunities(moved,distances)
  P.recipeVendorMargin=gate and gate.Margin and
-  math.min(gate.Margin(distances,{E.RecipeVendorRadius,150},E.RecipeVendorRadius),gate.Margin(skipped,{900}))or nil
+  math.min(gate.Margin(distances,{E.RecipeVendorRadius},E.RecipeVendorRadius),gate.Margin(skipped,{900}))or nil
  return signature~=P.recipeVendorSignature
 end
 function P.ReadSkills()local s=E.Snapshot();P.skills=s.skills;P.character=s;return P.skills end

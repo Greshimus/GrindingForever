@@ -1,19 +1,37 @@
 -- Grinding Forever: when a game event needs the plan worked out again, and when redrawing the step list is enough.
 -- Working the plan out again takes 50-180 ms in one frame, a visible freeze. Kills, loot, money and subzones fire
 -- events constantly while questing but rarely change the plan, so those only redraw the step list (each row reads its
--- quest's progress live) unless they finish an objective or a quest, or bring the bags to low or full. During combat
--- the plan is never worked out again; the player sees the redrawn list and the plan catches up once combat ends.
+-- quest's progress live) unless they finish an objective or a quest, or bring the bags to low or full. A count going
+-- up (4/10 to 5/10) never plans, on the trip under way or not (live-audit 25). During combat the plan is never worked
+-- out again; the player sees the redrawn list and the plan catches up once combat ends.
 local _, ns = ...
 local G = {}
 ns.RefreshGate = G
 
--- Events that usually move a counter without changing the plan. Every other event the runtime watches always plans.
+-- Events that usually move a counter without changing the plan. Every other event the runtime watches always plans,
+-- except the quest giver and vendor windows below.
 G.light = {
     QUEST_LOG_UPDATE = true, UNIT_QUEST_LOG_CHANGED = true, BAG_UPDATE_DELAYED = true,
     PLAYER_MONEY = true, ZONE_CHANGED = true, UNIT_SPELLCAST_SUCCEEDED = true,
     -- Mostly weapon skill-ups in combat; profession, riding and class-skill ranks are in the signature (skillMark).
     SKILL_LINES_CHANGED = true,
+    -- Reputation points; a standing changing level is in the signature (factionMark). Every Goal standing is a
+    -- standing level, so reaching one is a level change too.
+    UPDATE_FACTION = true,
 }
+-- Quest giver and vendor windows (live-audit 25): just looking plans nothing. Closing one plans only if, while it was
+-- open, money changed or the bags changed (an item bought, sold or bought back). A quest taken plans by itself
+-- (QUEST_ACCEPTED). Quest text has no close event GF watches, so it only looks. Trainers and trade-skill windows still
+-- plan on every event: learning a recipe or skill changes the plan. The quest giver and the vendor are kept apart:
+-- "browse your goods" opens the vendor as the quest giver closes, in either order.
+-- Each event: {window, 'open' | 'close' | 'look'}.
+G.window = {
+    GOSSIP_SHOW = {'gossip', 'open'}, GOSSIP_CLOSED = {'gossip', 'close'},
+    MERCHANT_SHOW = {'merchant', 'open'}, MERCHANT_UPDATE = {'merchant', 'open'}, MERCHANT_CLOSED = {'merchant', 'close'},
+    QUEST_DETAIL = {'quest', 'look'},
+}
+-- Events that mean money or the bags changed while a window was open.
+G.windowChangeEvents = {PLAYER_MONEY = true, BAG_UPDATE_DELAYED = true}
 -- QuestPlan's LOW_BAG_SLOTS: at or under this many free spaces the plan weighs a bag trip.
 G.LOW_BAG_SLOTS = 4
 
@@ -35,20 +53,22 @@ local function questID(log, index)
     local _, _, _, header, _, _, _, id = call(GetQuestLogTitle, index)
     return not header and number(id) or nil
 end
--- One quest's part of the signature: its id, whether it is ready to hand in, and which objectives are finished. A quest
--- outside the trip under way also counts each kill or item, because questing elsewhere lets go of the trip (QuestPlan's
--- questedElsewhere). During a bag trip (started), a trip quest also marks whether each objective has anything yet: its
--- first item takes a bag space, which decides whether the hand-in frees any (QuestPlan's spacesFreed).
+-- One quest's part of the signature: its id, whether it is ready to hand in, and which objectives are finished. Kills
+-- and items are left out for every quest (live-audit 25): a count going up only redraws, and questing away from the
+-- trip (QuestPlan's questedElsewhere) is seen at the next plan. During a bag trip (started), a trip quest also marks
+-- whether each objective has anything yet: its first item takes a bag space, which decides whether the hand-in frees
+-- any (QuestPlan's spacesFreed). The second value is every count, for the performance capture's skipped-plan counter.
 local function questMark(log, id, trip, started)
-    local marks = {tostring(id), call(log.IsComplete or IsQuestComplete, id) and 'R' or '-'}
-    local counted = not (trip and trip[id])
+    local marks, counts = {tostring(id), call(log.IsComplete or IsQuestComplete, id) and 'R' or '-'}, {tostring(id)}
+    local tripQuest = trip and trip[id]
     local objectives = call(log.GetQuestObjectives, id)
     for _, o in ipairs(type(objectives) == 'table' and objectives or {}) do
         marks[#marks + 1] = type(o) == 'table' and o.finished and '1' or '0'
-        if counted and type(o) == 'table' then marks[#marks + 1] = tostring(number(o.numFulfilled) or 0) .. ';'
-        elseif started and type(o) == 'table' then marks[#marks + 1] = (number(o.numFulfilled) or 0) > 0 and '+' or '.' end
+        local have = type(o) == 'table' and number(o.numFulfilled) or 0
+        counts[#counts + 1] = tostring(have)
+        if started and tripQuest then marks[#marks + 1] = have > 0 and '+' or '.' end
     end
-    return concat(marks)
+    return concat(marks), concat(counts, ';')
 end
 local function bagMark()
     local numFree = C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
@@ -89,33 +109,76 @@ local function skillMark()
     return concat(marks, ';')
 end
 
+-- Standing levels (Neutral, Friendly, Honored...) last seen, by faction. The reputation list leaves out the factions
+-- under a collapsed header, so a faction keeps its last seen level while hidden, and only a level that differs from it
+-- counts. A faction seen for the first time is not a change. standingChanges counts the level changes seen since
+-- loading. Reading the mark records what it saw, so only the runtime's one G.Signature call per batch may read it.
+local standings, standingChanges = {}, 0
+local function factionMark()
+    for i = 1, min(number(call(GetNumFactions)) or 0, 300) do
+        local name, _, standing, _, _, _, _, _, header, _, hasRep, _, _, id = call(GetFactionInfo, i)
+        standing = number(standing)
+        local key = number(id) or (type(name) == 'string' and name)
+        if key and standing and (not header or hasRep) then
+            if standings[key] and standings[key] ~= standing then standingChanges = standingChanges + 1 end
+            standings[key] = standing
+        end
+    end
+    return 'rep' .. standingChanges
+end
+
 -- What a light event can change in the plan, as one string: quests in the log, their finished objectives, bag state,
--- skill ranks other than weapons.
--- trip is the quest set of the trip under way ({[questID] = true}); without one, every count matters. During a bag trip
--- (bagRun) a trip quest's objective going from nothing to something also counts (see questMark); kills, more of an item
--- already carried, and free spaces within low or full do not change which hand-ins free space.
+-- skill ranks other than weapons, reputation standing levels.
+-- trip is the quest set of the trip under way ({[questID] = true}). During a bag trip (bagRun) a trip quest's objective
+-- going from nothing to something also counts (see questMark); kills, more of an item already carried, and free spaces
+-- within low or full do not change which hand-ins free space.
+-- The second value is every objective count; nothing plans on it (the performance capture counts the redraws it caused).
 function G.Signature(trip, bagRun)
     local log = C_QuestLog or {}
-    local parts = {}
+    local parts, counts = {}, {}
     local count = number(call(log.GetNumQuestLogEntries or GetNumQuestLogEntries)) or 0
     for index = 1, min(count, 200) do
         local id = questID(log, index)
-        if id then parts[#parts + 1] = questMark(log, id, trip, bagRun) end
+        if id then parts[#parts + 1], counts[#counts + 1] = questMark(log, id, trip, bagRun) end
     end
     sort(parts)
+    sort(counts)
     parts[#parts + 1] = bagMark()
     parts[#parts + 1] = skillMark()
-    return concat(parts, ',')
+    parts[#parts + 1] = factionMark()
+    return concat(parts, ','), concat(counts, ',')
 end
 
 local pending, last = true, nil
--- Called for every event the runtime refreshes on.
+-- Open quest giver and vendor windows: {[window] = false (open, nothing changed yet) or true (money or bags changed)}.
+local openWindows = {}
+-- A window just closed with nothing changed: the server's coin and bag update for a sale or purchase made just before
+-- closing (Esc, walking away) can arrive after the close. Until this many batches have passed, it still plans.
+G.CLOSE_GRACE_BATCHES = 2
+local justClosed = {}
+-- Called for every event the runtime refreshes on. Returns true when the event makes this batch plan.
 function G.Note(event)
-    if not G.light[event] then pending = true end
+    local window = G.window[event]
+    if window then
+        local name, kind = window[1], window[2]
+        if kind == 'open' then openWindows[name] = openWindows[name] or false; justClosed[name] = nil
+        elseif kind == 'close' then
+            local was = openWindows[name]
+            openWindows[name] = nil
+            if was == true then pending = true; return true end
+            if was == false then justClosed[name] = G.CLOSE_GRACE_BATCHES end
+        end
+    elseif G.windowChangeEvents[event] and (next(openWindows) or next(justClosed)) then
+        -- A window still open takes the change (the vendor opened from a quest giver's "browse your goods").
+        if next(openWindows) then for name in pairs(openWindows) do openWindows[name] = true end
+        else justClosed = {}; pending = true; return true end
+    elseif not G.light[event] then pending = true; return true end
+    return false
 end
 -- 'plan' works the plan out again; 'redraw' only redraws the step list; 'defer' redraws now and plans when combat
 -- ends. A bag trip under way is covered by its own signature (G.Signature(trip, true)); bagRun is kept for callers.
 function G.Decide(signature, inCombat, bagRun)
+    for name, left in pairs(justClosed) do justClosed[name] = left > 1 and left - 1 or nil end
     local changed = pending or signature ~= last
     pending, last = false, signature
     if not changed then return 'redraw' end
@@ -146,8 +209,9 @@ function G.Moved(from, to, distance, waitForPosition)
     return yards >= G.REPLAN_YARDS and 'far' or 'near'
 end
 -- The recipe-vendor check (every 2 s while moving) works out every buyable recipe's vendors from scratch, about 20 ms.
--- Its answer only changes when some vendor crosses one of the distances it tests (the 650-yard search radius, the
--- 150-yard "nearby" mark, the 900 yards that release a skipped vendor). Margin is how far the character can walk
+-- Its answer (which vendor to go to for each recipe) only changes when some vendor crosses one of the distances it
+-- tests (the 650-yard search radius, the 900 yards that release a skipped vendor). The same vendor coming closer, even
+-- inside the 150-yard "nearby" mark, is no change (live-audit 25). Margin is how far the character can walk
 -- before any vendor in yards ({[vendor] = yards or false}) could cross any of edges; until then the check can be skipped.
 -- With within, two vendors both inside that distance could also swap which is nearer (the step names the nearest), so
 -- the margin is also at most half the gap between any two of them. Vendors at exactly the same distance are taken as
@@ -175,4 +239,6 @@ end
 -- Back to the starting state (tests, and a fresh login).
 function G.Reset()
     pending, last = true, nil
+    openWindows, justClosed = {}, {}
+    standings, standingChanges = {}, 0
 end
