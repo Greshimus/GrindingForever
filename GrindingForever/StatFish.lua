@@ -5,7 +5,8 @@
 --   stats after "well fed". A food whose tooltip names no stat (only the kill XP) is never a Stat fish.
 -- - Worth = the spec's stat weight (PlanData.statWeights, the weights gear uses) x the buff's number. The spec comes
 --   from talents (the tree with the most points, as for gear); "/gfp role" is not used here (owner, ticket 23 Q9).
---   Melee and ranged crit counts only for specs that attack (an attack power weight); spell crit for every spec.
+--   Crit that names no kind counts for every spec at its crit weight (owner, 2026-12-14); spell crit at its spell crit
+--   weight; melee crit only for specs with an attack power weight, ranged crit only with a ranged attack power weight.
 -- - A row needs a recipe the player knows, or can learn now from a trainer, vendor or quest at their Cooking skill
 --   (drop-only recipes once known), a food edible at their level, and a fish that bites somewhere at their Fishing.
 -- - Rows: highest worth first, then the nearer water. The bottom line names the next better food the player can't make
@@ -20,6 +21,9 @@ local SF = { epoch = 0 }
 ns.StatFish = SF
 local ROWS = 3
 local COOKING = 3   -- Cooking's place in RecipeSourceFacts.professions
+-- "fish -> food": GF's own arrow, the Farming headers' triangle with their gold tint (.96, .83, .54), drawn in the text;
+-- the game font has no arrow glyph.
+local ARROW = " |TInterface\\AddOns\\GrindingForever\\Media\\ControlTriangleRight:0:0:0:0:64:64:0:64:0:64:245:212:138|t "
 
 local function read(fn, ...)
     if type(fn) ~= "function" then return nil end
@@ -34,9 +38,6 @@ end
 local STATS = {
     { "ranged attack power", "RAP", "ranged attack power" },
     { "attack power", "AP", "attack power" },
-    { "spell critical", "SPELLCRIT", "spell crit" },
-    { "critical strike with spells", "SPELLCRIT", "spell crit" },
-    { "critical", "CRIT", "crit" },
     { "spell damage", "SPELLDMG", "spell damage" },
     { "healing", "HEAL", "healing" },
     { "mana every 5", "MP5", "mana per 5 sec" },
@@ -48,10 +49,19 @@ local STATS = {
     { "intellect", "INT", "Intellect" },
     { "fishing", "FISHING", "Fishing" },
 }
-local LABEL = {}
-for _, s in ipairs(STATS) do LABEL[s[2]] = s[3] end
-
 local function plainFind(text, word) return text:find(word, 1, true) end
+local LABEL = { CRIT = "crit", SPELLCRIT = "spell crit", MELEECRIT = "melee crit", RANGEDCRIT = "ranged crit" }
+for _, s in ipairs(STATS) do LABEL[s[2]] = s[3] end
+-- Crit's kind comes from any word of the piece ("spell critical", "critical strike chance with melee attacks",
+-- "chance to critically hit with spells"); crit that names no kind is plain crit.
+local function critIn(part)
+    if not plainFind(part, "crit") then return nil end
+    if plainFind(part, "spell") then return "SPELLCRIT" end
+    if plainFind(part, "melee") then return "MELEECRIT" end
+    if plainFind(part, "ranged") then return "RANGEDCRIT" end
+    return "CRIT"
+end
+
 local function blank(text, word)
     local at = plainFind(text, word)
     if not at then return text end
@@ -60,14 +70,15 @@ end
 
 -- The stat codes one piece of the buff names; "damage" counts as spell damage when the buff is about spells.
 local function statsIn(part, clause)
-    local codes, text = {}, part
+    local codes, text = { critIn(part) }, part
     for _, s in ipairs(STATS) do
         while plainFind(text, s[1]) do
             codes[#codes + 1] = s[2]
             text = blank(text, s[1])
         end
     end
-    if plainFind(text, "damage") and (plainFind(clause, "spell") or plainFind(clause, "magic")) then
+    -- "critical damage" is no spell damage.
+    if not plainFind(part, "crit") and plainFind(text, "damage") and (plainFind(clause, "spell") or plainFind(clause, "magic")) then
         codes[#codes + 1] = "SPELLDMG"
     end
     return codes
@@ -114,17 +125,21 @@ function SF.BuffText(buff)
     return concat(out, ", ")
 end
 
--- What a buff is worth to a spec: weight x number per stat. Melee/ranged crit only for specs with an attack power
--- weight; spell damage falls back on the spell power weight; Fishing is worth nothing.
+-- What a buff is worth to a spec: weight x number per stat. Crit at the crit weight, but melee crit only for specs with
+-- an attack power weight and ranged crit only with a ranged attack power weight; spell damage falls back on the spell power weight; Fishing is worth nothing.
+local WEIGHT_OF = {
+    SPELLDMG = function(w) return w.SPELLDMG or w.SP end,
+    MELEECRIT = function(w) return (w.AP or 0) > 0 and w.CRIT or 0 end,
+    RANGEDCRIT = function(w) return (w.RAP or 0) > 0 and w.CRIT or 0 end,
+    FISHING = function() return 0 end,
+}
 function SF.Worth(buff, weights)
     weights = type(weights) == "table" and weights or {}
-    local attacks = (weights.AP or 0) > 0 or (weights.RAP or 0) > 0
     local worth = 0
     for _, b in ipairs(buff or {}) do
-        local code, w = b.code, weights[b.code]
-        if code == "SPELLDMG" then w = weights.SPELLDMG or weights.SP end
-        if code == "CRIT" and not attacks then w = 0 end
-        if code == "FISHING" then w = 0 end
+        local rule = WEIGHT_OF[b.code]
+        local w
+        if rule then w = rule(weights) else w = weights[b.code] end
         worth = worth + b.amount * (type(w) == "number" and w or 0)
     end
     return worth
@@ -305,11 +320,15 @@ local function gameState(s)
     return s
 end
 
--- The lowest Fishing at which a fish bites anywhere; the data never changes, so kept per fish.
+-- The lowest Fishing at which a fish bites anywhere, and that water's zone; the data never changes, so kept per fish.
 local easiest = {}
 local function easiestBite(fish)
-    if easiest[fish] == nil then easiest[fish] = ns.FishingSpots.EasiestBite(fish) or false end
-    return easiest[fish] or nil
+    if easiest[fish] == nil then
+        local skill, zone = ns.FishingSpots.EasiestBite(fish)
+        easiest[fish] = skill and { skill, zone } or false
+    end
+    local e = easiest[fish]
+    if e then return e[1], e[2] end
 end
 
 -- A food's buff, read once per food from the game's tooltip (tooltips never change); nil while loading or no stat.
@@ -377,12 +396,17 @@ function SF.Card(s)
             local where = not known and learnWhere(recipe, s) or nil
             local obtainable = known or where ~= nil   -- a drop names no place, so drop-only recipes count once known
             if obtainable then
-                local easiest = easiestBite(recipe.fish)
+                local easiest, easiestZone = easiestBite(recipe.fish)
                 local missing = {}
                 if not known and recipe.learn > s.cooking then missing[#missing + 1] = "Cooking " .. recipe.learn end
                 if recipe.level > s.level then missing[#missing + 1] = "level " .. recipe.level end
                 local fishMissing = easiest and easiest > s.fishing
-                if fishMissing then missing[#missing + 1] = "Fishing " .. easiest end
+                -- Owner 2026-12-14: "Fishing 330 with a lure (Azshara)": the skill counts pole, lure and gear.
+                if fishMissing then
+                    local there = FS.NearestBite(recipe.fish, easiest, s.position, s.world)
+                    missing[#missing + 1] = "Fishing " .. easiest .. " with a lure ("
+                        .. tostring(there and there.zone or easiestZone) .. ")"
+                end
                 local entry = { recipe = recipe, buff = buff, worth = worth, known = known, where = where,
                     missing = missing, fishMissing = fishMissing,
                     cooking = not known and recipe.learn > s.cooking and recipe.learn or 0,
@@ -401,7 +425,7 @@ function SF.Card(s)
     for i = 1, min(ROWS, #rows) do
         local e = rows[i]
         local fish = FS.NameOf(e.recipe.fish)
-        local text = fish .. (e.water and e.water.seasonal and " (seasonal)" or "") .. " → " .. foodName(e.recipe)
+        local text = fish .. (e.water and e.water.seasonal and " (seasonal)" or "") .. ARROW .. foodName(e.recipe)
             .. ", " .. SF.BuffText(e.buff) .. " · "
             .. (e.water and waterText(e.water) or ("bites from Fishing " .. tostring(easiestBite(e.recipe.fish))))
         if not e.known and e.where then text = text .. "; " .. e.where end
@@ -421,7 +445,7 @@ function SF.Card(s)
     best = best or same
     if best then
         card.lines[#card.lines + 1] = concat(best.missing, ", ") .. ": "
-            .. (best.fishMissing and (FS.NameOf(best.recipe.fish) .. " → ") or "") .. foodName(best.recipe) .. ", "
+            .. (best.fishMissing and (FS.NameOf(best.recipe.fish) .. ARROW) or "") .. foodName(best.recipe) .. ", "
             .. SF.BuffText(best.buff)
     end
     card.lines[#card.lines + 1] = "for " .. (s.label or "leveling")

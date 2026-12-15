@@ -10855,7 +10855,7 @@ function R.Open()
   B.statCard,B.statTitle,B.statBody,B.statRows=statCard,statTitle,statBody,{}
   for i=1,3 do
    local row=CreateFrame("Button",nil,statCard);row.gfFarmRole="statFishRow";row:Hide()
-   row.label=text(row,12);row.label:SetJustifyH("LEFT");row.label:SetWordWrap(true);row.label:SetAllPoints()
+   row.label=text(row,12);row.label:SetJustifyH("LEFT");row.label:SetWordWrap(true)
    local glow=row:CreateTexture(nil,"HIGHLIGHT");glow:SetAllPoints();ns.UIStyle.Fill(glow,"raised",1,1,1,.25)
    row:SetScript("OnClick",function(self)
     local m=self.fish and R.byID and R.byID[self.fish]
@@ -11488,20 +11488,22 @@ function R.Open()
    if stat then
     local pad,inner=8*unit,footerWidth-16*unit
     setFarmFont(statTitle,13,12,unit,B.fontExpansion);setFarmFont(statBody,12,11,unit,B.fontExpansion)
-    statTitle:SetWidth(inner);statTitle:SetText(stat.title)
-    local y=pad;local titleHeight=math.max(20*unit,statTitle:GetStringHeight()+3*unit)
-    farmPlace(statTitle,statCard,pad,y,inner,titleHeight);y=y+titleHeight+2*unit
+    -- Labels are anchored by their top-left corner and width only, never given a height, so each text measures (and
+    -- shows) at its full wrapped height however long it grew since the last fill.
+    local function flow(label,parent,x,y,value)
+     label:ClearAllPoints();label:SetPoint("TOPLEFT",parent,"TOPLEFT",x,-y);label:SetWidth(inner);label:SetHeight(0);label:SetText(value)
+     return label:GetStringHeight()
+    end
+    local y=pad;local titleHeight=math.max(20*unit,flow(statTitle,statCard,pad,y,stat.title)+3*unit);y=y+titleHeight+2*unit
     for i,row in ipairs(B.statRows)do
      local data=stat.rows[i]
      if data then
-      setFarmFont(row.label,12,11,unit,B.fontExpansion);row.label:SetWidth(inner);row.label:SetText(data.text)
-      local rowHeight=row.label:GetStringHeight()+4*unit
+      setFarmFont(row.label,12,11,unit,B.fontExpansion)
+      local rowHeight=flow(row.label,row,0,2*unit,data.text)+4*unit
       row.fish=data.fish;farmPlace(row,statCard,pad,y,inner,rowHeight);row:Show();y=y+rowHeight+2*unit
      else row.fish=nil;row:Hide()end
     end
-    statBody:SetWidth(inner);statBody:SetText(table.concat(stat.lines,"\n"))
-    local bodyHeight=statBody:GetStringHeight()+3*unit
-    farmPlace(statBody,statCard,pad,y+2*unit,inner,bodyHeight);y=y+2*unit+bodyHeight+pad
+    y=y+2*unit+flow(statBody,statCard,pad,y+2*unit,table.concat(stat.lines,"\n"))+3*unit+pad
     farmPlace(statCard,f,inset,contentTop,footerWidth,y);statCard:Show();contentTop=contentTop+y+8*unit
    else statCard:Hide()end
    local writs=B.WritsCard()

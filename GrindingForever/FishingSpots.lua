@@ -331,16 +331,20 @@ function FS.NearestBite(item, skill, position, world)
     return best
 end
 
--- The lowest Fishing skill at which a fish bites in any water, or nil when no water gives it.
+-- The lowest Fishing skill at which a fish bites in any water and that water's zone (the lowest map number on a tie),
+-- or nil when no water gives it.
 function FS.EasiestBite(item)
-    local d, low = data(), nil
+    local d, low, where, whereID = data(), nil, nil, nil
     if not d then return nil end
-    for _, zone in pairs(d.zones) do
+    for zoneID, zone in pairs(d.zones) do
         for _, place in ipairs(zone.places or {}) do
-            if fishIn(place, item) and (not low or place.catch_from < low) then low = place.catch_from end
+            if fishIn(place, item) and (not low or place.catch_from < low
+                or place.catch_from == low and zoneID < whereID) then
+                low, where, whereID = place.catch_from, zone.name, zoneID
+            end
         end
     end
-    return low
+    return low, where
 end
 
 -- ---------------------------------------------------------------- for the world map (farm routes ticket 22)
