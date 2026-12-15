@@ -601,6 +601,7 @@ local function canvasOf(frame)
     local scroll = frame.ScrollContainer
     return call(frame.GetCanvas, frame) or (scroll and (call(scroll.GetScrollChild, scroll) or scroll.Child)) or WorldMapDetailFrame
 end
+M.CanvasOf = canvasOf
 -- Map-canvas units per UI unit: the canvas shrinks with a small map and grows with zoom; markers sized by this keep
 -- their size on screen, like the game's own map pins.
 local function perUiUnit(canvas)
@@ -608,6 +609,7 @@ local function perUiUnit(canvas)
     local ui = num(UIParent and call(UIParent.GetEffectiveScale, UIParent)) or 1
     return mine and mine > 0 and ui > 0 and ui / mine or 1
 end
+M.PerUiUnit = perUiUnit
 local function makeButton(parent, size)
     local b = CreateFrame('Button', nil, parent)
     b:SetSize(size, size)

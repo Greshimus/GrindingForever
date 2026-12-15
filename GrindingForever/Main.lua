@@ -10845,7 +10845,8 @@ function R.Open()
   B.fishPin=N.WoodButton(fishCard,"Pin on map",110,function()if B.fishShown and ns.FishingSpots then ns.FishingSpots.Pin(B.fishShown)end end)
   B.fishPin.gfFarmRole="pinFishHere"
   -- Farm routes ticket 22: opens the world map on the player's continent with every water marked, until it closes.
-  B.fishMap=N.WoodButton(fishCard,"Show on world map",140,function()if ns.FishingMap then ns.FishingMap.ShowAll()end end)
+  B.fishMapWidth=140
+  B.fishMap=N.WoodButton(fishCard,"Show on world map",B.fishMapWidth,function()if ns.FishingMap then ns.FishingMap.ShowAll()end end)
   B.fishMap.gfFarmRole="showFishingMap"
   -- Writs card for crafters (repeatables ticket 09): closed it shows its first line; Show lists the writs.
   local writsCard=farmCream(f,"writsCard");writsCard:Hide()
@@ -10867,9 +10868,9 @@ function R.Open()
   end
   function B.FishHere(picks)
    local FS=ns.FishingSpots;if not FS then return nil end
-   local skill,p=FS.FishingSkill(),read(ns.Retail.Client.PlayerPosition)
+   local skill,rank=FS.FishingSkill();local p=read(ns.Retail.Client.PlayerPosition)
    if picks then return FS.ForPicks(B.selected,skill,p)end
-   return FS.Card(nil,skill,p)
+   return FS.Card(nil,skill,p,nil,rank)
   end
   function B.FishText(card)return card.title.."\n"..table.concat(card.lines,"\n")end
   B.limitLabel=text(selection,10,"Max 4 materials per route");ns.UIStyle.Text(B.limitLabel,"mutedInk",.43,.34,.22);B.limitLabel:Hide()
@@ -11432,7 +11433,7 @@ function R.Open()
    -- A card above the materials: title with a button on the right, body text under it; returns the next top.
    local function placeCard(card,title,body,button,titleText,bodyText,top,button2)
     local pad,buttonWidth=8*unit,110*unit
-    local secondWidth=button2 and 140*unit or 0;local buttonsWidth=buttonWidth+(button2 and secondWidth+pad or 0)
+    local secondWidth=button2 and B.fishMapWidth*unit or 0;local buttonsWidth=buttonWidth+(button2 and secondWidth+pad or 0)
     setFarmFont(title,13,12,unit,B.fontExpansion);setFarmFont(body,12,11,unit,B.fontExpansion)
     title:SetWidth(footerWidth-3*pad-buttonsWidth);title:SetText(titleText)
     body:SetWidth(footerWidth-2*pad);body:SetText(bodyText)

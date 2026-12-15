@@ -31,8 +31,8 @@ local function call(fn, ...)
     local ok, a, b, c = pcall(fn, ...)
     if ok then return a, b, c end
 end
-local function finite(v) return type(v) == 'number' and v == v and v > -1e12 and v < 1e12 end
-local function defaultWorld() return ns.Retail and ns.Retail.Client and ns.Retail.Client.WorldPosition end
+local function finite(v) return ns.FishingSpots.Finite(v) end
+local function defaultWorld() return ns.FishingSpots.DefaultWorld() end
 
 -- ---------------------------------------------------------------- which marks, where (no game frames: replays test it)
 
@@ -67,7 +67,8 @@ end
 -- The marks for one map view. v: map (shown map), continent (true for a continent map), skill (Fishing with boosts),
 -- rank (without), item (picked fish or nil), all (every water, after "Show on world map"), position (player), world.
 -- Each mark: x, y (percent of the shown map), colour, water (FishingSpots.Waters entry), ring (the card's water).
-function FM.Marks(v)
+function FM.Marks(view)
+    local v = view
     local FS = ns.FishingSpots
     if not (FS and FS.Waters and type(v) == 'table' and type(v.map) == 'number' and type(v.skill) == 'number') then
         return {}
@@ -97,21 +98,18 @@ end
 function FM.Tooltip(mark, item, skill)
     local FS, water = ns.FishingSpots, mark.water
     local p = water.place
-    local lines = {}
+    local lines = { 'Catches from Fishing ' .. max(p.catch_from, 1) .. '; nothing gets away from Fishing '
+        .. p.no_getaways_from .. '.' }
     if mark.colour == 'green' then
-        lines[1] = 'Every cast catches fish (nothing gets away from Fishing ' .. p.no_getaways_from .. ').'
-        lines[2] = 'Fastest skill-ups.'
+        lines[2] = 'Green: every cast catches fish. Fastest skill-ups.'
     elseif mark.colour == 'yellow' then
-        lines[1] = 'Some fish get away until Fishing ' .. p.no_getaways_from .. ' (catches from ' .. max(p.catch_from, 1) .. ').'
-        lines[2] = 'Slower skill-ups, better fish.'
+        lines[2] = 'Yellow: some fish get away. Slower skill-ups, better fish.'
     else
-        lines[1] = 'Too hard: needs Fishing ' .. p.catch_from .. ' (you have ' .. tostring(skill or 0) .. ').'
+        lines[2] = 'Red: too hard, needs Fishing ' .. p.catch_from .. ' (you have ' .. tostring(skill or 0) .. ').'
     end
     if item ~= nil then
         local share = FS.Share(p, item)
-        local d = GrindingForeverFishingSpots
-        local name = d and d.names and d.names[item] or ('Item ' .. tostring(item))
-        if share then lines[#lines + 1] = name .. ' ' .. share .. ' of catches.' end
+        if share then lines[#lines + 1] = FS.NameOf(item) .. ' ' .. share .. ' of catches.' end
     end
     lines[#lines + 1] = FS.FishList(p)
     if mark.ring then lines[#lines + 1] = 'The Farming card\'s water.' end
@@ -121,6 +119,7 @@ end
 
 -- ---------------------------------------------------------------- what to show now
 
+-- all: every water is marked, after "Show on world map", until the map closes.
 local shown = { all = false }
 
 -- The first picked fish on the Farming tab, or nil.
@@ -158,9 +157,14 @@ end
 function FM.ShowAll()
     local FS = ns.FishingSpots
     if not (FS and FS.FishingSkill() and WorldMapFrame) then return false end
+    FM.HookMap()
     shown.all = true
+    -- In combat the map is left for the player to open (opening it from an addon then can be blocked); the marks are
+    -- there when they do.
+    if call(InCombatLockdown) then return true end
     if not WorldMapFrame:IsShown() then
-        if type(ShowUIPanel) == 'function' then call(ShowUIPanel, WorldMapFrame) else call(WorldMapFrame.Show, WorldMapFrame) end
+        if type(ToggleWorldMap) == 'function' then call(ToggleWorldMap)
+        elseif type(ShowUIPanel) == 'function' then call(ShowUIPanel, WorldMapFrame) end
     end
     local continent = playerContinent()
     if continent then call(WorldMapFrame.SetMapID, WorldMapFrame, continent) end
@@ -171,7 +175,15 @@ end
 -- ---------------------------------------------------------------- drawing
 
 local pool, drawnKey = {}, nil
-local tip = {}
+local hover = {}     -- the picked fish and skill the marks were drawn for, for their tooltips
+
+-- Closing the map ends "Show on world map" at once (the redraw only runs twice a second).
+local hooked = false
+function FM.HookMap()
+    if hooked or not (WorldMapFrame and WorldMapFrame.HookScript) then return end
+    hooked = true
+    WorldMapFrame:HookScript('OnHide', function() shown.all = false end)
+end
 
 local function hideAll()
     for _, b in ipairs(pool) do b:Hide() end
@@ -180,7 +192,7 @@ end
 
 local function onEnter(self)
     if not (GameTooltip and self.mark) then return end
-    local title, lines = FM.Tooltip(self.mark, tip.item, tip.skill)
+    local title, lines = FM.Tooltip(self.mark, hover.item, hover.skill)
     GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
     GameTooltip:SetText(title, 1, 0.82, 0)
     for _, line in ipairs(lines) do GameTooltip:AddLine(line, 1, 1, 1, true) end
@@ -189,7 +201,7 @@ end
 local function onLeave() if GameTooltip then GameTooltip:Hide() end end
 local function onClick(self)
     local FS, mark = ns.FishingSpots, self.mark
-    if not mark then return end
+    if not (FS and mark) then return end
     local x, y = FS.NearestSpot(mark.water, playerPosition())
     FS.Pin({ zone_id = mark.water.zone_id, x = x, y = y })
 end
@@ -216,22 +228,22 @@ local function button(canvas, i)
     return b
 end
 
-local function canvasOf(frame)
-    local scroll = frame.ScrollContainer
-    return call(frame.GetCanvas, frame) or (scroll and (call(scroll.GetScrollChild, scroll) or scroll.Child))
-end
--- Map-canvas units per UI unit, so marks keep their size on screen at any zoom (as QuestMap's markers).
-local function perUiUnit(canvas)
-    local mine = call(canvas.GetEffectiveScale, canvas)
-    local ui = UIParent and call(UIParent.GetEffectiveScale, UIParent) or 1
-    return type(mine) == 'number' and mine > 0 and type(ui) == 'number' and ui > 0 and ui / mine or 1
-end
+-- The map canvas, its scale (marks keep their size on screen at any zoom) and continent test: QuestMap's own.
+local function canvasOf(frame) local QM = ns.QuestMap return QM and QM.CanvasOf and QM.CanvasOf(frame) end
+local function perUiUnit(canvas) local QM = ns.QuestMap return QM and QM.PerUiUnit and QM.PerUiUnit(canvas) or 1 end
 local function isContinent(map)
     local QM = ns.QuestMap
     if QM and QM.IsContinent then return QM.IsContinent(map) end
     local info = call(C_Map and C_Map.GetMapInfo, map)
     return type(info) == 'table' and type(info.mapType) == 'number' and info.mapType <= 2
 end
+-- Red under yellow under green, the card's water on top.
+local ORDER = { red = 1, yellow = 2, green = 3 }
+local function drawOrder(a, b)
+    if a.ring ~= b.ring then return not a.ring end
+    return (ORDER[a.colour] or 0) < (ORDER[b.colour] or 0)
+end
+local sort = table.sort
 
 function FM.Update()
     local frame = WorldMapFrame
@@ -251,7 +263,11 @@ function FM.Update()
     end
     local canvas = canvasOf(frame)
     local width, height = canvas and canvas:GetWidth() or 0, canvas and canvas:GetHeight() or 0
-    if width <= 0 or height <= 0 then return end
+    if width <= 0 or height <= 0 then
+        if drawnKey then hideAll() end
+        return
+    end
+    FM.HookMap()
     local position = playerPosition()
     local continent = isContinent(map)
     local scale = perUiUnit(canvas)
@@ -260,7 +276,7 @@ function FM.Update()
         tostring(shown.all), here, floor(width), floor(height), floor(scale * 20 + 0.5))
     if key == drawnKey then return end
     drawnKey = key
-    tip.item, tip.skill = item, skill
+    hover.item, hover.skill = item, skill
     local marks = FM.Marks({ map = map, continent = continent, skill = skill, rank = rank, item = item,
         all = item == nil and shown.all, position = position })
     local level = canvas:GetFrameLevel()
@@ -268,12 +284,7 @@ function FM.Update()
     local highlight = manager and call(manager.GetValidFrameLevel, manager, 'PIN_FRAME_LEVEL_MAP_HIGHLIGHT')
     if type(highlight) == 'number' then level = max(level, highlight) end
     local size = (continent and SIZE.continent or SIZE.zone) * scale
-    -- Red under yellow under green, the card's water on top.
-    local order = { red = 1, yellow = 2, green = 3 }
-    table.sort(marks, function(a, b)
-        if a.ring ~= b.ring then return not a.ring end
-        return (order[a.colour] or 0) < (order[b.colour] or 0)
-    end)
+    sort(marks, drawOrder)
     for i, m in ipairs(marks) do
         local b = button(canvas, i)
         local c = COLOURS[m.colour] or COLOURS.red

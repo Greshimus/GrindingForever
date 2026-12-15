@@ -29,6 +29,10 @@ local function read(fn, ...)
 end
 
 local function finite(v) return type(v) == "number" and v == v and v > -1e12 and v < 1e12 end
+FS.Finite = finite
+
+-- The game's world position of a map point (continent, x, y in yards), as GF's Forever layer gives it.
+function FS.DefaultWorld() return ns.Retail and ns.Retail.Client and ns.Retail.Client.WorldPosition end
 
 -- The player's world place (continent, x, y in yards), or nil off the map.
 local function worldOf(position, world)
@@ -233,7 +237,7 @@ local cache, cached = {}, 0
 function FS.Card(item, skill, position, world, rank)
     if not data() then return nil end
     if item == nil and type(skill) ~= "number" then return nil end
-    world = world or (ns.Retail and ns.Retail.Client and ns.Retail.Client.WorldPosition)
+    world = world or FS.DefaultWorld()
     local here = worldOf(position, world)
     if not here then return nil end
     if item == nil and rank == nil then rank = select(2, FS.FishingSkill()) end
@@ -331,10 +335,11 @@ function FS.Share(place, item)
 end
 FS.FishList = fishList
 FS.PlaceName = placeName
+FS.NameOf = nameOf
 
 -- A water's shore spot nearest the player (same continent), else its mark: where a click on the map puts the pin.
 function FS.NearestSpot(water, position, world)
-    world = world or (ns.Retail and ns.Retail.Client and ns.Retail.Client.WorldPosition)
+    world = world or FS.DefaultWorld()
     local here = worldOf(position, world)
     local spots, bx, by, bd = water.place.spots or {}, water.x, water.y, nil
     if here then
