@@ -323,20 +323,14 @@ end
 A.ShowButton = showButton
 
 -- ---------------------------------------------------------------- the tooltip line
--- Coin as the crafting lists write it ("1g 23s 45c"); CraftingMarket.lua always loads with GF.
-local function coin(copper)
-    local CM = ns.CraftingMarket
-    if CM and CM.Coin then return CM.Coin(copper) end
-    return floor(copper + 0.5) .. 'c'
-end
--- "AH: 1s 20c each, 14s 40c for 12", "AH: 1s 20c", "AH: not seen".
+-- "AH: 1s 20c each, 14s 40c for 12", "AH: 1s 20c", "AH: not seen", with coin icons for the letters.
 function A.TooltipText(item, count)
     local seen = A.Prices()[item]
     local p = type(seen) == 'table' and num(seen.p)
     if not p then return 'AH: not seen' end
     count = num(count) or 1
-    if count <= 1 then return 'AH: ' .. coin(p) end
-    return ('AH: %s each, %s for %d'):format(coin(p), coin(p * count), count)
+    if count <= 1 then return 'AH: ' .. ns.QuestValue.Money(p) end
+    return ('AH: %s each, %s for %d'):format(ns.QuestValue.Money(p), ns.QuestValue.Money(p * count), count)
 end
 
 local BOUND_TEXT = {'ITEM_SOULBOUND', 'ITEM_BIND_ON_PICKUP', 'ITEM_BIND_QUEST', 'ITEM_ACCOUNTBOUND',

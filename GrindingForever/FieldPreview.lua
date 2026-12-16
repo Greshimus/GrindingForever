@@ -640,10 +640,6 @@ local function showRecipes()
             return E.Public(value) and type(value)=="number" and value==value and value>=minimum
                 and value<=1e12 and value==math.floor(value) and value or nil
         end
-        local function coin(amount)
-            local native=E.Call(GetCoinTextureString,amount)
-            return E.Public(native) and type(native)=="string" and native~="" and native or amount.."c"
-        end
         local function token(amount,id,name)
             if id==3402 then return amount.." |T135725:13:13:0:0|t" end
             return amount.." × "..(type(name)=="string" and name:find("%S") and name or "Currency "..id)
@@ -653,7 +649,7 @@ local function showRecipes()
             for _,component in ipairs(loc.costComponents) do
                 local amount=type(component)=="table" and number(component.amount,1)
                 if not amount then valid=false;break end
-                if component.kind=="coin" then parts[#parts+1]=coin(amount)
+                if component.kind=="coin" then parts[#parts+1]=ns.QuestValue.Money(amount)
                 elseif component.kind=="currency" and number(component.currencyID,1) then
                     parts[#parts+1]=token(amount,component.currencyID,component.name)
                 elseif component.kind=="item" and number(component.itemID,1) then
@@ -666,10 +662,10 @@ local function showRecipes()
         local amount=number(loc.currencyAmount,1)
         if amount and loc.currencyID==3402 then
             local price=number(loc.price,1)
-            return (price and coin(price).." + " or "")..token(amount,3402)
+            return (price and ns.QuestValue.Money(price).." + " or "")..token(amount,3402)
         end
-        if catalog.IsVerifiedCoinOffer and catalog.IsVerifiedCoinOffer(loc) then return coin(loc.price) end
-        if not loc.costReadIncomplete and loc.hasExtendedCost~=true and number(loc.price,1) then return coin(loc.price) end
+        if catalog.IsVerifiedCoinOffer and catalog.IsVerifiedCoinOffer(loc) then return ns.QuestValue.Money(loc.price) end
+        if not loc.costReadIncomplete and loc.hasExtendedCost~=true and number(loc.price,1) then return ns.QuestValue.Money(loc.price) end
         return loc.source=="Trainer" and "Training cost unrecorded" or "Cost unrecorded"
     end
     local function dropTarget(loc)
@@ -1176,7 +1172,7 @@ local function showRecipes()
         local text=(loc.source or "Source").." · "..area..coords
         if loc.routingAllowed==false then text=text.."\nExact NPC position unverified" end
         local price=priceText(loc)
-        if loc.source=="Trainer" then price=type(loc.price)=="number" and (GetCoinTextureString and GetCoinTextureString(loc.price) or loc.price.."c") or "Training cost unrecorded" end
+        if loc.source=="Trainer" then price=type(loc.price)=="number" and ns.QuestValue.Money(loc.price) or "Training cost unrecorded" end
         if price then text=text.."\n"..price end
         if type(loc.costAvailabilityNote)=="string" and loc.costAvailabilityNote:find("%S") then text=text.."\n"..loc.costAvailabilityNote end
         return text

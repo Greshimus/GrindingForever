@@ -29,7 +29,8 @@ local _, ns = ...
 local M = {}
 ns.CraftingMarket = M
 
-local floor, ceil, max, min, format, concat, sort = math.floor, math.ceil, math.max, math.min, string.format, table.concat, table.sort
+local ceil, max, min, format, concat, sort = math.ceil, math.max, math.min, string.format, table.concat, table.sort
+local money = ns.QuestValue.Money
 local NONE = {}
 M.FRESH_DAYS, M.CUT, M.PROFIT = 14, 0.95, 1.10
 M.AUCTION_MIN = 5000 -- copper: the least a stack must gain over the vendor to be worth posting (ticket 20)
@@ -55,16 +56,6 @@ local NOT_KEPT = {[6452] = true} -- Anti-Venom: a cure, not a leveling consumabl
 local function num(v) if type(v) == 'number' and v == v and v > -math.huge and v < math.huge then return v end end
 
 -- ---------------------------------------------------------------- prices
--- "9c", "1s 20c", "2g 5s".
-function M.Coin(copper)
-    copper = floor((num(copper) or 0) + 0.5)
-    local g, s, c = floor(copper / 10000), floor(copper / 100) % 100, copper % 100
-    local parts = {}
-    if g > 0 then parts[#parts + 1] = g .. 'g' end
-    if s > 0 then parts[#parts + 1] = s .. 's' end
-    if c > 0 or #parts == 0 then parts[#parts + 1] = c .. 'c' end
-    return concat(parts, ' ')
-end
 -- The auction price seen in the last 14 days, or nil. state.auction: {[item] = {p, t}} with state.now, or a
 -- function(item) returning the price and its age in days (an unknown age counts as fresh: another addon's price).
 function M.AuctionPrice(state, item)
@@ -458,14 +449,14 @@ function M.WorthText(e, name)
         -- The listing's own name when its link carries one ("Edged Bastard Sword of the Tiger").
         local own = type(e.link) == 'string' and e.link:match('|h%[(.-)%]|h')
         return {title = format('%s \195\151%d', own or name(e.item), e.count), lines = {format('Buy for %s, a vendor pays %s: %s gain',
-            M.Coin(e.cost), M.Coin(e.value), M.Coin(e.gain))}}
+            money(e.cost), money(e.value), money(e.gain))}}
     end
     local lines = {}
     for _, c in ipairs(e.crafts or NONE) do
         lines[#lines + 1] = format('%d for %s: vendor pays %s, buying costs %s: %s', c.buy, name(c.product),
-            M.Coin(c.value), M.Coin(c.cost), c.gain < 1 and 'breaks even + skill-up' or (M.Coin(c.gain) .. ' gain'))
+            money(c.value), money(c.cost), c.gain < 1 and 'breaks even + skill-up' or (money(c.gain) .. ' gain'))
     end
-    return {title = name(e.item), price = e.price and (M.Coin(e.price) .. ' each') or 'no recent price', lines = lines}
+    return {title = name(e.item), price = e.price and (money(e.price) .. ' each') or 'no recent price', lines = lines}
 end
 local KEPT_NAMES_SHOWN = 3 -- the sell row's kept line names this many items, then "+N more"
 -- The Hub's sell errand row, or nil when nothing crafted is for the vendor. The first line is the sale, as a
@@ -477,7 +468,7 @@ function M.SellRow(products, name, townKey)
         total, worth = total + s.count, worth + s.count * s.price
         parts[#parts + 1] = format('%d %s', s.count, plural(name(s.item), s.count))
     end
-    local lines = {format('Sell to a vendor: %s (about %s).', concat(parts, ', '), M.Coin(worth))}
+    local lines = {format('Sell to a vendor: %s (about %s).', concat(parts, ', '), money(worth))}
     local kept = {}
     for i, k in ipairs(products.keep) do
         if i > KEPT_NAMES_SHOWN then
@@ -508,7 +499,7 @@ function M.Lists(state, name)
     local products = M.Products(state)
     for _, a in ipairs(products.auction) do
         auction[#auction + 1] = {item = a.item, title = format('%s \195\151%d', name(a.item), a.count),
-            price = 'about ' .. M.Coin(a.price), lines = {'each \194\183 ' .. (a.vendor and ('a vendor pays ' .. M.Coin(a.vendor)) or 'a vendor won\'t buy it')}}
+            price = 'about ' .. money(a.price), lines = {'each \194\183 ' .. (a.vendor and ('a vendor pays ' .. money(a.vendor)) or 'a vendor won\'t buy it')}}
     end
     local held
     if #products.held > 0 then
@@ -527,7 +518,8 @@ end
 -- Beside the Auction House window, only while it is open. Main.lua sets M.State (a function returning the state
 -- above) and M.Name (item names). Hide closes it until the next visit; clicking a row searches for that item.
 local panel
-local W, PAD, PRICE_W, HIDE_W = 300, 7, 90, 56
+-- The price column fits "1g 23s 45c each" on one line with coin icons, which are wider than letters.
+local W, PAD, PRICE_W, HIDE_W = 300, 7, 130, 56
 M.PANEL_WIDTH = W
 -- Dark ink on the parchment, 13 and up, so it reads at the default size (owner, ticket 14).
 local INK, MUTED = {0.16, 0.09, 0.035}, {0.26, 0.16, 0.07}
@@ -673,8 +665,10 @@ function M.Refresh()
             p.title:SetWidth(W - 2 * PAD - PRICE_W - 4)
             p.title:SetPoint('TOPLEFT', p, 'TOPLEFT', PAD, -4)
             p.price:SetPoint('TOPRIGHT', p, 'TOPRIGHT', -PAD, -6)
-            p.detail:SetPoint('TOPLEFT', p.title, 'BOTTOMLEFT', 0, -3)
-            h = 4 + p.title:GetStringHeight() + 3 + p.detail:GetStringHeight() + 6
+            -- A long price wraps too; the detail starts under whichever is taller.
+            local top = 4 + max(p.title:GetStringHeight(), p.price:GetStringHeight() + 2) + 3
+            p.detail:SetPoint('TOPLEFT', p, 'TOPLEFT', PAD, -top)
+            h = top + p.detail:GetStringHeight() + 6
         end
         p:SetPoint('TOPLEFT', panel, 'TOPLEFT', 0, -y)
         p:SetSize(W, h)

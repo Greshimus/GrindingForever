@@ -45,7 +45,6 @@ local function yards(a, b)
 end
 local function money(s) return tonumber(s and s.money) or tonumber(E.Call(GetMoney)) or 0 end
 local function questFacts(q) local d = ns.ForeverQuestData return d and d.quests and d.quests[q] end
-local function coin(c) local V = ns.QuestValue return V and V.Money and V.Money(c) or (tostring(c) .. 'c') end
 
 -- A quest no visit ever takes: paid-for, holiday, or a Writ.
 function C.Never(q)
@@ -191,7 +190,7 @@ local function classReason(s)
     if not (training and training.list and training.list[1]) or not P.CanAffordTraining(s, training) then return nil end
     local n = #training.list
     local r = {kind = 'class', key = 'class', places = {}, sites = {}, cost = training.cost or 0, training = training,
-        text = format('%d new %s %s (%s)', n, tostring(s.class or ''):lower(), n == 1 and 'ability' or 'abilities', coin(training.cost or 0))}
+        text = format('%d new %s %s (%s)', n, tostring(s.class or ''):lower(), n == 1 and 'ability' or 'abilities', ns.QuestValue.Money(training.cost or 0))}
     for _, t in ipairs(classTrainers(s)) do
         local p = placeOf(t, s)
         if p and not r.places[p.key] then r.places[p.key], r.sites[p.key] = p, t end

@@ -87,17 +87,6 @@ local function amount(id, cached, getter, fallback)
     return positive(fallback), false
 end
 
-local function moneyText(copper)
-    local denominations = {}
-    local function append(value, symbol)
-        if value > 0 then denominations[#denominations + 1] = value .. symbol end
-    end
-    append(math.floor(copper / 10000), "g")
-    append(math.floor(copper / 100) % 100, "s")
-    append(copper % 100, "c")
-    return table.concat(denominations, " ")
-end
-
 local function localizedNumber(value)
     return text(E.Call(BreakUpLargeNumbers, value)) or tostring(value)
 end
@@ -202,7 +191,7 @@ function R.ForQuest(id, record, supplemental, loaded)
     local money, liveMoney = amount(id, cached, GetQuestLogRewardMoney,
         offline.money or record.money_copper or supplemental.money_copper)
     if money and money > 0 then
-        append(moneyText(money) .. (liveMoney and "" or " (recorded reward)"))
+        append(ns.QuestValue.Money(money) .. (liveMoney and "" or " (recorded reward)"))
     end
     local currentRep = id and addSelectedQuestRewards(id, append)
     local reputation = currentRep or ns.DungeonRewardReputation and ns.DungeonRewardReputation[id]

@@ -73,11 +73,6 @@ local function price(state, item)
     if not p or p <= 0 then return nil end
     return p, num(age)
 end
-local function coin(copper)
-    local CM = ns.CraftingMarket
-    if CM and CM.Coin then return CM.Coin(copper) end
-    return floor(copper + 0.5) .. 'c'
-end
 
 -- ---------------------------------------------------------------- the section
 -- state: level, faction ('Horde'/'Alliance'), auction (function(item) -> copper, age in days), done(quest) -> true
@@ -112,12 +107,12 @@ function W.Section(state)
                     local cost = writCost + (itemCost or 0)
                     local items = (w.count > 1 and (w.count .. ' ') or '') .. name(w.item)
                     local lines = {format('%s writ, +%d reputation.', w.tier.name, w.tier.rep)}
-                    if craft then lines[#lines + 1] = format('Writ %s; you can craft this (%s).', coin(writCost), items)
-                    else lines[#lines + 1] = format('Writ %s + %s %s.', coin(writCost), items, coin(itemCost)) end
+                    if craft then lines[#lines + 1] = format('Writ %s; you can craft this (%s).', ns.QuestValue.Money(writCost), items)
+                    else lines[#lines + 1] = format('Writ %s + %s %s.', ns.QuestValue.Money(writCost), items, ns.QuestValue.Money(itemCost)) end
                     if age > W.OLD_DAYS then lines[#lines + 1] = format('Price seen %d days ago.', floor(age)) end
                     out.rows[#out.rows + 1] = {quest = w.quest, writ = w.writ, item = w.item, count = w.count,
                         title = w.title, tier = w.tier.name, rep = w.tier.rep, cost = cost, perRep = cost / w.tier.rep,
-                        craft = craft, old = age > W.OLD_DAYS, price = coin(cost), lines = lines}
+                        craft = craft, old = age > W.OLD_DAYS, price = ns.QuestValue.Money(cost), lines = lines}
                 elseif writCost then unpriced = unpriced + 1 end
             end
         end

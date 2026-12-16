@@ -325,16 +325,13 @@ end
 function Catalog.OfferCostText(loc,favor)
     if type(loc)~="table" then return end
     local function display(text)return loc.costReference==true and "Reference cost: "..text or text end
-    local function coin(amount)
-        return GetCoinTextureString and E.Call(GetCoinTextureString,amount) or tostring(amount).."c"
-    end
     if loc.costComponentsComplete==true and type(loc.costComponents)=="table" then
         local pieces={}
         for _,component in ipairs(loc.costComponents) do
             if type(component)~="table" then return end
             local amount=costInteger(component.amount,1)
             if not amount then return end
-            if component.kind=="coin" then pieces[#pieces+1]=coin(amount)
+            if component.kind=="coin" then pieces[#pieces+1]=ns.QuestValue.Money(amount)
             elseif component.kind=="currency" or component.kind=="item" then
                 local id=costInteger(component.kind=="currency" and component.currencyID or component.itemID,1)
                 if not id then return end
@@ -344,15 +341,15 @@ function Catalog.OfferCostText(loc,favor)
             else return end
         end
         if #pieces>0 then return display(table.concat(pieces," + ")) end
-        if Catalog.IsVerifiedCoinOffer(loc) and loc.price==0 then return display(coin(0)) end
+        if Catalog.IsVerifiedCoinOffer(loc) and loc.price==0 then return display(ns.QuestValue.Money(0)) end
     end
     local amount=costInteger(loc.currencyAmount,1)
     if favor and amount then
         local price=costInteger(loc.price,1)
-        return display((price and coin(price).." + " or "")..amount.." Merchant's Favor")
+        return display((price and ns.QuestValue.Money(price).." + " or "")..amount.." Merchant's Favor")
     end
-    if Catalog.IsVerifiedCoinOffer(loc) then return display(coin(loc.price)) end
-    if not favor and not loc.costReadIncomplete and loc.hasExtendedCost~=true and costInteger(loc.price,1) then return display(coin(loc.price)) end
+    if Catalog.IsVerifiedCoinOffer(loc) then return display(ns.QuestValue.Money(loc.price)) end
+    if not favor and not loc.costReadIncomplete and loc.hasExtendedCost~=true and costInteger(loc.price,1) then return display(ns.QuestValue.Money(loc.price)) end
 end
 
 local function sourceLocation(raw,itemID)

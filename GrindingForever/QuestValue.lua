@@ -8,6 +8,25 @@ local _, ns = ...
 local E = ns.Forever
 local V = {}
 ns.QuestValue = V
+
+-- Money as GF shows it everywhere (vendor-flips ticket 03): each amount with the game's coin icon, as on its own Sell
+-- Price line. For text on screen only: the icons are texture codes, so compare and save copper amounts, never this text.
+-- Size 0 makes an icon as high as the text around it, whatever the font.
+local function coinIcon(metal) return '|TInterface\\MoneyFrame\\UI-' .. metal .. 'Icon:0:0:2:0|t' end
+local COINS = {{10000, coinIcon('Gold')}, {100, coinIcon('Silver')}, {1, coinIcon('Copper')}}
+local floor, concat = math.floor, table.concat
+-- Copper rounds to whole coins; empty coins are left out, and nothing (or no figure) is 0 copper.
+function V.Money(copper)
+    if type(copper) ~= 'number' or copper ~= copper then copper = 0 end
+    local left, parts = floor(copper + 0.5), {}
+    for _, coin in ipairs(COINS) do
+        local n = floor(left / coin[1])
+        if n > 0 then parts[#parts + 1] = n .. coin[2] end
+        left = left - n * coin[1]
+    end
+    return #parts > 0 and concat(parts, ' ') or '0' .. COINS[3][2]
+end
+
 if not E then return end
 local call, public = E.Call, E.Public
 
@@ -203,16 +222,6 @@ function V.XPAt(xp, questLevel, level)
     local diff = (level or 0) - (questLevel or level or 0)
     local factor = diff <= 5 and 1 or diff == 6 and 0.8 or diff == 7 and 0.6 or diff == 8 and 0.4 or diff == 9 and 0.2 or 0.1
     return math.floor(xp * factor)
-end
-
-function V.Money(copper)
-    copper = math.floor(copper or 0)
-    local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
-    local parts = {}
-    if g > 0 then parts[#parts + 1] = g .. 'g' end
-    if s > 0 then parts[#parts + 1] = s .. 's' end
-    if c > 0 or #parts == 0 then parts[#parts + 1] = c .. 'c' end
-    return table.concat(parts, ' ')
 end
 
 local function itemInfo(id)

@@ -181,12 +181,7 @@ end
 
 local function fee(amount)
     if amount == 0 then return 'Free' end
-    local values = {}
-    local gold, silver, copper = math.floor(amount / 10000), math.floor(amount / 100) % 100, amount % 100
-    if gold > 0 then values[#values+1] = gold..'g' end
-    if silver > 0 then values[#values+1] = silver..'s' end
-    if copper > 0 then values[#values+1] = copper..'c' end
-    return table.concat(values, ' ')
+    return ns.QuestValue.Money(amount)
 end
 
 local function trainerOffer(quote, selected)
