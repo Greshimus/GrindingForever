@@ -2,11 +2,13 @@
 -- fish or for skill-ups. Reads GrindingForeverFishingSpots (Data/FishingSpots.lua): per zone its waters, each with the
 -- Fishing skill to catch anything there (catch_from), the skill from which nothing gets away (no_getaways_from), its
 -- fish and shore spots. A water's skill rule is Classic's: a catch needs catch_from with pole, lure and other boosts,
--- and every bite counts toward a skill-up, even one that gets away, in any water.
+-- and every bite counts toward a skill-up, even one that gets away, in any water. Where Forever players contradict it
+-- (getaways_unconfirmed, farm routes ticket 24), only few fish get away from no_getaways_from, and the text says so.
 -- With a fish picked: the nearest water where it bites at the player's skill, else (red) the nearest where it bites,
 -- else the easiest water on the other continent. Distances are straight lines in world yards.
 -- With none (farm routes ticket 22): skill-ups come from catches only, in any water, so the nearest water where nothing
--- gets away (green: every cast counts) with the nearest where some still do (yellow: better fish) as a second line.
+-- gets away (green: every cast counts, or nearly where unconfirmed) with the nearest where some still do (yellow: better
+-- fish) as a second line.
 -- A card names its water as a destination and never says "here": the player is usually somewhere else (farm routes
 -- ticket 21).
 local _, ns = ...
@@ -105,6 +107,23 @@ local function placeName(place, zone)
     return place.name == zone and zone or (place.name .. ", " .. zone)
 end
 
+-- The skill from which a water stops losing fish, in words: "nothing gets away from Fishing 300".
+local function getawayText(place)
+    if place.getaways_unconfirmed then
+        return "few get away from about Fishing " .. place.no_getaways_from .. " (unconfirmed)"
+    end
+    return "nothing gets away from Fishing " .. place.no_getaways_from
+end
+FS.GetawayText = getawayText
+
+-- The same for a water that still loses fish at the player's skill.
+local function stillLosesText(place)
+    if place.getaways_unconfirmed then
+        return "some still get away, few from about Fishing " .. place.no_getaways_from .. " (unconfirmed)"
+    end
+    return "some still get away until Fishing " .. place.no_getaways_from
+end
+
 local PARTIAL = "Catch list incomplete (Classic figures)."
 
 local function cardFor(water, lines, red, heading)
@@ -125,7 +144,7 @@ end
 local function fishLines(item, skill, place)
     local chance, seasonal = fishIn(place, item)
     local name = nameOf(item)
-    local lines = { bitesText(name, place) .. "; nothing gets away from Fishing " .. place.no_getaways_from .. ".",
+    local lines = { bitesText(name, place) .. "; " .. getawayText(place) .. ".",
         name .. " " .. percent(chance) .. " of catches." }
     if not (skill and place.catch_from <= skill) then lines[#lines + 1] = needsLine(place, skill) end
     if seasonal then lines[#lines + 1] = name .. " is seasonal, months unknown." end
@@ -169,9 +188,9 @@ local function fishCard(item, skill, waters)
     return card
 end
 
--- How a water fishes at the player's skill (farm routes ticket 22): "green" every cast catches (nothing gets away), so
--- every cast counts toward a skill-up; "yellow" some fish get away (only catches count: slower skill-ups, better fish);
--- "red" too hard to catch anything. Nil without a skill.
+-- How a water fishes at the player's skill (farm routes ticket 22): "green" nothing gets away, so every cast counts
+-- toward a skill-up (nearly every cast where getaways_unconfirmed); "yellow" some fish get away (only catches count:
+-- slower skill-ups, better fish); "red" too hard to catch anything. Nil without a skill.
 local function colourOf(place, skill)
     if type(skill) ~= "number" then return nil end
     if skill < place.catch_from then return "red" end
@@ -198,9 +217,10 @@ local function skillUpCard(skill, waters, rank)
         local water = yellow or green or nearest
         lines[1] = "Fishing is at the top (" .. CAP .. "): no more skill-ups."
         if water == yellow then
-            lines[2] = "Better fish there: some still get away until Fishing " .. water.place.no_getaways_from .. "."
+            lines[2] = "Better fish there: " .. stillLosesText(water.place) .. "."
         elseif water == green then
-            lines[2] = "Every cast catches fish there."
+            lines[2] = water.place.getaways_unconfirmed and "Few fish get away there (unconfirmed)."
+                or "Every cast catches fish there."
             if red then
                 lines[3] = "Better fish: " .. placeName(red.place, red.zone) .. ", from Fishing " .. red.place.catch_from
                     .. " (lures and gear count), " .. floor(red.yards + 0.5) .. " yd."
@@ -213,13 +233,15 @@ local function skillUpCard(skill, waters, rank)
     end
     local water = green or yellow or nearest
     if water == green then
-        lines[1] = "Every cast catches fish there, so every catch counts toward a skill-up."
+        lines[1] = water.place.getaways_unconfirmed
+            and "Few fish get away there (unconfirmed), so nearly every cast counts toward a skill-up."
+            or "Every cast catches fish there, so every catch counts toward a skill-up."
         if yellow then
             lines[2] = "Better fish, slower skill-ups: " .. placeName(yellow.place, yellow.zone) .. ", "
                 .. floor(yellow.yards + 0.5) .. " yd."
         end
     elseif water == yellow then
-        lines[1] = "Your Fishing catches fish there; some still get away until Fishing " .. water.place.no_getaways_from
+        lines[1] = "Your Fishing catches fish there; " .. stillLosesText(water.place)
             .. ", and only catches count toward a skill-up."
     else
         lines[1] = needsLine(water.place, skill)

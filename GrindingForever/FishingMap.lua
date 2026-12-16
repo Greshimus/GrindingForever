@@ -1,7 +1,7 @@
 -- Fishing waters on the world map (farm routes ticket 22): one mark per water (a zone's open water or a subzone's own),
 -- on zone maps and continent maps, coloured by how it fishes at the player's Fishing (with pole, lure and gear):
--- green every cast catches (nothing gets away: the fastest skill-ups), yellow some fish get away (slower skill-ups,
--- better fish), faint red too hard ("needs Fishing N"). Skill-ups come from catches only, in any water, up to 300.
+-- green nothing gets away (few fish do where unconfirmed: the fastest skill-ups), yellow some fish get
+-- away (slower skill-ups, better fish), faint red too hard ("needs Fishing N"). Skill-ups come from catches only, in any water, up to 300.
 -- - When: with a fish picked on the Farming tab, only the waters where that fish bites; with none picked, every water
 --   after "Show on world map" on the Farming card, until the map closes. Nothing for characters without Fishing.
 -- - A mark sits on its water's shore spot nearest the middle of its spots. Hover: the water, its skills and fish.
@@ -98,10 +98,10 @@ end
 function FM.Tooltip(mark, item, skill)
     local FS, water = ns.FishingSpots, mark.water
     local p = water.place
-    local lines = { 'Catches from Fishing ' .. max(p.catch_from, 1) .. '; nothing gets away from Fishing '
-        .. p.no_getaways_from .. '.' }
+    local lines = { 'Catches from Fishing ' .. max(p.catch_from, 1) .. '; ' .. FS.GetawayText(p) .. '.' }
     if mark.colour == 'green' then
-        lines[2] = 'Green: every cast catches fish. Fastest skill-ups.'
+        lines[2] = p.getaways_unconfirmed and 'Green: few fish get away (unconfirmed). Fast skill-ups.'
+            or 'Green: every cast catches fish. Fastest skill-ups.'
     elseif mark.colour == 'yellow' then
         lines[2] = 'Yellow: some fish get away. Slower skill-ups, better fish.'
     else
