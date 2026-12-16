@@ -1990,9 +1990,11 @@ function P.Build(rows, s, pace, bags)
     pause()
     if ns.RingPlan then ns.RingPlan.TripOrder(blocks, s, lead, speed, faction) end
     pause()
-    -- Ready hand-ins in the zone you stand in, off the ring under way: one short trip first, then back to the ring
-    -- (RingPlan.lua R.HereHandIns, live-audit 33). The bag trip and a Holiday still go in front of it.
-    local hereRun = ns.RingPlan and ns.RingPlan.HereHandIns(blocks, s, lead, newBlock, addStop)
+    -- Ready hand-ins in the zone you stand in (off the ring under way) or within about a minute: one short trip first,
+    -- then back to the ring (RingPlan.lua R.HereHandIns, live-audit 33). The bag trip and a Holiday still go before it.
+    local leadMap = lead and lead.mapID
+    local hereRun
+    if ns.RingPlan then hereRun, blocks = ns.RingPlan.HereHandIns(blocks, s, lead, speed, newBlock, addStop) end
     if hereRun then
         routeBlock(hereRun, start, speed, faction)
         table.insert(blocks, 1, hereRun)
@@ -2014,11 +2016,12 @@ function P.Build(rows, s, pace, bags)
         pause()
     end
     -- A Holiday just over: its Return point's ring goes first, after a bag trip (holiday rings ticket 06).
-    if ns.RingPlan then ns.RingPlan.ReturnFirst(blocks) end
+    if ns.RingPlan then leadMap = ns.RingPlan.ReturnFirst(blocks) or leadMap end
     if ns.RingPlan then blocks = ns.RingPlan.Explode(blocks) end
     keepEvery(blocks, tail, rows, function(row) return made[row] end)
     S1.sortTail(tail)
-    return {blocks = blocks, tail = tail, order = orderOf(blocks, tail), pace = pace, level = level, speed = speed}
+    return {blocks = blocks, tail = tail, order = orderOf(blocks, tail), pace = pace, level = level, speed = speed,
+        leadMap = leadMap}
 end
 
 local function setReason(row, lines)
@@ -2057,10 +2060,11 @@ local function innText(inn, seconds)
 end
 
 local function spaces(n) return format('%d bag %s', n, n == 1 and 'space' or 'spaces') end
+local function handInWord(n) return n == 1 and 'hand-in' or 'hand-ins' end
 local function firstStopLine(b)
     if b.hereHandIns then
-        return format('Plan: %d ready %s here, then back to your ring. This trip: about %d min, %s.', #b.route,
-            #b.route == 1 and 'hand-in' or 'hand-ins', floor(b.minutes + 0.5), blockGains(b))
+        return format('Plan: %d ready %s nearby, then back to your ring. This trip: about %d min, %s.', #b.route,
+            handInWord(#b.route), floor(b.minutes + 0.5), blockGains(b))
     end
     if not b.bagRun then
         return format('Plan: stop 1 of %d in %s. This trip: about %d min, %s.%s', #b.route, b.zone, floor(b.minutes + 0.5), blockGains(b),
@@ -2194,9 +2198,9 @@ local function tripLine(word, b)
     local minutes = max(1, floor(b.minutes + 0.5))
     if b.bagRun then
         return format('%s: %s · %d %s · about %d min', word, b.freed > 0 and ('free ' .. spaces(b.freed)) or 'finish the bag trip',
-            n, n == 1 and 'hand-in' or 'hand-ins', minutes)
+            n, handInWord(n), minutes)
     end
-    local unit = b.hereHandIns and (n == 1 and 'hand-in' or 'hand-ins') or (n == 1 and 'quest' or 'quests')
+    local unit = b.hereHandIns and handInWord(n) or (n == 1 and 'quest' or 'quests')
     return format('%s: %s · %d %s · about %d min', word, b.zone, n, unit, minutes)
 end
 local function laterLine(blocks)
@@ -2534,7 +2538,10 @@ function S2.decision(rows, s, bags, elsewhere)
     if ns.RingPlan and ns.RingPlan.ZoneMoved(lock, rows, s) then return 'zone' end
     -- On a Zone ring the order is planned afresh only back at a Hub (RingPlan.lua, the Hub rules).
     local ring = ns.RingPlan and ns.RingPlan.Decide(lock, rows, s)
-    if ring ~= nil then return ring or nil end
+    if ring then return ring end
+    -- The ready hand-ins that go first changed: one came within reach, or they are done or left behind (live-audit 33).
+    if ns.RingPlan and ns.RingPlan.HereKey(lock.plan, rows, s, runSpeed(s)) ~= lock.here then return 'here' end
+    if ring == false then return nil end
     if (bags and bags.low or false) ~= lock.bagsLow then return 'bags' end
     if (P.clears or 0) ~= lock.clears then return 'dungeon' end
     local first = lock.plan.blocks[1]
@@ -2773,7 +2780,7 @@ function P.Apply(out, s)
             end
         end
         P.locked = {plan = plan, bagsLow = bags and bags.low or false, clears = P.clears or 0, ring = ns.RingPlan and ns.RingPlan.Lock(plan, rows, s),
-            zone = ns.RingPlan and ns.RingPlan.ZoneMark(rows, s)}
+            zone = ns.RingPlan and ns.RingPlan.ZoneMark(rows, s), here = ns.RingPlan and ns.RingPlan.HereKey(plan, rows, s, runSpeed(s))}
         P.cache = {sig = sig, plan = plan}
     end
     pause()
