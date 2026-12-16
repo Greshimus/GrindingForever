@@ -921,7 +921,7 @@ local function referenceEntrance(e)
     if e.mapID then return e end
     if type(e[1]) == 'number' then return {mapID = e[1], x = e[2], y = e[3], name = e[4]} end
 end
-local function dungeonFacts()
+local function buildDungeonFacts()
     local out, ref = {}, type(ns.DungeonReference) == 'table' and ns.DungeonReference or {}
     local function add(name, live, r)
         local levels = D.dungeonLevels and D.dungeonLevels[name]
@@ -952,6 +952,35 @@ local function dungeonFacts()
         if type(r) == 'table' and type(r.encounters) == 'table' and not out[name] then add(name, nil, r) end
     end
     return out
+end
+-- Kept while everything they are read from is the same: the plan asks several times for every step, and building them
+-- each time held one slice of a rebuild for 0.1-0.25 s (live-audit 39). Callers read them, never change them. A field
+-- buildDungeonFacts starts to read must be added to the see() lines below, or a change to it goes unnoticed.
+local factsKept = {from = {}, n = 0}
+local function dungeonFacts()
+    local from, n, same = factsKept.from, 0, factsKept.facts ~= nil
+    local function see(v)
+        n = n + 1
+        if from[n] ~= v then from[n], same = v, false end
+    end
+    local function seeList(list)
+        see(list)
+        see(type(list) == 'table' and #list or nil)
+    end
+    see(E.dungeons); see(ns.DungeonReference); see(D.dungeonLevels); see(D.dungeonEntrances)
+    for name, live in pairs(E.dungeons or EMPTY) do
+        see(name); see(live)
+        if type(live) == 'table' then
+            see(live.minimum); see(live.maximum); see(live.entrance); seeList(live.quests); seeList(live.bosses)
+        end
+    end
+    for name, r in pairs(type(ns.DungeonReference) == 'table' and ns.DungeonReference or EMPTY) do
+        see(name); see(r)
+        if type(r) == 'table' then see(r.entrance); seeList(r.quests); seeList(r.encounters) end
+    end
+    if same and factsKept.n == n then return factsKept.facts end
+    factsKept.facts, factsKept.n = buildDungeonFacts(), n
+    return factsKept.facts
 end
 P.DungeonFacts = dungeonFacts
 -- Boss drops that would be upgrades: shown as possibilities, never counted in the value.
@@ -2360,6 +2389,7 @@ end
 local function sortOut(out, s, pace)
     local kept, left, seen, awaiting = {}, {}, {}, {}
     for _, row in ipairs(out) do
+        pause()   -- the costliest pass with a full quest log (live-audit 39)
         local q = type(row) == 'table' and type(row.quest) == 'number' and (row.questStep or row.groupObjectives)
             and (row.kind == 'accept' or row.kind == 'objective') and not row.dungeonPrep and not row.dungeonPrerequisite and row.quest
         local drop = S1.aboveLevel(row, s)

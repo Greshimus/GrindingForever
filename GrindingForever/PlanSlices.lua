@@ -94,6 +94,7 @@ end
 local function body(j)
     local P = ns.ProfessionGuide
     P.Refresh()
+    S.Pause()   -- the redraw gets a frame of its own when the plan has spent this one (live-audit 39)
     for _, after in ipairs(j.afters) do after() end
 end
 
