@@ -1394,6 +1394,103 @@ function P.RepMissing(id)
     if not standing then return nil end
     return standing < need.standing and need.name or nil
 end
+-- ---------------------------------------------------------------- quests a giver didn't offer (live-audit 32)
+-- The quest data marks some quests as counting only while the game offers them (eligibility.liveOfferOnly): Forever
+-- changed or replaced many of them (Khan Shaka: after Gizmo for Warug, Warug offers only A Conqueror's Crown). When a
+-- giver's window lists its quests and leaves out one of these that it starts, GF stops planning it (Main.lua's
+-- Q.Eligible asks P.NotOffered) until the character's level changes or a quest is handed in to that giver: either can
+-- bring it. Talking to the giver again looks afresh. Kept in the character's save (E.db.notOffered: quest -> {npc, level}).
+local giverIndex
+-- Giver NPC -> the "offered live only" quests it starts.
+local function liveOnlyBy(npc)
+    if not giverIndex then
+        giverIndex = {}
+        local data = ns.ForeverQuestData
+        for q, f in pairs(data and data.quests or EMPTY) do
+            if type(q) == 'number' and type(f) == 'table' and type(f.eligibility) == 'table' and f.eligibility.liveOfferOnly then
+                for _, st in ipairs(f.starts or EMPTY) do
+                    if st.kind == 'npc' and type(st.id) == 'number' then
+                        giverIndex[st.id] = giverIndex[st.id] or {}
+                        local list = giverIndex[st.id]
+                        list[#list + 1] = q
+                    end
+                end
+            end
+        end
+    end
+    return giverIndex[npc] or EMPTY
+end
+local function notOfferedBook()
+    if not E.db then return nil end
+    E.db.notOffered = type(E.db.notOffered) == 'table' and E.db.notOffered or {}
+    return E.db.notOffered
+end
+-- A giver's window listed its quests: `offered` holds the quest IDs (gossip) and titles (greeting window) it offers,
+-- `held(q)` whether a quest is in the log. Returns true when what GF remembers changed.
+function P.SeeOffers(npc, offered, level, held)
+    local book = notOfferedBook()
+    if not (book and type(npc) == 'number' and type(offered) == 'table' and type(level) == 'number') then return false end
+    local ids, titles, changed = offered.ids or EMPTY, offered.titles or EMPTY, false
+    for _, q in ipairs(liveOnlyBy(npc)) do
+        local f = questFacts(q)
+        local listed = ids[q] or f and f.title and titles[f.title]
+        if listed or held and held(q) then
+            if book[q] then book[q], changed = nil, true end
+        elseif not (book[q] and book[q].npc == npc and book[q].level == level) then
+            book[q], changed = {npc = npc, level = level}, true
+        end
+    end
+    return changed
+end
+-- A quest was handed in: whatever its giver left out may be offered now. Returns true when something was let go.
+function P.HandedInTo(q)
+    local book = E.db and type(E.db.notOffered) == 'table' and E.db.notOffered
+    if not book then return false end
+    local to, changed = {}, false
+    for _, w in ipairs((questFacts(q) or EMPTY).ends or EMPTY) do if w.kind == 'npc' then to[w.id] = true end end
+    for id, entry in pairs(book) do
+        if type(entry) ~= 'table' or to[entry.npc] then book[id], changed = nil, true end
+    end
+    return changed
+end
+-- Whether a giver was seen leaving this quest out at the character's level.
+function P.NotOffered(q, level)
+    local book = E.db and type(E.db.notOffered) == 'table' and E.db.notOffered
+    local entry = book and book[q]
+    if type(entry) ~= 'table' then return false end
+    level = level or num(call(UnitLevel, 'player'))
+    return level ~= nil and entry.level == level
+end
+-- The open window's giver and its offers, read from the game.
+local function npcID()
+    local guid = call(UnitGUID, 'npc')
+    if not (public(guid) and type(guid) == 'string') then return nil end
+    local kind, id = guid:match('^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-')
+    if kind ~= 'Creature' then return nil end
+    return tonumber(id)
+end
+local function onLog(q)
+    local yes = call(C_QuestLog and C_QuestLog.IsOnQuest, q)
+    return public(yes) and yes == true
+end
+function P.ReadOffers(event)
+    local npc, offered = npcID(), {ids = {}, titles = {}}
+    if not npc then return false end
+    if event == 'QUEST_GREETING' then
+        for i = 1, num(call(GetNumAvailableQuests)) or 0 do
+            local title = call(GetAvailableTitle, i)
+            if public(title) and type(title) == 'string' then offered.titles[title] = true end
+        end
+    else
+        local rows = call(C_GossipInfo and C_GossipInfo.GetAvailableQuests)
+        if type(rows) ~= 'table' then return false end
+        for _, row in ipairs(rows) do
+            local id = type(row) == 'table' and num(row.questID)
+            if id then offered.ids[id] = true end
+        end
+    end
+    return P.SeeOffers(npc, offered, num(call(UnitLevel, 'player')), onLog)
+end
 S1.title = questTitle
 S1.criticalLine = function(why) return format('Plan: %s, so GF keeps it even if it gives little XP.', why) end
 end
@@ -3379,9 +3476,19 @@ end
 local events = type(CreateFrame) == 'function' and call(CreateFrame, 'Frame')
 if events then
     for _, event in ipairs({'TRAINER_SHOW', 'TRAINER_UPDATE', 'QUEST_DETAIL', 'QUEST_COMPLETE', 'PLAYER_LEVEL_UP', 'LEARNED_SPELL_IN_TAB', 'SPELLS_CHANGED',
-        'PLAYER_REGEN_ENABLED'}) do pcall(events.RegisterEvent, events, event) end
-    events:SetScript('OnEvent', function(_, event)
-        if event == 'PLAYER_REGEN_ENABLED' then
+        'PLAYER_REGEN_ENABLED', 'GOSSIP_SHOW', 'QUEST_GREETING', 'QUEST_TURNED_IN'}) do pcall(events.RegisterEvent, events, event) end
+    events:SetScript('OnEvent', function(_, event, arg1)
+        if event == 'GOSSIP_SHOW' or event == 'QUEST_GREETING' or event == 'QUEST_TURNED_IN' then
+            -- A giver left out (or offers again) a quest that counts only while offered (live-audit 32): plan afresh.
+            local ok, changed
+            if event == 'QUEST_TURNED_IN' then ok, changed = pcall(P.HandedInTo, num(arg1))
+            else ok, changed = pcall(P.ReadOffers, event) end
+            if ok and changed then
+                P.cache = nil
+                local planner = ns.ForeverQuestPlanner
+                if planner and planner.InvalidateRefreshCache then pcall(planner.InvalidateRefreshCache) end
+            end
+        elseif event == 'PLAYER_REGEN_ENABLED' then
             if P.watchDeferred then pcall(P.SyncWatches, P.last, E.state) end
         elseif event == 'QUEST_DETAIL' or event == 'QUEST_COMPLETE' then
             pcall(P.RecordOffer)

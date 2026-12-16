@@ -1637,11 +1637,17 @@ end
 --   intros shut each other off and only the Pledge shut off the other school; the game would let a player do both.
 -- * The Horde The Adventurer versions (Q5): 96638, 96652, 96656 and 96659 are copies of one quest. The data lists only
 --   96656 and 96659 shutting off 96652 and 96638.
+-- One set goes past the data (live-audit 32, owner 2026-12-15, "32 A"): Desolace's centaur clans. Magram Alliance and
+-- Gelkis Alliance (Horde; Brutal Politics and Strange Alliance for the Alliance) are one real choice, Magram named
+-- first ("Pick one: Magram Alliance (...), Gelkis Alliance (...)"). Each version heads a side: every quest that follows
+-- it in the data (its prerequisites, walked down), and the side's Buying Friendship. Once a side is taken, the other
+-- side's whole chain is gone for good, quests in the log included (A Conqueror's Crown costs 5000 Gelkis standing).
 local WRITTEN_SETS = {
     {kind = 'choice', 3630, 3632, 3634, 3635, 3637, 3526, 3629, 3633, 4181},
     {kind = 'copies', 96638, 96652, 96656, 96659},
+    {kind = 'choice', 1367, 1368, 1385, 1382, sides = {{1367, 1385, also = {94872}}, {1368, 1382, also = {94873}}}},
 }
-local writtenKind = {}
+local writtenKind, writtenSides = {}, {}
 -- Appends to `out` each quest of `list` not yet in `seen`.
 local function appendNew(out, seen, list)
     for _, m in ipairs(list) do if not seen[m] then seen[m] = true; out[#out + 1] = m end end
@@ -1683,8 +1689,51 @@ local function allSets()
         for _, q in ipairs(w) do appendNew(set, seen, setMemo[q] or EMPTY) end
         for _, m in ipairs(set) do setMemo[m] = set end
         writtenKind[set] = w.kind
+        if w.sides then writtenSides[set] = w.sides end
     end
     return setMemo
+end
+-- ---------------------------------------------------------------- sides of a written choice (live-audit 32)
+-- Quest -> {set, side number} for every quest on a side: its heads, every quest that follows them in the data (any
+-- prerequisite on the side, walked down) and the side's written extras.
+local sideMemo
+local function sideIndex()
+    if sideMemo then return sideMemo end
+    local data = ns.ForeverQuestData
+    if not data then return EMPTY end
+    allSets()
+    local after = {}
+    for q, f in pairs(data.quests or EMPTY) do
+        for _, p in ipairs(type(q) == 'number' and type(f) == 'table' and f.prerequisites or EMPTY) do
+            local pre = tonumber(p.pre)
+            if pre then
+                pre = math.abs(pre)
+                after[pre] = after[pre] or {}
+                after[pre][#after[pre] + 1] = q
+            end
+        end
+    end
+    sideMemo = {}
+    for set, sides in pairs(writtenSides) do
+        for n, side in ipairs(sides) do
+            local stack = {}
+            for _, q in ipairs(side) do stack[#stack + 1] = q end
+            for _, q in ipairs(side.also or EMPTY) do sideMemo[q] = {set, n} end
+            while stack[1] do
+                local q = table.remove(stack)
+                if not sideMemo[q] then
+                    sideMemo[q] = {set, n}
+                    for _, k in ipairs(after[q] or EMPTY) do stack[#stack + 1] = k end
+                end
+            end
+        end
+    end
+    return sideMemo
+end
+-- The side a quest is on, as (set, side number), or nil.
+function R.SideOf(q)
+    local e = type(q) == 'number' and sideIndex()[q]
+    if e then return e[1], e[2] end
 end
 -- The set a quest belongs to (quest IDs, the quest among them), or nil.
 function R.ShutOffSet(q) return type(q) == 'number' and allSets()[q] or nil end
@@ -1775,11 +1824,41 @@ local function takenBy(s, q)
     local l = live(s, q)
     return l ~= nil and (l.rewarded == true or l.rewarded == 1)
 end
+-- A written choice with sides (the centaur clans): the side taken is the one with the most quests done, else the one
+-- with a quest held (Feralheart: Magram's chain done to Gizmo for Warug with Gelkis Alliance still in his log keeps
+-- Magram). Returns that side's head the player took, else its head their faction sees.
+local function sideTaken(set, s)
+    local sides = writtenSides[set]
+    local done, held = {}, {}
+    for q, e in pairs(sideIndex()) do
+        if e[1] == set then
+            if inLog(s, q) then held[e[2]] = true
+            elseif takenBy(s, q) then done[e[2]] = (done[e[2]] or 0) + 1 end
+        end
+    end
+    local best
+    for n in ipairs(sides) do if (done[n] or 0) > (best and done[best] or 0) then best = n end end
+    if not best then for n in ipairs(sides) do if held[n] then best = n break end end end
+    if not best then return nil end
+    for _, q in ipairs(sides[best]) do if takenBy(s, q) then return q end end
+    for _, q in ipairs(sides[best]) do if sideAllows(q, s.faction) then return q end end
+    return sides[best][1]
+end
 -- The version of a set the player holds or has done (the one GF plans), or nil.
 local function taken(set, s)
     if type(set) ~= 'table' or type(s) ~= 'table' then return nil end
+    if writtenSides[set] then return sideTaken(set, s) end
     for _, m in ipairs(set) do if inLog(s, m) then return m end end
     for _, m in ipairs(set) do if takenBy(s, m) then return m end end
+end
+-- Whether a quest is on the side of a written choice the player didn't take (gone for good, held or not).
+function R.SideLost(q, s)
+    local set, n = R.SideOf(q)
+    if not set or type(s) ~= 'table' then return false end
+    local t = taken(set, s)
+    if not t then return false end
+    local _, tn = R.SideOf(t)
+    return tn ~= n
 end
 -- The quests whose being held or done shuts a quest off: the other versions of its set, and every quest its own data
 -- lists (eligibility.blockedQuests), whether or not that one shuts it off in return (zone-rings 33: one-way shut-offs
@@ -1798,6 +1877,7 @@ end
 -- asks; so does the Road to 60). Abandoned again, it comes back.
 function R.ShutOff(q, s)
     if type(q) ~= 'number' or type(s) ~= 'table' or inLog(s, q) then return false end
+    if R.SideLost(q, s) then return true end
     for _, m in ipairs(R.ShutOffBy(q)) do if takenBy(s, m) then return true end end
     return false
 end
@@ -1877,6 +1957,8 @@ function R.PickOne(out, s)
         local set = setOf(row)
         -- A pickup a held or done quest shuts off (one way, zone-rings 33): gone, as Main.lua's Q.Eligible has it.
         local keep = not (row.kind == 'accept' and R.ShutOff(row.quest, s))
+        -- The side of the centaur choice not taken: every step gone, the log's too (live-audit 32).
+        if keep and type(row) == 'table' and R.SideLost(row.quest, s) then keep = false end
         if keep and set then
             local key = set[1]
             if held[key] == nil then held[key] = taken(set, s) or false end

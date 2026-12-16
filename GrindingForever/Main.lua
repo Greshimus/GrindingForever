@@ -5551,6 +5551,8 @@ function Q.Eligible(id,s)
  if plan and plan.StartItemMissing and plan.StartItemMissing(id)then return false end
  -- Reputation a quest needs first (QuestPlan.lua P.RepMissing: A New Need for Shadow Protection wants Magram Friendly).
  if plan and plan.RepMissing and plan.RepMissing(id)then return false end
+ -- A giver's window left it out at this level (QuestPlan.lua P.NotOffered, live-audit 32: Khan Shaka at Warug).
+ if plan and plan.NotOffered and plan.NotOffered(id,s.level)then return false end
  if not Q.ProfessionAllows(id,s)then return false end
  if Q.seasonalQuests[id] and liveSeasonal(id)=='offer' then return true end
  local gates=q.eligibility
