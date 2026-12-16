@@ -62,6 +62,7 @@ end
 function E.NoteRecipeSource(recipe, npcID)
     ensureObserved()
     purchaseRecipes = nil
+    if Catalog.RebuildPurchaseRecipes then Catalog.RebuildPurchaseRecipes() end
     local key = recipe.spellID or recipe.learnableItemID
     local previous = observedByVendor[npcID]
     if not previous or not previous[key] then
@@ -834,7 +835,11 @@ function Catalog.Browse(checkpoint)
             profession = "First Aid", requiredSkill = potion.requiredSkill, locations = locations,
         })
     end
-    for _, recipe in pairs(E.recipes) do
+    -- Taken in one go, then merged with pauses: the same order as walking E.recipes itself, and a recipe added to it
+    -- between frames can't break the walk.
+    local observed = {}
+    for _, recipe in pairs(E.recipes) do observed[#observed + 1] = recipe end
+    for _, recipe in ipairs(observed) do
         local oldAlchemyPotion = recipe.spellID == 2337 or recipe.spellID == 3447
         if not oldAlchemyPotion or recipe.observed then merge(recipe) end
     end
@@ -853,11 +858,19 @@ function Catalog.Browse(checkpoint)
     return published
 end
 
-function Catalog.PurchaseRecipes()
-    if purchaseRecipes then return purchaseRecipes end
+-- The purchase list (live-audit 31). Built from the whole catalogue it is a visible freeze in one go, and every vendor
+-- seen at a merchant drops it (E.NoteRecipeSource): the recipe-vendor check then built it again in one frame, its worst
+-- case. Now, in the game, a dropped list is built again in the background, a few ms per frame (PURCHASE_SLICE_MS),
+-- starting over if another vendor is seen meanwhile. A caller that needs it before it is done finishes it: one that
+-- passes a pause (E.PlanPause) goes on step by step, pausing between steps inside a plan built in slices (outside one
+-- the pause does nothing, so the steps run back to back); a caller with no pause finishes it at once. The list is the
+-- same as one built in one go: the same code runs, only paused between its steps.
+local purchaseJob
+local PURCHASE_SLICE_MS = 4
+local function buildPurchaseRecipes(checkpoint)
     local rows = {}
     local sources = ns.ForeverCatalog and ns.ForeverCatalog.byItem or {}
-    for _, recipe in ipairs(Catalog.Browse()) do
+    for _, recipe in ipairs(Catalog.Browse(checkpoint)) do
         local itemID = recipe.learnableItemID
         local vendors = {}
         for _, loc in ipairs(recipe.locations) do
@@ -873,8 +886,56 @@ function Catalog.PurchaseRecipes()
         end
     end
     table.sort(rows, function(a, b) return a.spellID < b.spellID end)
-    purchaseRecipes = rows
     return rows
+end
+local function canSlice()
+    return type(debugprofilestop) == "function" and type(C_Timer) == "table" and type(C_Timer.After) == "function"
+end
+-- One step of the rebuild: up to `budget` ms, or to the end with no budget. A failed build is dropped; the next caller
+-- builds it in one go and so meets the error itself, as before.
+local function stepPurchaseJob(budget)
+    local job = purchaseJob
+    if not job then return end
+    job.budget, job.sliceStart = budget, budget and debugprofilestop() or nil
+    local ok, rows = coroutine.resume(job.thread)
+    if purchaseJob ~= job then return end
+    if not ok then purchaseJob = nil
+    elseif coroutine.status(job.thread) == "dead" then purchaseJob, purchaseRecipes = nil, rows end
+end
+local function schedulePurchaseJob()
+    local job = purchaseJob
+    if not job or job.scheduled then return end
+    job.scheduled = true
+    C_Timer.After(0, function()
+        job.scheduled = false
+        if purchaseJob == job then stepPurchaseJob(PURCHASE_SLICE_MS); schedulePurchaseJob() end
+    end)
+end
+local function startPurchaseJob()
+    purchaseJob = nil
+    if not canSlice() then return end
+    local job = {}
+    job.thread = coroutine.create(function()
+        return buildPurchaseRecipes(function()
+            if job.budget and debugprofilestop() - job.sliceStart >= job.budget then coroutine.yield() end
+        end)
+    end)
+    purchaseJob = job
+    schedulePurchaseJob()
+end
+Catalog.RebuildPurchaseRecipes = startPurchaseJob
+function Catalog.PurchaseRebuilding() return purchaseJob ~= nil end
+function Catalog.PurchaseRecipes(pause)
+    if purchaseRecipes then return purchaseRecipes end
+    if type(pause) ~= "function" then pause = nil end
+    if pause and not purchaseJob then startPurchaseJob() end
+    while purchaseJob do
+        stepPurchaseJob(pause and PURCHASE_SLICE_MS or nil)
+        if purchaseJob and pause then pause() end
+    end
+    if purchaseRecipes then return purchaseRecipes end
+    purchaseRecipes = buildPurchaseRecipes()
+    return purchaseRecipes
 end
 
 local recipeItemPrefixes = {

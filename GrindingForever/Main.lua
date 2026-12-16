@@ -342,6 +342,9 @@ function E.Snapshot()
  for tab=1,call(GetNumTalentTabs)or 0 do for i=1,call(GetNumTalents,tab)or 0 do local name,_,_,_,rank,maxRank=call(GetTalentInfo,tab,i);if name then s.talents[name]={rank=rank,maxRank=maxRank}end end end
  for i=1,call(GetNumFactions)or 0 do local name,_,standing,_,_,value,_,_,header,_,_,_,_,id=call(GetFactionInfo,i);if name and not header then s.reputations[id or name]={name=name,standing=standing,value=value}end end
  for _,f in ipairs(ns.ForeverFacts and ns.ForeverFacts.selfBuffs or{})do if call(IsPlayerSpell or IsSpellKnown,f.id)==true then s.known[f.id]=true end end
+ -- Which game events this snapshot has seen: the kept recipe-opportunity result is only shared between snapshots of the
+ -- same epoch (RecipeMemo, live-audit 31).
+ s.recipeEpoch=E.recipeEpoch
  E.state=s;return s
 end
 -- Where a plan built in slices may stop for this frame (PlanSlices.lua puts its S.Pause here; nothing outside a build).
@@ -714,18 +717,23 @@ function E.ResetVendorPollStats()
  for key in pairs(VendorMemo.stats)do VendorMemo.stats[key]=0 end
  return VendorMemo.stats
 end
+-- Keyed on the vendor facts (sourceRevision), not on Catalog.revision: that one also counts item names arriving from
+-- the server, which change no vendor, and wiped every lookup and vendor position many times a session (live-audit 31).
 function VendorMemo.Owner()
  local c,f=ns.RecipeCatalog,ns.ForeverCatalog
- local revision,sourceRevision=c and c.revision or 0,c and c.sourceRevision or 0
+ local sourceRevision=c and c.sourceRevision or 0
  local old=VendorMemo.cache
  if not old or old.catalog~=c or old.facts~=f or old.byItem~=(f and f.byItem)
-  or old.provider~=(c and c.PurchaseRecipes)or old.revision~=revision or old.sourceRevision~=sourceRevision then
+  or old.provider~=(c and c.PurchaseRecipes)or old.sourceRevision~=sourceRevision then
   old={catalog=c,facts=f,byItem=f and f.byItem,provider=c and c.PurchaseRecipes,
-   revision=revision,sourceRevision=sourceRevision,lookups={},worldLocations={}}
+   sourceRevision=sourceRevision,lookups={}}
   VendorMemo.cache=old
  end
  return old
 end
+-- Where each vendor is in world coordinates. It depends only on the vendor's own map position and the conversion, so it
+-- outlives a new vendor list and the character changing maps (live-audit 31: both wiped it before).
+VendorMemo.world={locations=setmetatable({},{__mode='k'}),generation=0}
 VendorMemo.fields={'npcID','mapID','x','y','source','kind','evidence','verifiedCoinCost','price','hasExtendedCost','requirement'}
 function VendorMemo.Stamp(rows)
  local stamp={rows=rows,count=#rows}
@@ -774,9 +782,10 @@ end
 VendorMemo.empty={}
 function E.RelevantPurchaseRecipes(state)
  local owner=VendorMemo.Owner();local c=owner.catalog
- local provider=c and c.PurchaseRecipes;local all=provider and provider()or VendorMemo.empty
+ -- A plan built in slices may pause while the catalogue builds the purchase list again (RecipeCatalog, live-audit 31).
+ local provider=c and c.PurchaseRecipes;local all=provider and provider(E.PlanPause)or VendorMemo.empty
  if owner.purchaseRows~=all then
-  owner.purchaseRows=all;owner.lookups={};owner.worldLocations={};owner.worldGeneration=(owner.worldGeneration or 0)+1;owner.relevant=nil
+  owner.purchaseRows=all;owner.lookups={};owner.relevant=nil
  end
  local signature={};for name,skill in pairs(state.skills or{})do signature[#signature+1]=name..':'..tostring(skill.rank)end
  table.sort(signature);signature=table.concat(signature,';')
@@ -801,76 +810,142 @@ function E.RecipeVendorDistance(position,location,distances)
  -- Preserve an explicitly replaced distance provider, including its dynamic
  -- conditions. The native optimization applies only to the original helper.
  if E.Distance~=VendorMemo.distanceProvider then return E.Distance(position,location)end
- local owner=VendorMemo.Owner();local provider=E.vendorWorldBase or E.World
+ local owner=VendorMemo.Owner();local world=VendorMemo.world;local provider=E.vendorWorldBase or E.World
  local native=C_Map and C_Map.GetWorldPosFromMapPos
- if owner.worldProvider~=provider or owner.worldNative~=native or owner.worldVector~=CreateVector2D
-  or owner.worldMap~=position.mapID or owner.worldZones~=(owner.facts and owner.facts.zones)then
-  owner.worldProvider,owner.worldNative,owner.worldVector,owner.worldMap,owner.worldZones=
-   provider,native,CreateVector2D,position.mapID,owner.facts and owner.facts.zones
-  owner.worldLocations={};owner.worldGeneration=(owner.worldGeneration or 0)+1
+ if world.provider~=provider or world.native~=native or world.vector~=CreateVector2D
+  or world.zones~=(owner.facts and owner.facts.zones)then
+  world.provider,world.native,world.vector,world.zones=provider,native,CreateVector2D,owner.facts and owner.facts.zones
+  world.locations=setmetatable({},{__mode='k'});world.generation=world.generation+1
  end
  local context=distances or{};local origin=context[VendorMemo]
- if not origin or origin.generation~=owner.worldGeneration or origin.owner~=owner
+ if not origin or origin.generation~=world.generation
   or origin.mapID~=position.mapID or origin.x~=position.x or origin.y~=position.y then
   local instance,x,y=E.World(position.mapID,position.x,position.y)
   VendorMemo.stats.originConversions=VendorMemo.stats.originConversions+1
   if instance and x and y then
    origin={instance=instance,worldX=x,worldY=y,mapID=position.mapID,x=position.x,y=position.y,
-    generation=owner.worldGeneration,owner=owner};context[VendorMemo]=origin
+    generation=world.generation};context[VendorMemo]=origin
   else origin=nil end
  end
- local target=owner.worldLocations[location]
+ local target=world.locations[location]
  if not target or target.mapID~=location.mapID or target.x~=location.x or target.y~=location.y then
   local instance,x,y=E.World(location.mapID,location.x,location.y)
   VendorMemo.stats.vendorConversions=VendorMemo.stats.vendorConversions+1
   if instance and x and y then
    target={instance=instance,worldX=x,worldY=y,mapID=location.mapID,x=location.x,y=location.y}
-   owner.worldLocations[location]=target
-  else target=nil;owner.worldLocations[location]=nil end
+   world.locations[location]=target
+  else target=nil;world.locations[location]=nil end
  else VendorMemo.stats.vendorWorldHits=VendorMemo.stats.vendorWorldHits+1 end
  if origin and target and origin.instance==target.instance then
   return math.sqrt((target.worldX-origin.worldX)^2+(target.worldY-origin.worldY)^2)
  end
 end
 
-function E.RecipeOpportunity(r,state,vendorDistances,milestones)
- if not A.IsRecipeAvailable(r)then return end
- state=state or E.state or E.Snapshot()
+-- The kept recipe-opportunity result (live-audit 31). The recipe-vendor check ran every 2 s while walking and at every
+-- plan, and worked out every recipe's gates afresh each time, almost always to the same answers. Now each recipe keeps the answers that do not depend on where the character stands:
+-- whether it can be bought at all, its vendors and their recorded prices, whether the recipe and each vendor is allowed,
+-- whether buying it still helps, and each profession's milestone craft. Each run redoes only the distances and the cheap
+-- live checks (money, the open vendor's stock, skipped vendors, a copy in the bags, whether it is known). The kept
+-- answers are dropped when what they depend on can have changed:
+--   * a snapshot taken after, or a run made after, a game event below (recipes learned, skill, bags, quests turned in,
+--     reputation, level, a vendor or trainer or trade-skill window);
+--   * another vendor list (VendorMemo.Owner), level or skill rank or cap.
+-- A state that did not come from E.Snapshot (no recipeEpoch) keeps nothing: each run works everything out, as before.
+E.recipeEpoch=0
+local RecipeMemo={stats={builds=0,reused=0,entries=0}}
+E.RecipeMemoStats=RecipeMemo.stats
+function E.RecipeMemoChanged()E.recipeEpoch=E.recipeEpoch+1 end
+do
+ local events=type(CreateFrame)=='function'and CreateFrame('Frame')
+ if events then
+  for _,event in ipairs({'PLAYER_ENTERING_WORLD','ADDON_LOADED','BAG_UPDATE_DELAYED','SKILL_LINES_CHANGED',
+   'LEARNED_SPELL_IN_TAB','NEW_RECIPE_LEARNED','SPELLS_CHANGED','TRADE_SKILL_SHOW','TRADE_SKILL_UPDATE',
+   'TRADE_SKILL_LIST_UPDATE','CRAFT_SHOW','CRAFT_UPDATE','TRAINER_SHOW','TRAINER_UPDATE','MERCHANT_SHOW',
+   'MERCHANT_UPDATE','MERCHANT_CLOSED','QUEST_TURNED_IN','UPDATE_FACTION','PLAYER_LEVEL_UP','PLAYER_TALENT_UPDATE'})do
+   pcall(events.RegisterEvent,events,event)
+  end
+  pcall(events.SetScript,events,'OnEvent',function()E.RecipeMemoChanged()end)
+ end
+end
+function RecipeMemo.For(state,milestones)
+ local epoch=state.recipeEpoch
+ if epoch==nil then return{recipes={},milestones=milestones or{}}end
+ local owner,memo=VendorMemo.Owner(),RecipeMemo.current
+ if memo and memo.state==state and memo.epoch==E.recipeEpoch and memo.owner==owner then return memo end
+ local skills={};for name,skill in pairs(state.skills or{})do skills[#skills+1]=name..'='..tostring(skill.rank)..'/'..tostring(skill.cap)end
+ table.sort(skills)
+ local key=table.concat({tostring(epoch),tostring(E.recipeEpoch),tostring(state.level),tostring(state.faction),
+  tostring(state.race),tostring(state.class),table.concat(skills,';')},'|')
+ if memo and memo.key==key and memo.owner==owner then
+  memo.state=state;RecipeMemo.stats.reused=RecipeMemo.stats.reused+1;return memo
+ end
+ memo={key=key,owner=owner,state=state,epoch=E.recipeEpoch,recipes={},milestones={}}
+ RecipeMemo.current=memo;RecipeMemo.stats.builds=RecipeMemo.stats.builds+1
+ return memo
+end
+-- What a recipe's buy row needs that does not depend on where the character stands; false when it can't be bought.
+-- Candidates are listed once in the order the vendor lookup gives them, so every run walks them in the same order as
+-- the first (the nearest wins; a tie goes to the lower NPC id, then the first seen).
+function RecipeMemo.Entry(r,state)
+ RecipeMemo.stats.entries=RecipeMemo.stats.entries+1
+ if not A.IsRecipeAvailable(r)then return false end
  local catalog=ns.RecipeCatalog
- if catalog and catalog.PurchasePolicyAllows and catalog.PurchasePolicyAllows(r,state)~=true then return end
+ if catalog and catalog.PurchasePolicyAllows and catalog.PurchasePolicyAllows(r,state)~=true then return false end
  local skill=r.profession and state.skills[r.profession]
- if not skill then return end
- if type(r.requiredSkill)~='number'or r.requiredSkill>skill.rank+25 then return end
+ if not skill then return false end
+ if type(r.requiredSkill)~='number'or r.requiredSkill>skill.rank+25 then return false end
  local itemID=r.learnableItemID or r.itemId or r.itemID
- if not itemID then return end
+ if not itemID then return false end
  local candidates,requirements,prices=VendorMemo.Lookup(r,itemID)
+ if not next(candidates) then return false end
+ local list={}
+ for _,candidate in pairs(candidates)do
+  local v=candidate.location;local npcID=v.npcID
+  list[#list+1]={location=v,npcID=npcID,price=prices[npcID] and prices[npcID].value,requirement=requirements[npcID]}
+ end
+ return{itemID=itemID,key=r.spellID or itemID,candidates=list,allowed={}}
+end
+function RecipeMemo.Allowed(entry,c,state,live)
+ if live then return recipeVendorAllowed(c.location,state,c.requirement,live)end
+ local allowed=entry.allowed[c]
+ if allowed==nil then allowed=recipeVendorAllowed(c.location,state,c.requirement,live)and true or false;entry.allowed[c]=allowed end
+ return allowed
+end
+function E.RecipeOpportunity(r,state,vendorDistances,milestones)
+ if not state then
+  if not A.IsRecipeAvailable(r)then return end
+  state=E.state or E.Snapshot()
+ end
+ local memo=RecipeMemo.For(state,milestones)
+ local entry=memo.recipes[r]
+ if entry==nil then entry=RecipeMemo.Entry(r,state);memo.recipes[r]=entry end
+ if not entry then return end
+ local skill=state.skills[r.profession]
+ local itemID,key=entry.itemID,entry.key
  local distanceContext=vendorDistances or{}
- if not next(candidates) then return end
- local key=r.spellID or itemID
  local deferred=E.db and E.db.recipeDeferred and E.db.recipeDeferred[key]
  local journey=E.db and E.db.journey or 'Leveling'
  if deferred and (deferred.journey or 'Leveling')~=journey then deferred=nil end
- local best,distance,bestPrice,bestCostText,recipeEligible
+ local best,distance,bestPrice,bestCostText
  local merchant=E.activeRecipeMerchant
- for _,candidate in pairs(candidates)do
-  local v=candidate.location
-  local npcID=v.npcID
+ for _,c in ipairs(entry.candidates)do
+  local v,npcID=c.location,c.npcID
   -- Movement polling visits many far-away sources. Reject their cached geometry
-  -- before querying live quest/reputation/seasonal gates; those gates remain live
-  -- for every nearby candidate rather than being cached as an eligible offer.
+  -- before querying live quest/reputation/seasonal gates; those gates are only
+  -- worked out for a nearby candidate, and kept with the recipe (RecipeMemo).
   local yards=vendorDistances and vendorDistances[v]
   if yards==nil then
    yards=E.RecipeVendorDistance(state.position,v,distanceContext)or false
    if vendorDistances then vendorDistances[v]=yards end
   end
   if yards and yards<=E.RecipeVendorRadius then
-   if recipeEligible==nil then recipeEligible=E.Eligible(r,state)end
-   local price=prices[npcID] and prices[npcID].value
+   if entry.eligible==nil then entry.eligible=E.Eligible(r,state)end
+   local price=c.price
    local live=merchant and merchant.npcID==npcID and merchant.items[itemID]
    if live and live.price~=nil then price=live.price end
-   if recipeEligible and not (deferred and deferred.npcID==npcID and not deferred.left)
+   if entry.eligible and not (deferred and deferred.npcID==npcID and not deferred.left)
       and not (live and (live.stock==0 or live.hasExtendedCost and not live.costText))
-      and recipeVendorAllowed(v,state,requirements[npcID],live)
+      and RecipeMemo.Allowed(entry,c,state,live)
       and not (price and num(state.money,0,1e12) and price>state.money)
       and (not distance or yards<distance or yards==distance and npcID<best.npcID) then
      best,distance,bestPrice,bestCostText=v,yards,price,live and live.costText
@@ -883,13 +958,18 @@ function E.RecipeOpportunity(r,state,vendorDistances,milestones)
  local completionist=journey=='Completionist'
  if not completionist then
   local progression=ns.ProfessionProgression
-  if not progression or not progression.CanBenefitFromPurchase(r,state,itemID)then return end
+  if not progression then return end
+  if entry.benefit==nil then
+   entry.benefit=progression.CanBenefitFromPurchase(r,state,itemID)and true or false
+   entry.rankUnlock=progression.IsRankUnlock(r,itemID)and true or false
+  end
+  if not entry.benefit then return end
   local gathering=ns.QuestGathering and ns.QuestGathering.Runtime
-  if gathering and not progression.IsRankUnlock(r,itemID)then
-   local covered=milestones and milestones[r.profession]
+  if gathering and not entry.rankUnlock then
+   local covered=memo.milestones[r.profession]
    if covered==nil then
     covered=gathering.HasMilestoneCraft(r.profession,state)
-    if milestones then milestones[r.profession]=covered end
+    memo.milestones[r.profession]=covered
    end
    if covered then return end
   end
@@ -1200,6 +1280,10 @@ end
 function E.CheckRecipeVendorPosition()
  -- Never beside a plan being built in slices (it reads the plan's vendor marks, live-audit 30).
  if ns.PlanSlices and ns.PlanSlices.Busy()then return false end
+ -- Nor while the catalogue builds the purchase list again after a vendor was seen: it finishes in the background within
+ -- a few frames, and the check runs at the next tick (live-audit 31; building it here was the check's worst freeze).
+ local catalog=ns.RecipeCatalog
+ if catalog and catalog.PurchaseRebuilding and catalog.PurchaseRebuilding()then return false end
  local state=P.character
  if not state.skills or not next(state.skills) then return false end
  local position=E.CurrentPosition()
@@ -14628,7 +14712,7 @@ local function observationKey(row)
  for _,id in ipairs(row.possibleObjectIDs or{})do values[#values+1]='object:'..tostring(id)end
  return table.concat(values,'|')
 end
-local personalScope
+local personalScope,personalFrame
 local function personal()
  local G=ns.GatheringObserver
  local token=E and E.snapshotScope and E.snapshotToken
@@ -14640,6 +14724,15 @@ local function personal()
  if token and personalScope and personalScope.token==token and personalScope.owner==owner
   and personalScope.observer==G and personalScope.provider==provider and personalScope.memory==memory then
   return personalScope.rows,personalScope.version
+ end
+ -- Once per frame (live-audit 31): the map-source version is a cache key for the source index, the map sites, the world
+ -- markers and the source jobs, asked for many times a frame, and each ask walked every gathered node.
+ -- GetTime() is the same all frame; a node gathered this frame counts from the next one.
+ local frame=type(GetTime)=='function'and GetTime()or nil
+ if frame and personalFrame and personalFrame.at==frame and personalFrame.owner==owner and personalFrame.observer==G
+  and personalFrame.provider==provider and personalFrame.memory==memory then
+  F.CoverageStats.versionReused=(F.CoverageStats.versionReused or 0)+1
+  return personalFrame.rows,personalFrame.version
  end
  personalScope=nil
  local rows,rawVersion=read(provider)
@@ -14698,6 +14791,7 @@ local function personal()
  if changed then personalEpoch=personalEpoch+1 end
  personalMapSignatures,canonicalRows,canonicalByKey=signatures,nextRows,nextByKey
  if token then personalScope={token=token,owner=owner,observer=G,provider=provider,memory=memory,rows=canonicalRows,version=personalEpoch}end
+ personalFrame=frame and{at=frame,owner=owner,observer=G,provider=provider,memory=memory,rows=canonicalRows,version=personalEpoch}or nil
  return canonicalRows,personalEpoch
 end
 function F.ResourceSites(mapID,wanted)
