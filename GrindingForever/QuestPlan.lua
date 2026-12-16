@@ -1398,8 +1398,9 @@ end
 -- The quest data marks some quests as counting only while the game offers them (eligibility.liveOfferOnly): Forever
 -- changed or replaced many of them (Khan Shaka: after Gizmo for Warug, Warug offers only A Conqueror's Crown). When a
 -- giver's window lists its quests and leaves out one of these that it starts, GF stops planning it (Main.lua's
--- Q.Eligible asks P.NotOffered) until the character's level changes or a quest is handed in to that giver: either can
--- bring it. Talking to the giver again looks afresh. Kept in the character's save (E.db.notOffered: quest -> {npc, level}).
+-- Q.Eligible asks P.NotOffered) once every giver of it was seen leaving it out, until the character's level changes, a
+-- quest is handed in to that giver, or one of its prerequisites is handed in anywhere: each can bring it. Talking to
+-- the giver again looks afresh. Kept in the character's save (E.db.notOffered: quest -> {level, npcs = {[npc] = true}}).
 local giverIndex
 -- Giver NPC -> the "offered live only" quests it starts.
 local function liveOnlyBy(npc)
@@ -1420,46 +1421,65 @@ local function liveOnlyBy(npc)
     end
     return giverIndex[npc] or EMPTY
 end
+-- What GF remembers (nil when there is nothing), and the same made ready to write to.
+local function notOfferedRead() return E.db and type(E.db.notOffered) == 'table' and E.db.notOffered or nil end
 local function notOfferedBook()
     if not E.db then return nil end
-    E.db.notOffered = type(E.db.notOffered) == 'table' and E.db.notOffered or {}
+    E.db.notOffered = notOfferedRead() or {}
     return E.db.notOffered
 end
 -- A giver's window listed its quests: `offered` holds the quest IDs (gossip) and titles (greeting window) it offers,
--- `held(q)` whether a quest is in the log. Returns true when what GF remembers changed.
-function P.SeeOffers(npc, offered, level, held)
+-- `held(q)` whether a quest is in the log, `title(q)` the game's own title (a client in another language). Returns
+-- true when what GF remembers changed. Marks from an earlier level are let go.
+function P.SeeOffers(npc, offered, level, held, title)
     local book = notOfferedBook()
     if not (book and type(npc) == 'number' and type(offered) == 'table' and type(level) == 'number') then return false end
     local ids, titles, changed = offered.ids or EMPTY, offered.titles or EMPTY, false
+    for q, entry in pairs(book) do
+        if type(entry) ~= 'table' or entry.level ~= level then book[q], changed = nil, true end
+    end
     for _, q in ipairs(liveOnlyBy(npc)) do
         local f = questFacts(q)
-        local listed = ids[q] or f and f.title and titles[f.title]
+        local own = title and title(q)
+        local listed = ids[q] or f and f.title and titles[f.title] or own and titles[own]
+        local entry = book[q]
         if listed or held and held(q) then
-            if book[q] then book[q], changed = nil, true end
-        elseif not (book[q] and book[q].npc == npc and book[q].level == level) then
-            book[q], changed = {npc = npc, level = level}, true
+            if entry then book[q], changed = nil, true end
+        elseif not (entry and entry.npcs and entry.npcs[npc]) then
+            entry = entry or {level = level, npcs = {}}
+            entry.npcs[npc], book[q], changed = true, entry, true
         end
     end
     return changed
 end
--- A quest was handed in: whatever its giver left out may be offered now. Returns true when something was let go.
+-- A quest was handed in: what its giver left out, and the quests it is a prerequisite of, may be offered now. Returns
+-- true when something was let go.
 function P.HandedInTo(q)
-    local book = E.db and type(E.db.notOffered) == 'table' and E.db.notOffered
-    if not book then return false end
+    local book = notOfferedRead()
+    if not book or type(q) ~= 'number' then return false end
     local to, changed = {}, false
     for _, w in ipairs((questFacts(q) or EMPTY).ends or EMPTY) do if w.kind == 'npc' then to[w.id] = true end end
     for id, entry in pairs(book) do
-        if type(entry) ~= 'table' or to[entry.npc] then book[id], changed = nil, true end
+        local free = type(entry) ~= 'table' or type(entry.npcs) ~= 'table'
+        for npc in pairs(not free and entry.npcs or EMPTY) do if to[npc] then free = true end end
+        for _, p in ipairs(not free and (questFacts(id) or EMPTY).prerequisites or EMPTY) do
+            if math.abs(tonumber(p.pre) or 0) == q then free = true end
+        end
+        if free then book[id], changed = nil, true end
     end
     return changed
 end
--- Whether a giver was seen leaving this quest out at the character's level.
+-- Whether every giver of this quest was seen leaving it out at the character's level.
 function P.NotOffered(q, level)
-    local book = E.db and type(E.db.notOffered) == 'table' and E.db.notOffered
+    local book = notOfferedRead()
     local entry = book and book[q]
-    if type(entry) ~= 'table' then return false end
+    if type(entry) ~= 'table' or type(entry.npcs) ~= 'table' then return false end
     level = level or num(call(UnitLevel, 'player'))
-    return level ~= nil and entry.level == level
+    if level == nil or entry.level ~= level then return false end
+    for _, st in ipairs((questFacts(q) or EMPTY).starts or EMPTY) do
+        if st.kind == 'npc' and not entry.npcs[st.id] then return false end
+    end
+    return true
 end
 -- The open window's giver and its offers, read from the game.
 local function npcID()
@@ -1489,7 +1509,11 @@ function P.ReadOffers(event)
             if id then offered.ids[id] = true end
         end
     end
-    return P.SeeOffers(npc, offered, num(call(UnitLevel, 'player')), onLog)
+    local function gameTitle(q)
+        local t = call(C_QuestLog and C_QuestLog.GetTitleForQuestID, q)
+        return public(t) and type(t) == 'string' and t ~= '' and t or nil
+    end
+    return P.SeeOffers(npc, offered, num(call(UnitLevel, 'player')), onLog, gameTitle)
 end
 S1.title = questTitle
 S1.criticalLine = function(why) return format('Plan: %s, so GF keeps it even if it gives little XP.', why) end

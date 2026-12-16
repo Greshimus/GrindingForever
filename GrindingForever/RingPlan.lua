@@ -1825,8 +1825,8 @@ local function takenBy(s, q)
     return l ~= nil and (l.rewarded == true or l.rewarded == 1)
 end
 -- A written choice with sides (the centaur clans): the side taken is the one with the most quests done, else the one
--- with a quest held (Feralheart: Magram's chain done to Gizmo for Warug with Gelkis Alliance still in his log keeps
--- Magram). Returns that side's head the player took, else its head their faction sees.
+-- with a quest held (Magram's chain done to Gizmo for Warug, with Gelkis Alliance still in the log, keeps Magram); on a
+-- tie the side written first (Magram). Returns that side's head the player took, else its head their faction sees.
 local function sideTaken(set, s)
     local sides = writtenSides[set]
     local done, held = {}, {}
@@ -1958,7 +1958,7 @@ function R.PickOne(out, s)
         -- A pickup a held or done quest shuts off (one way, zone-rings 33): gone, as Main.lua's Q.Eligible has it.
         local keep = not (row.kind == 'accept' and R.ShutOff(row.quest, s))
         -- The side of the centaur choice not taken: every step gone, the log's too (live-audit 32).
-        if keep and type(row) == 'table' and R.SideLost(row.quest, s) then keep = false end
+        if keep and R.SideLost(row.quest, s) then keep = false end
         if keep and set then
             local key = set[1]
             if held[key] == nil then held[key] = taken(set, s) or false end
