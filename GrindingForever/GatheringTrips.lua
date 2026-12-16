@@ -80,6 +80,9 @@ local function yards(a, b)
     if p and q and p[1] == q[1] then return ((p[2] - q[2]) ^ 2 + (p[3] - q[3]) ^ 2) ^ 0.5 end
 end
 local function spot(mapID, x, y, name) return {mapID = mapID, x = x, y = y, name = name} end
+-- A plan built in slices may stop here for this frame (PlanSlices.lua, live-audit 30): the route search reads every
+-- nearby zone's cards, tens of ms on a fresh Hub.
+local function pause() local f = E.PlanPause if f then f() end end
 
 -- ---------------------------------------------------------------- what a zone's nodes need
 -- The skill that gathers SHARE of the zone's nodes of that kind (FarmingPlanner's known nodes, from Main.lua's
@@ -107,8 +110,18 @@ end
 
 -- The next zone: the Road to 60's next ring after this one (QuestRoadmap.lua P.RoadNextRing). The road walks the rings
 -- in the Band's order (live-audit 05's next-ring rule, live-audit 11), so this is where GF sends the player next.
+-- The road is never worked out at once here (live-audit 30): asked for at a Hub after a Petal's hand-ins, with its key
+-- changed and two minutes gone, it froze the game for over a second (capture B, 2026-12-14). The road already known
+-- (out of date, or worked out before a level-up or a flight path) answers now, and a new one is worked out a slice per
+-- frame; GF plans again once it is ready. Only the session's first road (the plan at login) is still worked out at once.
 local function nextZone(s, here)
-    local c = P.RoadNextRing and P.RoadNextRing(s, P.last, here)
+    if not P.RoadNextRing then return nil end
+    if not P.roadLastKnown then
+        local c = P.RoadNextRing(s, P.last, here)
+        return c and c.mapID
+    end
+    local c, road = P.RoadNextRing(s, P.last, here, 'shown')
+    if not road then c = P.RoadNextRingIn(P.roadLastKnown, here) end
     return c and c.mapID
 end
 G.NextZone = nextZone
@@ -125,10 +138,12 @@ end
 -- The profession furthest behind on this ring: {kind, rank, cap, goal, urgent}, or nil.
 function G.Need(s, here)
     local level = tonumber(s.level) or 1
-    local after = nextZone(s, here)
+    local after, asked
     local best
     for _, kind in ipairs(ORDER) do
         local rank, cap = rankOf(s, kind)
+        -- The next zone only matters with a gathering profession (the road is not asked for without one).
+        if rank and not asked then asked, after = true, nextZone(s, here) end
         if rank then
             local nowNeed, nextNeed = G.ZoneNeed(kind, here), after and G.ZoneNeed(kind, after)
             local need = max(nowNeed or 0, nextNeed or 0)
@@ -605,6 +620,7 @@ function G.BestRoute(kind, rank, goal, from, s, wanted, around)
             for _, r in ipairs(refs) do if zoneGap(zone, r) <= RIDE_YARDS then close = true break end end
         end
         if close then
+            pause()
             for line in text:gmatch('[^\n]+') do
                 local fits
                 if want then
@@ -614,6 +630,7 @@ function G.BestRoute(kind, rank, goal, from, s, wanted, around)
                     for i = 1, #marks do if yields:find(marks[i], 1, true) then fits = true break end end
                 end
                 local route = fits and lookup.Decode(zone, line)
+                if route then pause() end
                 if route and route.min_level <= level then
                     local seconds, reach = 0, rank or 0
                     if kind then seconds, reach = simulate(route, skills, rank, goal) end
@@ -884,7 +901,9 @@ function G.Update(s)
     local tracked, recipes = G.Tracked(snap)
     local short = false
     for id, n in pairs(tracked) do if count(id) < n then short = true end end
+    pause()
     local behind = G.BehindNeeds(s)
+    pause()
     for id, n in pairs(behind) do if count(id) < n then short = true end end
     local supplySkip = db.gatheringSkip and db.gatheringSkip.supplies
     if short and type(supplySkip) == 'table' then
@@ -893,6 +912,7 @@ function G.Update(s)
     end
     if not need and not short then return end
     local path = G.PathNeeds(snap)
+    pause()
     for id, n in pairs(behind) do path[id] = max(path[id] or 0, n) end
     local wanted = wantedList(short and tracked or {}, path, behind)
     -- Measured from the Hub's own spot (the ride from the Hub; and the choice holds while the player walks about in it).

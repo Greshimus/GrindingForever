@@ -150,7 +150,9 @@ local craftingIndex
 local function inCraftingScope(work, ...)
  if craftingIndex then return work(...) end
  craftingIndex = {}
- local ok, result = pcall(work, ...)
+ -- A plan built in slices pauses inside `work` (PlanSlices.lua, live-audit 30): its pcall lets the pauses through.
+ local slices = ns.PlanSlices
+ local ok, result = (slices and slices.Pcall or pcall)(work, ...)
  craftingIndex = nil
  if not ok then error(result, 0) end
  return result
@@ -977,6 +979,7 @@ local refresh = P.Refresh
 local function refreshGrouped(...)
  local rows = refresh(...)
  if ns.FarmingPlanner and ns.FarmingPlanner.route then return rows end
+ if E.PlanPause then E.PlanPause() end
  P.steps = Steps.Group(Steps.RouteGroups(rows, E.state), E.state)
  P.firstPending = P.steps[1] and P.steps[1].id
  return P.steps

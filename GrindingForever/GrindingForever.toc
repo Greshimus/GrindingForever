@@ -124,3 +124,4 @@ QuestMap.lua
 FishingMap.lua
 StatFish.lua
 Options.lua
+PlanSlices.lua

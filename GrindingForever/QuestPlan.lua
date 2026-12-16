@@ -256,6 +256,12 @@ end
 local HOME_FLIGHT = {Human = 352, Dwarf = 1573, Gnome = 1573, NightElf = 3838, Orc = 3310, Troll = 3310, Scourge = 4551, Tauren = 2995}
 local NODE_MATCH_YARDS, FLIGHT_NEAR_SECONDS, GUESS_QUESTS, MEASURED_OVERHEAD = 250, 90, 2, 30
 local EMPTY = {}
+-- Where a plan built in slices may stop for this frame (PlanSlices.lua, live-audit 30): only between the planner's own
+-- steps, never inside a pcall, a sort or a callback. Nothing happens outside a sliced build.
+local function pause()
+    local f = E.PlanPause
+    if f then f() end
+end
 P.flightStamp, P.FlightMatchYards = 0, NODE_MATCH_YARDS
 local function spot(loc, extra)
     local w = world(loc)
@@ -1815,6 +1821,7 @@ function P.Build(rows, s, pace, bags)
             end
             if not addStop(b, st) then tail[#tail + 1] = st end
         end
+        pause()
     end
     -- A zone with a Zone ring is one block, routed round the ring (RingPlan.lua) and cut into Petals at the end.
     for _, b in ipairs(blocks) do b.ring = not b.bagRun and ns.RingPlan and ns.RingPlan.Has(b.mapID) or nil end
@@ -1828,10 +1835,12 @@ function P.Build(rows, s, pace, bags)
         blocks = ns.RingPlan.Critical(blocks, s, newBlock, addStop, homeMap)
         blocks = ns.RingPlan.NoCriticalTrips(blocks, s, tail, homeMap, newBlock, addStop)
     end
+    pause()
     for _, b in ipairs(blocks) do
         routeBlock(b, start, speed, faction)
         -- A Holiday starting at a Hub: the ring's walk from here is the Return point (holiday rings ticket 06).
         if b.ring and ns.RingPlan then ns.RingPlan.SaveReturn(b) end
+        pause()
     end
     -- No score picks the first trip (live-audit 05; owner's rule: Band, Ring and Petal replace the score order). The
     -- ring the player is on leads (the Petal lock, zone-rings 26; else the zone-rings 24 finder): after a reload or a
@@ -1857,7 +1866,9 @@ function P.Build(rows, s, pace, bags)
     end
     -- Every trip in one fixed order (live-audit 06): Class trips, dungeon trips (zone-rings 08), the trip that leads,
     -- hand-in Trips, then the Band's order. No score: the order changes only when the trips do.
+    pause()
     if ns.RingPlan then ns.RingPlan.TripOrder(blocks, s, lead, speed, faction) end
+    pause()
     -- The bag trip goes first; the other trips follow from where it ends.
     if run and run.stops[1] then
         routeBlock(run, start, speed, faction)
@@ -1870,7 +1881,9 @@ function P.Build(rows, s, pace, bags)
     -- A zone's loops run back to back; each later trip is routed from where the one before ends.
     if #blocks > 1 then
         blocks = S2.keepSiblings(blocks)
+        pause()
         routeLater(blocks, start, speed, faction)
+        pause()
     end
     -- A Holiday just over: its Return point's ring goes first, after a bag trip (holiday rings ticket 06).
     if ns.RingPlan then ns.RingPlan.ReturnFirst(blocks) end
@@ -2545,8 +2558,10 @@ function P.Apply(out, s)
         -- An item made or bought (the Flask of Supreme Power) is a Hub errand on its quest's step, never a Stop.
         ns.RingPlan.HubErrands(out)
     end
+    pause()
     -- Obsolete quests leave the leveling steps; critical ones stay (Stage 1).
     P.left, P.awaiting = S1.sortOut(out, s, pace)
+    pause()
     -- Inside a dungeon its steps are no part of the plan: they go first, once the plan is made (ticket zone-rings 16).
     local insideSteps = ns.RingPlan and ns.RingPlan.TakeInside(out, s)
     -- A due Class trip's next pickup is a step wherever its giver stands (ticket zone-rings 19).
@@ -2555,8 +2570,10 @@ function P.Apply(out, s)
     if ns.RingPlan then ns.RingPlan.HolidayRows(out, s) end
     -- A Gathering trip carries on, ends (back to the ring at the nearest Hub) or starts at a Hub (farm routes ticket 13).
     if ns.GatheringTrips then ns.GatheringTrips.Update(s) end
+    pause()
     -- A faraway trainer's Profession trip carries on, ends or starts at a Hub (crafting plan ticket 10).
     if ns.ProfessionTrips then ns.ProfessionTrips.Update(s) end
+    pause()
     -- A hand-in step GF has no spot for says so (or names the NPC) instead of staying blank.
     for _, row in ipairs(out) do
         if type(row) == 'table' and row.kind == 'turnin' and type(row.quest) == 'number' and type(row.destination) ~= 'table' then
@@ -2585,6 +2602,7 @@ function P.Apply(out, s)
     end
     -- The Petal lock (zone-rings 26) reads this pass's progress before Stage 2 decides.
     if ns.RingPlan then ns.RingPlan.Track(s, out, P.moved) end
+    pause()
     local slots, rows = {}, {}
     for i, row in ipairs(out) do
         if reorderable(row) and #rows < MAX_PLANNED then slots[#slots + 1], rows[#rows + 1] = i, row end
@@ -2606,8 +2624,11 @@ function P.Apply(out, s)
         end
         if why then
             if ns.RingPlan then ns.RingPlan.Prepare(why, s) end
+            pause()
             plan = P.Build(rows, s, pace, bags)
+            pause()
             plan.dungeons = P.Dungeons(s, pace)
+            pause()
             plan.decision = why
             -- Questing in a zone off the plan: GF follows it when it's worth it, otherwise says so and keeps its plan.
             local here = s.position and s.position.mapID
@@ -2622,6 +2643,7 @@ function P.Apply(out, s)
             zone = ns.RingPlan and ns.RingPlan.ZoneMark(rows, s)}
         P.cache = {sig = sig, plan = plan}
     end
+    pause()
     P.last = plan
     -- The rows the plan placed go in plan order; any it missed follow them (live-audit 03). Never the whole old order.
     local listed, seq, used = {}, {}, {}
@@ -2661,15 +2683,18 @@ function P.Apply(out, s)
         plan.notes[1] = format('Plan: GF has no worthwhile quests for you in %s.', back.zone)
     end
     if trainingNote then plan.notes[#plan.notes + 1] = trainingNote.text end
+    pause()
     plan.reminders = P.DungeonReminders(s)
     if plan.reminders[1] then plan.notes[#plan.notes + 1] = 'Plan: ' .. P.ReminderText(plan.reminders[1]) end
     while #plan.notes > 2 do table.remove(plan.notes) end
     local inn, innSeconds
     if firstBlock and firstBlock.last then inn, innSeconds = P.StoppingPoint(firstBlock.last, s, plan.speed) end
     plan.stop = inn and innSeconds and {inn = inn, seconds = innSeconds} or nil
+    pause()
     plan.farm = P.FarmPlan(s, pace)
     plan.weapon = P.WeaponTraining(s, plan)
     annotate(plan)
+    pause()
     for i, row in ipairs(insideSteps or EMPTY) do table.insert(out, i, row) end
     local at = 1
     while out[at] and (out[at].insideStep or out[at].urgentBags or out[at].kind == 'train' or out[at].trainingRequired) do at = at + 1 end
@@ -2733,6 +2758,7 @@ function P.Apply(out, s)
         end
         for k, row in ipairs(after) do table.insert(out, pos + k - 1, row) end
     end
+    pause()
     -- A dungeon's own quests waiting for the run: one line each, under Later.
     local onTop = {}
     for _, row in ipairs(S1.awaitingRows(P.awaiting, s)) do
@@ -2743,9 +2769,11 @@ function P.Apply(out, s)
         if not dismissed(row.id) then out[#out + 1] = row end
     end
     -- A Gathering trip under way: its rows just before the ring's own (GatheringTrips.lua, farm routes ticket 13).
+    pause()
     if ns.GatheringTrips then ns.GatheringTrips.Insert(out, plan, s, at) end
     -- A faraway trainer's Profession trip (ahead of a Gathering trip) and the specialization choices (ticket 10).
     if ns.ProfessionTrips then ns.ProfessionTrips.Insert(out, plan, s, at) end
+    pause()
     -- A due dungeon's line at its entrance goes on top (zone-rings 31, Q5 C).
     for i, row in ipairs(onTop) do table.insert(out, i, row) end
     -- A Capital visit (zone-rings 29): one line under Later while held, else its stops lead (CapitalVisit.lua).
@@ -2755,6 +2783,7 @@ function P.Apply(out, s)
         if ok then visit, visitLater, visitName = n or 0, later, name else P.lastError = 'visit: ' .. tostring(n) end
         if visitLater and not dismissed(visitLater.id) then out[#out + 1] = visitLater end
     end
+    pause()
     P.StartingStep(s, out)
     markTrips(out, plan, after)
     if visit > 0 then P.MarkVisit(out, plan, visit, visitName) end
@@ -2786,11 +2815,14 @@ local function holidayRingOnly(list)
 end
 E.Order = function(rows, s, ...)
     local out = baseOrder(rows, s, ...)
-    -- P.Apply changes the list in place; on an error the plan is paused (live-audit 16), never the usual order.
+    pause()
+    -- P.Apply changes the list in place; on an error the plan is paused (live-audit 16), never the usual order. In a plan
+    -- built in slices the pcall lets its pauses through (PlanSlices.lua, live-audit 30).
     local eligible = {}
     for i, row in ipairs(out) do eligible[i] = row end
     P.lastError, P.paused = nil, nil
-    local ok, result = pcall(P.Apply, out, s or E.state)
+    local slices = ns.PlanSlices
+    local ok, result = (slices and slices.Pcall or pcall)(P.Apply, out, s or E.state)
     if ok and type(result) == 'table' then
         P.lastGood = P.Snapshot(result, eligible)
         return holidayRingOnly(result)

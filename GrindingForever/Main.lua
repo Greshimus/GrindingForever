@@ -344,23 +344,23 @@ function E.Snapshot()
  for _,f in ipairs(ns.ForeverFacts and ns.ForeverFacts.selfBuffs or{})do if call(IsPlayerSpell or IsSpellKnown,f.id)==true then s.known[f.id]=true end end
  E.state=s;return s
 end
--- Reuse one live snapshot only inside a synchronous guide refresh. Never
--- retain it across events or movement, and always restore APIs after errors.
-function E.WithSnapshot(fn,...)
- if E.snapshotScope then return fn(...)end
+-- Where a plan built in slices may stop for this frame (PlanSlices.lua puts its S.Pause here; nothing outside a build).
+function E.PlanPause()end
+-- Reuse one live snapshot only inside a guide refresh. Never retain it across events or movement, and always restore
+-- APIs after errors. A plan built in slices (PlanSlices.lua, live-audit 30) keeps one scope across its frames: Enter
+-- before each slice and Leave after it, so nothing outside the build ever sees its snapshot.
+function E.SnapshotScope()
  local snapshot,questState,known,world=E.Snapshot,E.QuestState,E.Known,E.World
- local state=snapshot();local fallback={};local recipeKnowledge={};local positions={}
- local vendorWorldBase=E.vendorWorldBase;E.vendorWorldBase=world
- E.World=function(map,x,y)
+ local state=snapshot();local fallback={};local recipeKnowledge={};local positions={};local token={}
+ local scopedWorld=function(map,x,y)
   if not num(map,1,1e8)or not num(x,0,100)or not num(y,0,100)then return end
   local maps=positions[map];if not maps then maps={};positions[map]=maps end
   local xs=maps[x];if not xs then xs={};maps[x]=xs end
   local value=xs[y];if not value then value={world(map,x,y)};xs[y]=value end;return unpack(value)
  end
- if known then E.Known=function(r)local v=recipeKnowledge[r];if not v then v={known(r)};recipeKnowledge[r]=v end;return v[1]end end
- local snapshotToken=E.snapshotToken
- E.snapshotScope=true;E.snapshotToken={};E.Snapshot=function()return state end
- E.QuestState=function(id)
+ local scopedKnown=known and function(r)local v=recipeKnowledge[r];if not v then v={known(r)};recipeKnowledge[r]=v end;return v[1]end
+ local scopedSnapshot=function()return state end
+ local scopedQuestState=function(id)
   if state.quests[id]then return state.quests[id]end
   if state.completed[id]then return{rewarded=true,inLog=false}end
   if state.questLogAvailable then
@@ -382,9 +382,25 @@ function E.WithSnapshot(fn,...)
   if fallback[id]==nil then fallback[id]=questState(id)or{}end
   return fallback[id]
  end
+ local scope,saved={state=state},nil
+ local keys={'Snapshot','QuestState','Known','World','snapshotScope','snapshotToken','vendorWorldBase'}
+ function scope.Enter()
+  saved={};for _,key in ipairs(keys)do saved[key]=E[key]end
+  E.vendorWorldBase=world;E.World=scopedWorld
+  if scopedKnown then E.Known=scopedKnown end
+  E.snapshotScope=true;E.snapshotToken=token;E.Snapshot=scopedSnapshot;E.QuestState=scopedQuestState
+ end
+ function scope.Leave()
+  for _,key in ipairs(keys)do E[key]=saved[key]end;saved=nil
+ end
+ return scope
+end
+function E.WithSnapshot(fn,...)
+ if E.snapshotScope then return fn(...)end
+ local scope=E.SnapshotScope();scope.Enter()
  local function pack(...)return{n=select('#',...),...}end
  local result=pack(pcall(fn,...))
- E.Snapshot=snapshot;E.QuestState=questState;E.Known=known;E.World=world;E.snapshotScope=nil;E.snapshotToken=snapshotToken;E.vendorWorldBase=vendorWorldBase
+ scope.Leave()
  if not result[1]then error(result[2],0)end
  return unpack(result,2,result.n)
 end
@@ -926,6 +942,7 @@ function E.Order(rows,state,beforeSort)
    and (not untilTime or untilTime<=now)and E.Eligible(row,state)then
    row._priority=E.Priority(row,state);row._sequence=i;out[#out+1]=row
   end
+  E.PlanPause()
  end
  if beforeSort then beforeSort(out,state)end
  table.sort(out,function(a,b)if a._priority~=b._priority then return a._priority>b._priority end;return a._sequence<b._sequence end)
@@ -1176,10 +1193,13 @@ function P.RecipeOpportunities(state,sharedDistances)
    -- 25); the same vendor coming closer, into the 150-yard "nearby" mark too, waits for the next plan.
    signature[#signature+1]=row.id
   end
+  E.PlanPause()
  end
  return rows,table.concat(signature,';')
 end
 function E.CheckRecipeVendorPosition()
+ -- Never beside a plan being built in slices (it reads the plan's vendor marks, live-audit 30).
+ if ns.PlanSlices and ns.PlanSlices.Busy()then return false end
  local state=P.character
  if not state.skills or not next(state.skills) then return false end
  local position=E.CurrentPosition()
@@ -1217,10 +1237,12 @@ function P.BuildSteps()
   row.complete=manual[row.id]or q and((row.kind=='accept'and q.inLog==true)or(row.kind=='turnin'and q.rewarded==true)or(row.kind=='objective'and q.objectives and row.slot and q.objectives[row.slot]and q.objectives[row.slot].finished==true))
   local untilTime=E.StepDeferredUntil(row.id,isQuestStep(row))
   if not untilTime or now>untilTime then rows[#rows+1]=row end
+  E.PlanPause()
  end
  local purchases,signature=P.RecipeOpportunities(s)
  P.recipeVendorPosition,P.recipeVendorSignature,P.recipeVendorMargin=s.position,signature,nil
  for _,opportunity in ipairs(purchases)do rows[#rows+1]=opportunity end
+ E.PlanPause()
  local camp=E.CampPlan(s)
  local campDeferred=camp and E.StepDeferredUntil(camp.id,false)
  if campDeferred and now<=campDeferred then camp=nil end
@@ -1231,6 +1253,7 @@ function P.BuildSteps()
  for _,r in ipairs(E.farmSteps or{})do rows[#rows+1]=r end
  for id in pairs(E.farmFlags)do local r=E.recipes[id];if r and A.IsRecipeAvailable(r)and E.Known(r)~=true then local locations={};for _,v in ipairs(r.locations or{})do if v.source=='Drop'or v.source=='Treasure'then locations[#locations+1]=v end end;local loc=E.Nearest(locations,s);local dungeon=not loc and r.locations[1]and E.dungeons[r.locations[1].dungeon];if dungeon then loc=dungeon.entrance end;rows[#rows+1]={id='farmrecipe:'..id,kind='farmRecipe',category='Crafting',title='Find '..r.name,body='Farm '..(r.learnableName or r.name)..' from '..(r.locations[1]and r.locations[1].name or'its recorded source')..'. Drops are not guaranteed.',destination=loc,priority=90}end end
  if #rows==0 then rows[1]={id='awaiting-route',kind='information',category='Questing',title='No quest steps available',body='Check your quest log or use Fresh Steps in another questing area.'}end
+ E.PlanPause()
  P.steps=E.Order(rows,s)
  if #P.steps==0 and E.db and E.db.journey=='Completionist'then
   local required;for _,r in ipairs(E.collections)do if r.minLevel and r.minLevel>s.level and(not required or r.minLevel<required)then required=r.minLevel end end
@@ -1246,7 +1269,9 @@ function P.BuildSteps()
 end
 function P.Refresh()return P.BuildSteps()end
 function P.Destination()local row=P.selected;return row and row.destination end
-function P.Done()local r=P.selected;if not r or r.kind=='accept'or r.kind=='turnin'or r.kind=='objective'then return false end;if E.db then if r.urgentBags then E.db.deferred[r.id]=E.Time()+600 elseif r.kind=='camp'or r.kind=='recipe'or r.kind=='profession'then E.db.deferred[r.id]=E.Time()+300 else E.db.manual[r.id]=true end end;P.Refresh();if ns.NormalUI then ns.NormalUI.Resync()end;return true end
+-- One rebuild, through the step list's when it is open (a plan built in slices, live-audit 30).
+function P.Replan()if ns.NormalUI then ns.NormalUI.Resync()else P.Refresh()end end
+function P.Done()local r=P.selected;if not r or r.kind=='accept'or r.kind=='turnin'or r.kind=='objective'then return false end;if E.db then if r.urgentBags then E.db.deferred[r.id]=E.Time()+600 elseif r.kind=='camp'or r.kind=='recipe'or r.kind=='profession'then E.db.deferred[r.id]=E.Time()+300 else E.db.manual[r.id]=true end end;P.Replan();return true end
 function P.Skip()
  local r=P.selected
  if r and E.db then
@@ -1264,8 +1289,7 @@ function P.Skip()
    deferrals[r.id]=E.Time()+180
   end
  end
- P.Refresh()
- if ns.NormalUI then ns.NormalUI.Resync()end
+ P.Replan()
  return true
 end
 function P.SetEnabled()return true end
@@ -1669,7 +1693,7 @@ function E.FarmSelected()
  local rows={}
  for _,m in ipairs(materials)do local site=E.Nearest(E.materialSites and E.materialSites[m.item]or{});if site then rows[#rows+1]={id='material:'..m.item,kind='farm',category='Gathering',title='Collect '..m.need..' '..E.ItemName(m.item),body='Visit a personally observed source area. This position was recorded while collecting loot and is not an exact spawn point.',destination=site,materialID=m.item,requiredCount=m.need,priority=155}end end
  if #rows==0 then return false,'No verified Forever source is available for the missing materials yet.'end
- E.farmSteps=rows;ns.ProfessionGuide.Refresh();if ns.NormalUI then ns.NormalUI.Resync()end;return true
+ E.farmSteps=rows;ns.ProfessionGuide.Replan();return true
 end
 ns.FarmingPlanner.StartCurrent=E.FarmSelected
 -- Two-way extension points accept only sourced Forever records.
@@ -2366,7 +2390,10 @@ function GuideView.New()
   end
  end
  function self:Resync(background)
-  P.Refresh()
+  P.Refresh();self:Settle(background)
+ end
+ -- After a plan rebuild: the step to show (a plan built in slices settles once it has swapped in, live-audit 30).
+ function self:Settle(background)
   local visible=self:Visible()
   local first=visible[1]
   local keep=background and self:Current(visible)
@@ -3522,15 +3549,19 @@ function N.ScrollZones(delta)
 end
 function N.Resync(background)
  if not background then session.browsing=false end
- session:Resync(background)
- local first=session:Visible()[1]
- if first and first.localQuestPickup and not session.browsing then
-  session.index=first.id
-  local workflow=ns.WindowWorkflow
-  if workflow then workflow.selection='step' end
+ local function settle()
+  session:Settle(background)
+  local first=session:Visible()[1]
+  if first and first.localQuestPickup and not session.browsing then
+   session.index=first.id
+   local workflow=ns.WindowWorkflow
+   if workflow then workflow.selection='step' end
+  end
+  if not background then restartStepList() end -- a background re-plan keeps the player's scroll (live-audit 21)
+  N.Refresh()
  end
- if not background then restartStepList() end -- a background re-plan keeps the player's scroll (live-audit 21)
- N.Refresh()
+ -- The plan is rebuilt a few ms per frame (PlanSlices.lua, live-audit 30): the old list stays until the new one is in.
+ ns.PlanSlices.Rebuild(settle)
 end
 local function chooseStep(row,id)
  session.index=row and row.id or id
@@ -4057,7 +4088,7 @@ function N.GuidePlanMoved()
 end
 function N.GuidePlanPositionChanged()return N.GuidePlanMoved()=='far'end
 function N.RefreshGuidePlan()
- return ns.Forever.WithSnapshot(function()P.Refresh();session:Reconcile();N.Refresh(true)end)
+ ns.PlanSlices.Rebuild(function()session:Reconcile();N.Refresh(true)end)
 end
 local professionEvents=CreateFrame("Frame")
 for _,event in ipairs({"TRADE_SKILL_DATA_SOURCE_CHANGED","NEW_RECIPE_LEARNED"})do pcall(professionEvents.RegisterEvent,professionEvents,event)end
@@ -4076,6 +4107,8 @@ professionEvents:SetScript("OnUpdate",function(_,delta)
  elapsed=elapsed+professionElapsed;professionElapsed=0
  -- No planning in combat (a 50-180 ms freeze mid-fight); leaving combat marks the plan dirty and it catches up then.
  if ns.Forever.Call(InCombatLockdown)==true then return end
+ -- A plan being built in slices: what asked for another waits for it (PlanSlices.lua, live-audit 30).
+ if ns.PlanSlices and ns.PlanSlices.Busy()then return end
  local timed=elapsed>=30
  local moved=timed and N.GuidePlanMoved()
  if professionDirty or P.dirty or N.GuidePlanTimeChanged()or moved=='far'then
@@ -4932,6 +4965,8 @@ local function gateDecision()
 end
 local function refresh()
  if not started then return end
+ -- A plan being built in slices: the batch waits for it, so the gate never reads a plan part-way (live-audit 30).
+ if ns.PlanSlices and ns.PlanSlices.Busy()then dirty=true;return end
  E.ObserveCamp();E.ReadCampPOIs()
  local decision=gateDecision()
  local ui=ns.NormalUI and ns.NormalUI.root and ns.NormalUI
@@ -5913,7 +5948,7 @@ function Q.EmitQuestCandidates(candidates,prepCandidates,emit)
  local ids={}
  for id in pairs(candidates)do ids[#ids+1]=id end
  table.sort(ids)
- for _,id in ipairs(ids)do emit(id,prepCandidates[id]~=nil)end
+ for _,id in ipairs(ids)do emit(id,prepCandidates[id]~=nil);E.PlanPause()end
 end
 function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
  local current=s.position and s.position.mapID or anchor
@@ -6405,6 +6440,7 @@ end
 local refresh=ns.ProfessionGuide.Refresh
 ns.ProfessionGuide.Refresh=function(...) return E.WithSnapshot(function(...)
  local s=E.Snapshot();if E.db and not E.db.questAnchor and s.position then E.db.questAnchor=s.position.mapID end;E.route=Q.Build(s);ns.ForeverData.steps=E.route
+ E.PlanPause()
  local collections=E.collections
  if E.db and E.db.journey=='Completionist'then
   local merged={}
@@ -6778,19 +6814,22 @@ function N.ConfirmQuestAction(selection)
  if not procedures.Acknowledge(selection.quest,selection.slot,selection.id,live) then return false end
  local model=N.model
  local previous=model.index
- P.Refresh()
- local rows=model:Visible()
- local follow
- for _,row in ipairs(rows)do
-  if row.id==previous then follow=row.id;break end
-  if not follow and row.quest==selection.quest then follow=row.id end
-  for _,group in ipairs(row.groupObjectives or {})do
-   if not follow and group.quest==selection.quest then follow=row.id;break end
+ local function follow()
+  local rows=model:Visible()
+  local id
+  for _,row in ipairs(rows)do
+   if row.id==previous then id=row.id;break end
+   if not id and row.quest==selection.quest then id=row.id end
+   for _,group in ipairs(row.groupObjectives or {})do
+    if not id and group.quest==selection.quest then id=row.id;break end
+   end
   end
+  model.index=id
+  model:Reconcile(rows)
+  N.Refresh(true)
  end
- model.index=follow
- model:Reconcile(rows)
- N.Refresh(true)
+ -- The plan is rebuilt a few ms per frame (PlanSlices.lua, live-audit 30); the step is followed once it is in.
+ ns.PlanSlices.Rebuild(follow)
  return true
 end
 local function routeSectionHeader(parent)
@@ -13247,7 +13286,7 @@ else
   local original=E[key]
   E[key]=function(...)if mode()and not manual()then return{}end;return original and original(...)end
  end
- local order=E.Order;E.Order=function(...)return R.Apply(order(...))end
+ local order=E.Order;E.Order=function(...)local out=order(...);E.PlanPause();return R.Apply(out)end
 end
 local skip=P.Skip
 P.Skip=function(...)
@@ -13255,17 +13294,14 @@ P.Skip=function(...)
  -- Skipping a Crafting session row skips that profession's session in this town; the next Hub offers it again.
  local active=row and row.routeGroup and row.routeGroup.activeRow or row
  if active and active.craftSession and active.townKey then
-  R.craftSkips[active.profession]=active.townKey;R.sessionEpoch=nil;R.focus=nil;P.selected=nil;P.Refresh()
-  if ns.NormalUI then ns.NormalUI.Resync()end;return true
+  R.craftSkips[active.profession]=active.townKey;R.sessionEpoch=nil;R.focus=nil;P.selected=nil;P.Replan();return true
  end
  -- Skipping a training errand skips it in this town; the next Hub or city offers it again (crafting plan ticket 09).
  if active and active.trainErrand and active.townKey then
-  R.trainSkips[active.profession]=active.townKey;R.focus=nil;P.selected=nil;P.Refresh()
-  if ns.NormalUI then ns.NormalUI.Resync()end;return true
+  R.trainSkips[active.profession]=active.townKey;R.focus=nil;P.selected=nil;P.Replan();return true
  end
  if row and row.integratedProfession then
-  R.focus=nil;P.selected=nil;P.Refresh()
-  if ns.NormalUI then ns.NormalUI.Resync()end;return true
+  R.focus=nil;P.selected=nil;P.Replan();return true
  end
  return skip(...)
 end

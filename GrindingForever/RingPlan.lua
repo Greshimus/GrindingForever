@@ -1479,11 +1479,12 @@ function R.JoinedDungeons(q)
     return joinedMemo[q]
 end
 -- The dungeon a step happens inside, or nil. `inside` (the player is in a dungeon): a pickup from an item in the bags
--- counts too when the quest is that dungeon's (its item drops there).
-function R.StepDungeon(row, inside)
+-- counts too when the quest is that dungeon's (its item drops there). `all`: P.DungeonFacts(), when the caller has it.
+function R.StepDungeon(row, inside, all)
     local q = type(row) == 'table' and tonumber(row.quest)
     if not q then return nil end
-    local all, f = P.DungeonFacts(), questFacts(q)
+    local f = questFacts(q)
+    all = all or P.DungeonFacts()
     local h = P.HANDIN and P.HANDIN[q]
     if row.kind == 'turnin' and h and h.inside and all[h.inside] then return all[h.inside] end
     local chain = P.DungeonChains()[q]
@@ -1569,9 +1570,13 @@ function R.InsidePickups()
     if pickupMemo then return pickupMemo end
     local data = ns.ForeverQuestData
     local byName = {}
+    -- Once a session, over every quest: the dungeon facts are built once, and a plan built in slices may stop between
+    -- quests (live-audit 30: about a second in one frame before).
+    local all, pause = P.DungeonFacts(), E.PlanPause
     for q, f in pairs(data and data.quests or EMPTY) do
+        if pause then pause() end
         if type(q) == 'number' and type(f) == 'table' and not f.repeatable and not startsWithItem(f) then
-            local d = R.StepDungeon({quest = q, kind = 'accept'})
+            local d = R.StepDungeon({quest = q, kind = 'accept'}, nil, all)
             if d then
                 byName[d.name] = byName[d.name] or {}
                 table.insert(byName[d.name], q)

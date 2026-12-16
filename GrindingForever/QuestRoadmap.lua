@@ -984,7 +984,7 @@ local function settle(ok, road)
     job = nil
     if P.road ~= done.base or learnedStamp() ~= done.stamp then return nil end
     if not ok then P.lastError = 'road: ' .. tostring(road) return nil end
-    P.road, P.roadKey, P.roadTime = road, done.key, done.time
+    P.road, P.roadKey, P.roadTime, P.roadLastKnown = road, done.key, done.time, road
     return road
 end
 local function nextSlice(this)
@@ -1019,7 +1019,7 @@ function P.RoadFor(s, plan, later)
     end
     local ok, road = pcall(P.Roadmap, s, plan)
     if not ok then P.lastError = 'road: ' .. tostring(road) return nil end
-    P.road, P.roadKey, P.roadTime = road, key, now
+    P.road, P.roadKey, P.roadTime, P.roadLastKnown = road, key, now, road
     return road
 end
 -- The road's next ring: its first ring stretch on another ring than `here` (any ring with `here` nil), or nil. The
@@ -1027,10 +1027,14 @@ end
 -- (GatheringTrips.lua) all read it, so they always name the same ring. `later` as for P.RoadFor.
 function P.RoadNextRing(s, plan, here, later)
     local road = P.RoadFor(s, plan, later)
+    return P.RoadNextRingIn(road, here), road
+end
+-- The next ring on a given road. P.roadLastKnown is the last road worked out this session, whatever its level or key:
+-- kept when a flight path, a pickup spot or a price throws P.road away (live-audit 30, GatheringTrips.lua).
+function P.RoadNextRingIn(road, here)
     for _, c in ipairs(road and road.chapters or {}) do
-        if c.kind == 'zone' and c.mapID and c.mapID ~= here then return c, road end
+        if c.kind == 'zone' and c.mapID and c.mapID ~= here then return c end
     end
-    return nil, road
 end
 -- The first dungeon on the road that is due at this level (not outleveled), or nil.
 local function dueNow(road, level)
