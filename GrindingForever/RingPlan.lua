@@ -512,9 +512,12 @@ end
 -- After each plan: the place on the ring is kept (the character's saved settings), for a /reload, relog or detour.
 function R.Hold(plan)
     R.from = nil
-    local b = plan and plan.blocks and plan.blocks[1]
-    -- Handing in on the way (R.HereHandIns): the ring after it is still the ring under way.
-    if b and b.hereHandIns and P.journey then P.journey.ring = plan.leadMap end
+    -- Handing in on the way (R.HereHandIns): the ring after it is the ring under way.
+    local b = R.UnderWay(plan)
+    if b and plan.blocks[1] ~= b then
+        if P.journey then P.journey.ring = plan.leadMap end
+        if b.mapID ~= plan.leadMap then return end -- those hand-ins were the ring's last work: its place stays
+    end
     if not (b and b.ringHub and b.ringWalk) then return end
     if E.db then E.db.ringPlace = {map = b.mapID, hub = b.ringHubIndex, petal = b.ringPetal, dir = b.ringWalk.dir} end
     if P.journey then P.journey.ring = b.mapID end
@@ -1412,64 +1415,174 @@ function R.TripOrder(blocks, s, lead, speed, faction)
         for _, b in ipairs(list) do n = n + 1 blocks[n] = b end
     end
 end
--- Ready hand-ins that go before the ring under way (live-audit 33, owner 2026-12-15), as one short hand-in trip, then back
--- to the ring. Two rules:
---   * "33 B", between Petals: every ready hand-in in the zone the player stands in, when that zone isn't the ring's own
---     (its zone, or a Capital it carries).
---   * "B with a one minute limit": a ready hand-in within about a minute's travel, in any zone. Locked into a Petal
---     (zone-rings 26) only these go first, the ring's own Hubs included, and the lock stays.
--- Between Petals the ring orders its own hand-ins, as before, and hand-ins a Petal starts with stay in it.
--- About a minute: Sen'jin Village is 65 s from the Echo Isles' eggs, the owner's own example (live-audit 34). A hand-in
--- already in the trip stays up to HERE_KEEP, so the list doesn't flip back and forth at the edge.
-local HERE_SECONDS, HERE_KEEP = 75, 100
--- The test for one plan pass: does this step's row go first? `map` is the zone of the ring under way, `route` the steps
--- of its Petal.
-local function handInTest(s, map, speed, route)
-    local lock, old = currentLock(), P.locked and P.locked.plan and P.locked.plan.blocks[1]
-    local locked = lock and not lock.done
-    local inTrip, leading = old and old.hereHandIns and old.quests or NONE, {}
+-- Ready hand-ins that go before the ring under way (live-audit 33 and 37, owner 2026-12-15), as one short trip, then back
+-- to the ring. Three rules:
+--   * "33 B", with no Petal locked: every ready hand-in in the zone the player stands in, when that zone isn't the
+--     ring's own (its zone, or a Capital it carries).
+--   * "B with a one minute limit": a ready hand-in within about a minute's travel, in any zone, locked into a Petal
+--     (zone-rings 26) or not. The lock stays. On the ring's own zone with no Petal locked, only one at a Hub: the ring
+--     orders the lone givers out on its Petals.
+--   * At a Hub of the ring (37), one such hand-in brings the Hub's other ready hand-ins and then the quests it offers up
+--     to HERE_LEVELS above the player. With the last hand-in done they stay while the player is in town: walking off
+--     leaves them to the ring. Another ring's pickups wait for that ring.
+-- When the list already starts with a Petal that starts with every one of those hand-ins, they stay in it.
+-- About a minute: Sen'jin Village is 65 s from the Echo Isles' eggs, the owner's own example (live-audit 34). The rest
+-- of the Hub may be a little farther (HUB_SECONDS). What is already in the trip stays HERE_EDGE longer, so the list
+-- doesn't flip back and forth at the edge.
+local HERE_SECONDS, HUB_SECONDS, HERE_EDGE, HERE_LEVELS = 75, 100, 25, 1
+local function onRing(loc, map) return loc.mapID == map or R.HostMap(loc.mapID) == map end
+-- A hand-in or pickup these rules may move at all.
+local function movable(row)
+    local loc = row.destination
+    return (row.kind == 'turnin' or row.kind == 'accept') and type(row.quest) == 'number' and type(loc) == 'table' and loc.mapID
+        and not (row._holiday or row.pickOne or row._questRisk or R.ClassQuest(row.quest)) and true or false
+end
+-- The Hub (its index) of `map`'s ring a step is done at, or nil: another ring's, or a lone giver out on a Petal.
+local function hubOf(row, map, list, ring)
+    local place = onRing(row.destination, map) and placeOf(row, row.destination, list, ring)
+    return place and not place.stop and place.hub or nil
+end
+local function atLevel(q, s)
+    local facts = questFacts(q)
+    local level = facts and tonumber(facts.level)
+    return level ~= nil and level <= (tonumber(s.level) or 1) + HERE_LEVELS
+end
+-- The quests the Petal under way starts by handing in.
+local function leadingHandIns(route)
+    local leading = {}
     for _, st in ipairs(route or NONE) do
         if st.row.kind ~= 'turnin' then break end
         leading[st.row.quest] = true
     end
-    return function(row)
-        local loc = row.destination
-        if row.kind ~= 'turnin' or leading[row.quest] or row._holiday or type(loc) ~= 'table' or not loc.mapID then return false end
-        if not locked then
-            if loc.mapID == map or R.HostMap(loc.mapID) == map then return false end
-            if loc.mapID == s.position.mapID then return true end
+    return leading
+end
+-- Seconds to a spot, or nil when it is out of these rules' reach (most steps: no travel sums for them).
+local function reach(s, loc, speed)
+    local d = yards(s.position, loc)
+    if not d or d / speed > HUB_SECONDS + HERE_EDGE then return nil end
+    return P.TravelSeconds(s.position, loc, speed, s.faction)
+end
+-- The ready hand-ins that go first by themselves: hubOfStep[row] = the Hub on the ring under way, or false; and whether
+-- any of them isn't at the start of the Petal (`leading`) already. `at(row)` gives a step's Hub, or nil.
+local function dueHandIns(rows, s, map, speed, leading, inTrip, at)
+    local lock = currentLock()
+    local locked = lock and not lock.done
+    local hubOfStep, lifted = {}, false
+    for _, row in ipairs(rows) do
+        if row.kind == 'turnin' and movable(row) then
+            local loc = row.destination
+            local own = onRing(loc, map)
+            local goes = not locked and not own and loc.mapID == s.position.mapID
+            local seconds = not goes and reach(s, loc, speed)
+            goes = goes or seconds and seconds <= HERE_SECONDS + (inTrip[row.quest] and HERE_EDGE or 0)
+            local hub = goes and own and at(row) or false
+            if goes and (locked or not own or hub) then
+                hubOfStep[row] = hub
+                lifted = lifted or not leading[row.quest]
+            end
         end
-        local seconds = P.TravelSeconds(s.position, loc, speed, s.faction)
-        return seconds ~= nil and seconds <= (inTrip[row.quest] and HERE_KEEP or HERE_SECONDS)
+    end
+    return hubOfStep, lifted
+end
+-- Adds what those hand-ins bring along: the rest of their Hubs' hand-ins, and the pickups there. `open`: the Hubs with a
+-- hand-in due; `left`: the Hubs of the trip under way, whose pickups stay while the player is in town.
+local function addHubSteps(hubOfStep, rows, s, map, speed, open, left, inTrip, at)
+    local capital = R.HostMap(s.position.mapID) == map and s.position.mapID ~= map and s.position.mapID
+    for _, row in ipairs(rows) do
+        local loc = row.destination
+        if hubOfStep[row] == nil and movable(row) and onRing(loc, map) and (row.kind == 'turnin' or atLevel(row.quest, s)) then
+            local seconds = reach(s, loc, speed)
+            if seconds and seconds <= HUB_SECONDS + (inTrip[row.quest] and HERE_EDGE or 0) then
+                local hub = at(row)
+                local inTown = capital == loc.mapID or yards(s.position, loc) <= TOWN_YARDS
+                if hub and (open[hub] or left[hub] and inTown) then hubOfStep[row] = hub end
+            end
+        end
     end
 end
--- Which hand-ins go first right now, as one string, kept with the order held (QuestPlan's P.locked.here): when it
--- changes, the order is planned afresh (S2.decision), so the trip shows on arriving and goes when done or left behind.
--- A bag trip or a Holiday in front goes on undisturbed.
+-- The steps that go first right now: hubOfStep (as above), empty when none does. `map` is the zone of the ring under
+-- way, `route` the steps of its Petal when the list starts with it.
+local function goFirst(rows, s, map, speed, route)
+    local old = P.locked and P.locked.plan and P.locked.plan.blocks[1]
+    old = old and old.hereHandIns and old or nil
+    local inTrip, left = old and old.quests or NONE, old and old.hereHubs or NONE
+    local ring, list = (rings() or NONE)[map], nil
+    local function at(row)
+        if not ring then return nil end
+        list = list or places(map, ring)
+        return hubOf(row, map, list, ring)
+    end
+    local hubOfStep, lifted = dueHandIns(rows, s, map, speed, leadingHandIns(route), inTrip, at)
+    if not lifted and not next(left) then return {} end
+    local open = {}
+    for _, hub in pairs(hubOfStep) do if hub then open[hub] = true end end
+    if next(open) or next(left) then addHubSteps(hubOfStep, rows, s, map, speed, open, left, inTrip, at) end
+    return hubOfStep
+end
+-- What goes first right now, as one string, kept with the order held (QuestPlan's P.locked.here): when it changes, the
+-- order is planned afresh (S2.decision), so the trip shows on arriving and goes when done or left behind. A bag trip or
+-- a Holiday in front goes on undisturbed.
 function R.HereKey(plan, rows, s, speed)
     local lead = R.UnderWay(plan)
     if not (lead and plan.leadMap and type(s.position) == 'table') or lead.bagRun or lead.holiday then return '' end
-    local goesFirst, due = handInTest(s, plan.leadMap, speed, lead.ringHub and lead.route or nil), {}
-    for _, row in ipairs(rows) do if goesFirst(row) then due[#due + 1] = row end end
-    return key(due)
+    local list = {}
+    for row in pairs(goFirst(rows, s, plan.leadMap, speed, lead.ringHub and lead.route or nil)) do list[#list + 1] = row end
+    return key(list)
+end
+-- The trip's name: its Hub on the ring under way, else its zone, else just nearby.
+local function hereName(trip, ring)
+    local hub, map = next(trip.hereHubs), trip.stops[1].loc.mapID
+    local kind = 'Pickups'
+    for _, st in ipairs(trip.stops) do
+        if st.row.kind == 'turnin' then kind = 'Hand-ins' end
+        if trip.hubOfStep[st.row] ~= hub then hub = nil end
+        if st.loc.mapID ~= map then map = nil end
+    end
+    if hub then return format('%s in %s', kind, ring.hubs[hub].name) end
+    return map and format('%s in %s', kind, P.ZoneName({mapID = map})) or kind .. ' nearby'
 end
 -- The trip (nil when nothing goes first) and the trips left. Its stops come out of the others, never the bag trip, a
 -- Holiday, a Class or Profession trip. It has no map of its own, as the bag trip, so the trip under way and the saved
 -- ring place stay the ring's. `make`/`add` are QuestPlan's newBlock/addStop.
-function R.HereHandIns(blocks, s, lead, speed, make, add)
+function R.HereHandIns(blocks, rows, s, lead, speed, make, add)
     if not (lead and lead.mapID and type(s.position) == 'table') then return nil, blocks end
-    local petal = lead.ringParts and lead.ringParts[1]
-    local goesFirst = handInTest(s, lead.mapID, speed, petal and petal.route)
-    local trip = make(nil, 'Hand-ins nearby')
-    trip.hereHandIns = true
+    local petal = blocks[1] == lead and lead.ringParts and lead.ringParts[1]
+    local hubOfStep = goFirst(rows, s, lead.mapID, speed, petal and petal.route or nil)
+    if next(hubOfStep) == nil then return nil, blocks end
+    local trip = make(nil, '')
     local into = {block = trip}
     blocks = carve(blocks, function(b) return b.bagRun or b.holiday or b.classTrip or b.professionTrip end,
-        function(st) return goesFirst(st.row) and into or nil end, make, add)
+        function(st) return hubOfStep[st.row] ~= nil and into or nil end, make, add)
     if not trip.stops[1] then return nil, blocks end
-    local map = trip.stops[1].loc.mapID
-    for _, st in ipairs(trip.stops) do if st.loc.mapID ~= map then return trip, blocks end end
-    trip.zone = 'Hand-ins in ' .. P.ZoneName({mapID = map})
+    trip.hereHandIns, trip.hubOfStep, trip.hereHubs = true, hubOfStep, {}
+    for _, st in ipairs(trip.stops) do
+        local hub = hubOfStep[st.row]
+        if hub then trip.hereHubs[hub] = true end
+    end
+    trip.zone = hereName(trip, rings()[lead.mapID])
     return trip, blocks
+end
+-- The trip's walk, once routed: at each Hub the hand-ins come before the pickups.
+function R.HandInsFirst(trip)
+    local route, waiting, left = {}, {}, {}
+    local function hub(st) return trip.hubOfStep[st.row] or 0 end
+    for _, st in ipairs(trip.route) do if st.row.kind == 'turnin' then left[hub(st)] = (left[hub(st)] or 0) + 1 end end
+    for _, st in ipairs(trip.route) do
+        local h = hub(st)
+        if st.row.kind == 'turnin' then
+            route[#route + 1], left[h] = st, left[h] - 1
+            if left[h] == 0 then
+                for _, pickup in ipairs(waiting[h] or NONE) do route[#route + 1] = pickup end
+                waiting[h] = nil
+            end
+        elseif (left[h] or 0) > 0 then
+            waiting[h] = waiting[h] or {}
+            table.insert(waiting[h], st)
+        else
+            route[#route + 1] = st
+        end
+    end
+    trip.route, trip.last = route, route[#route].loc
 end
 -- R.Decide, standing in a Hub of the ring under way: a Class trip came due since the order was planned (a level-up out
 -- on a Petal, a plan made mid-ring), so the Hub plans afresh; Completionist too (ticket 19). `known` = the Class trips

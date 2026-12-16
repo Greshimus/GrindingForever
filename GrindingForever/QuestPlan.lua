@@ -1990,13 +1990,14 @@ function P.Build(rows, s, pace, bags)
     pause()
     if ns.RingPlan then ns.RingPlan.TripOrder(blocks, s, lead, speed, faction) end
     pause()
-    -- Ready hand-ins in the zone you stand in (off the ring under way) or within about a minute: one short trip first,
-    -- then back to the ring (RingPlan.lua R.HereHandIns, live-audit 33). The bag trip and a Holiday still go before it.
+    -- Ready hand-ins in the zone you stand in (off the ring under way) or within about a minute, and that Hub's quests:
+    -- one short trip first, then back to the ring (RingPlan.lua R.HereHandIns, live-audit 33 and 37). The bag trip and a Holiday still go before it.
     local leadMap = lead and lead.mapID
     local hereRun
-    if ns.RingPlan then hereRun, blocks = ns.RingPlan.HereHandIns(blocks, s, lead, speed, newBlock, addStop) end
+    if ns.RingPlan then hereRun, blocks = ns.RingPlan.HereHandIns(blocks, rows, s, lead, speed, newBlock, addStop) end
     if hereRun then
         routeBlock(hereRun, start, speed, faction)
+        ns.RingPlan.HandInsFirst(hereRun)
         table.insert(blocks, 1, hereRun)
     end
     -- The bag trip goes first; the other trips follow from where it ends.
@@ -2061,10 +2062,22 @@ end
 
 local function spaces(n) return format('%d bag %s', n, n == 1 and 'space' or 'spaces') end
 local function handInWord(n) return n == 1 and 'hand-in' or 'hand-ins' end
+local function pickupsIn(b)
+    local n = 0
+    for _, st in ipairs(b.route) do if st.row.kind == 'accept' then n = n + 1 end end
+    return n
+end
+-- What the short trip before the ring holds (RingPlan.lua R.HereHandIns): "1 ready hand-in and 2 pickups".
+local function hereSteps(b)
+    local pickups = pickupsIn(b)
+    local handIns, parts = #b.route - pickups, {}
+    if handIns > 0 then parts[1] = format('%d ready %s', handIns, handInWord(handIns)) end
+    if pickups > 0 then parts[#parts + 1] = format('%d %s', pickups, pickups == 1 and 'pickup' or 'pickups') end
+    return concat(parts, ' and ')
+end
 local function firstStopLine(b)
     if b.hereHandIns then
-        return format('Plan: %d ready %s nearby, then back to your ring. This trip: about %d min, %s.', #b.route,
-            handInWord(#b.route), floor(b.minutes + 0.5), blockGains(b))
+        return format('Plan: %s nearby, then back to your ring. This trip: about %d min, %s.', hereSteps(b), floor(b.minutes + 0.5), blockGains(b))
     end
     if not b.bagRun then
         return format('Plan: stop 1 of %d in %s. This trip: about %d min, %s.%s', #b.route, b.zone, floor(b.minutes + 0.5), blockGains(b),
@@ -2200,7 +2213,8 @@ local function tripLine(word, b)
         return format('%s: %s · %d %s · about %d min', word, b.freed > 0 and ('free ' .. spaces(b.freed)) or 'finish the bag trip',
             n, handInWord(n), minutes)
     end
-    local unit = b.hereHandIns and handInWord(n) or (n == 1 and 'quest' or 'quests')
+    local handInsOnly = b.hereHandIns and pickupsIn(b) == 0
+    local unit = handInsOnly and handInWord(n) or (n == 1 and 'quest' or 'quests')
     return format('%s: %s · %d %s · about %d min', word, b.zone, n, unit, minutes)
 end
 local function laterLine(blocks)
