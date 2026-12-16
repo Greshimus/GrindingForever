@@ -1393,6 +1393,50 @@ function R.TripOrder(blocks, s, lead, speed, faction)
         for _, b in ipairs(list) do n = n + 1 blocks[n] = b end
     end
 end
+-- Ready hand-ins in the zone the player stands in, when that zone isn't the ring under way (live-audit 33, owner
+-- 2026-12-15 "33 B"), between Petals: one short hand-in trip first, "Hand-ins in <zone>", then back to the ring. Its stops come out of
+-- the other trips (never the lead, the bag trip, a Holiday, a Class or Profession trip); unfinished quests there wait
+-- for their own ring. On the ring under way (its zone, or a Capital it carries) nothing changes: the ring and its Petal
+-- lock order its own hand-ins. The trip has no map of its own, as the bag trip, so the trip under way and the saved
+-- ring place stay the ring's. `make`/`add` are QuestPlan's newBlock/addStop. Returns the trip, or nil; empties
+-- `blocks` of trips left with no stop.
+function R.HereHandIns(blocks, s, lead, make, add)
+    local here = type(s) == 'table' and type(s.position) == 'table' and s.position.mapID
+    if not (here and lead and lead.mapID) then return nil end
+    if lead.mapID == here or R.HostMap(here) == lead.mapID then return nil end
+    -- Locked into a Petal (not yet finished): nothing else leads (zone-rings 26). Between Petals only, for now: whether
+    -- the trip also goes first under a lock is the owner's question (sent 2026-12-15).
+    local lock = currentLock()
+    if lock and not lock.done then return nil end
+    local trip
+    for _, b in ipairs(blocks) do
+        if b ~= lead and not (b.bagRun or b.holiday or b.classTrip or b.professionTrip) then
+            local keep, moved = {}, false
+            for _, st in ipairs(b.stops) do
+                local loc = st.loc
+                if st.row.kind == 'turnin' and type(loc) == 'table' and loc.mapID == here then
+                    trip = trip or make(nil, 'Hand-ins in ' .. P.ZoneName({mapID = here}))
+                    if add(trip, st) then moved = true else keep[#keep + 1] = st end
+                else
+                    keep[#keep + 1] = st
+                end
+            end
+            if moved then
+                b.stops, b.work, b.quests, b.xp, b.gold, b.upgrades = {}, 0, {}, 0, 0, {}
+                for _, st in ipairs(keep) do add(b, st) end
+            end
+        end
+    end
+    if not trip then return nil end
+    trip.hereHandIns = true
+    local n = 0
+    for i = 1, #blocks do
+        local b = blocks[i]
+        blocks[i] = nil
+        if b.stops[1] or b == lead then n = n + 1; blocks[n] = b end
+    end
+    return trip
+end
 -- R.Decide, standing in a Hub of the ring under way: a Class trip came due since the order was planned (a level-up out
 -- on a Petal, a plan made mid-ring), so the Hub plans afresh; Completionist too (ticket 19). `known` = the Class trips
 -- due when it was planned at a Hub. A due dungeon never leaves the ring (zone-rings 31).
