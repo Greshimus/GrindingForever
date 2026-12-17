@@ -343,3 +343,19 @@ function ns.DungeonQuestLocations(quest, start)
     end)
     return hint, endpoints
 end
+-- BEGIN mark_dungeon_quests.py: quests whose work is mostly inside a dungeon (live-audit 51). Generated: never edit.
+-- Entrances DungeonReference.lua has and the table above lacks; the quests of Forever's new dungeons their
+-- reference lists lack (reasons in private rings\dungeon-quests.json).
+do
+ for name,point in pairs({["Blackfathom Deeps"]={1440,14.5,14.2},["Excavation Site: Wetlands"]={1437,47.7,56.2},["Hall of Thanes"]={1455,43.5,52},["Ruins of Lordaeron"]={1420,63.4,67.4},["Stratholme: Living"]={1423,30,15},["Stratholme: Undead"]={1423,44,19},["Sunken Temple"]={1435,69.5,53.5},["Zul'Farrak"]={1446,38.7,20}}) do if ns.DungeonEntrances[name]==nil then ns.DungeonEntrances[name]=point end end
+ local reference=ns.DungeonReference or {}
+ for name,list in pairs({["Blackmaw Hold"]={{["id"]=92066,["name"]="The Twin Bears",["faction"]="Both",["min_level"]=47},{["id"]=92069,["name"]="Claws That Rend, Tusks that Gore",["faction"]="Both",["min_level"]=45},{["id"]=92343,["name"]="Get to the Roots of It",["faction"]="Horde",["min_level"]=45},{["id"]=92344,["name"]="Get to the Roots of It",["faction"]="Alliance",["min_level"]=45},{["id"]=97173,["name"]="Blackmaw Magic",["faction"]="Alliance",["min_level"]=52},{["id"]=97198,["name"]="Blackmaw Magic",["faction"]="Horde",["min_level"]=52},{["id"]=99187,["name"]="The Reliquary of Tyr",["faction"]="Horde",["min_level"]=50}},["Alcaz Prison"]={{["id"]=95262,["name"]="The Secret Prison",["faction"]="Alliance",["min_level"]=48},{["id"]=95309,["name"]="No Orc Left Behind",["faction"]="Horde",["min_level"]=48},{["id"]=95454,["name"]="The Honor of the Kor'kron",["faction"]="Horde",["min_level"]=48},{["id"]=96332,["name"]="A Little Payback",["faction"]="Horde",["min_level"]=48},{["id"]=96334,["name"]="Blood Red Bandanas",["faction"]="Horde",["min_level"]=48},{["id"]=96335,["name"]="The Man in the Iron Chains",["faction"]="Both",["min_level"]=48},{["id"]=96337,["name"]="More Valuable Than Gold",["faction"]="Both",["min_level"]=48},{["id"]=96381,["name"]="A Bit of Wet Work",["faction"]="Alliance",["min_level"]=48},{["id"]=96772,["name"]="The Dragon's Journal",["faction"]="Alliance",["min_level"]=46}},["Excavation Site: Wetlands"]={{["id"]=95664,["name"]="Elder Knowledge",["faction"]="Horde",["min_level"]=24},{["id"]=95810,["name"]="Lost Relic Carry",["faction"]="Alliance",["min_level"]=24}},["Shaper's Terrace"]={{["id"]=95790,["name"]="Digestible Research",["faction"]="Alliance",["min_level"]=55},{["id"]=95924,["name"]="Panic at the Digsite",["faction"]="Alliance",["min_level"]=55},{["id"]=95926,["name"]="The Dark Crystal",["faction"]="Horde",["min_level"]=55},{["id"]=95928,["name"]="Crystalline Elements",["faction"]="Horde",["min_level"]=55},{["id"]=97049,["name"]="Essence of Seeping Slimes",["faction"]="Horde",["min_level"]=55}}}) do
+  local r=reference[name]
+  if r then
+   r.quests=r.quests or {};local seen={}
+   for _,q in ipairs(r.quests) do seen[q.id]=true end
+   for _,q in ipairs(list) do if not seen[q.id] then r.quests[#r.quests+1]=q;seen[q.id]=true end end
+  end
+ end
+end
+-- END mark_dungeon_quests.py
