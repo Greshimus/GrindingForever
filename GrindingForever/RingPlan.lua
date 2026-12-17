@@ -1057,10 +1057,18 @@ local function layOut(loop, steps, extras, s)
         if st.row.kind == 'objective' and not loop.quests[st.row.quest] then joinHeld(loop, st, s, where) end
     end
     local at, rest, others = {}, {}, {}
+    -- `far`: a giver away from the place (taken now, before leaving: The Road to Darnassus 400 yd out of Dolanaar). It
+    -- comes after the place's own steps, nearest first, so each giver is met once (live-audit 47).
     local function put(i, st, class, objective)
         at[i] = at[i] or {}
         st.ringPlace = {at = i, stop = st.row.kind == 'objective' or nil, objective = objective}
-        table.insert(at[i], {st = st, class = class, level = levelOf(st.row.quest), d = 0, q = st.row.quest})
+        local p, d = loop.places[i], 0
+        if st.row.kind ~= 'objective' and p and p.k ~= 'grove' and p.spot then
+            local giver = dataSpot(st, where)
+            d = giver and apart(giver, p.spot) or 0
+            if d <= PLACE_YARDS then d = 0 end
+        end
+        table.insert(at[i], {st = st, class = class, level = levelOf(st.row.quest), d = 0, far = d, q = st.row.quest})
     end
     -- Slots left once every quest at the player's level has one, on this loop or waiting for the next; `open`: for the
     -- quests waiting.
@@ -1130,6 +1138,7 @@ local function layOut(loop, steps, extras, s)
     local route = {}
     for _, i in ipairs(order) do
         sort(at[i], function(a, b)
+            if a.far ~= b.far then return a.far < b.far end
             if a.class ~= b.class then return a.class < b.class end
             return byLevel(a, b)
         end)
@@ -2215,17 +2224,31 @@ function R.HereHandIns(blocks, rows, s, lead, speed, make, add)
     trip.zone = hereName(trip, rings()[lead.mapID])
     return trip, blocks
 end
--- The trip's walk, once routed: at each Hub the hand-ins come before the pickups.
+-- The trip's walk, once routed: at each Hub the hand-ins come before the pickups. The pickups that waited for them
+-- follow nearest first from there, so each giver is met once (live-audit 47, Dolanaar: its 8-10 pickups came after a
+-- walk out to The Road to Darnassus and back).
 function R.HandInsFirst(trip)
     local route, waiting, left = {}, {}, {}
     local function hub(st) return trip.hubOfStep[st.row] or 0 end
+    local function flush(list, from)
+        list = {unpack(list)}
+        while list[1] do
+            local best, bd = 1, nil
+            for i, st in ipairs(list) do
+                local d = from and st.loc and yards(from, st.loc) or huge
+                if not bd or d < bd then best, bd = i, d end
+            end
+            local st = table.remove(list, best)
+            route[#route + 1], from = st, st.loc or from
+        end
+    end
     for _, st in ipairs(trip.route) do if st.row.kind == 'turnin' then left[hub(st)] = (left[hub(st)] or 0) + 1 end end
     for _, st in ipairs(trip.route) do
         local h = hub(st)
         if st.row.kind == 'turnin' then
             route[#route + 1], left[h] = st, left[h] - 1
             if left[h] == 0 then
-                for _, pickup in ipairs(waiting[h] or NONE) do route[#route + 1] = pickup end
+                flush(waiting[h] or NONE, st.loc)
                 waiting[h] = nil
             end
         elseif (left[h] or 0) > 0 then
