@@ -1058,7 +1058,9 @@ local function layOut(loop, steps, extras, s)
     end
     local at, rest, others = {}, {}, {}
     -- `far`: a giver away from the place (taken now, before leaving: The Road to Darnassus 400 yd out of Dolanaar). It
-    -- comes after the place's own steps, nearest first, so each giver is met once (live-audit 47).
+    -- comes after the place's own steps, nearest first, so each giver is met once (live-audit 47). A giver where the
+    -- player stands comes before them all (Mulgore: Grim Tidings, opened by the hand-in at Malah's camp, was taken
+    -- only after a walk to the next stop and back).
     local function put(i, st, class, objective)
         at[i] = at[i] or {}
         st.ringPlace = {at = i, stop = st.row.kind == 'objective' or nil, objective = objective}
@@ -1067,6 +1069,8 @@ local function layOut(loop, steps, extras, s)
             local giver = dataSpot(st, where)
             d = giver and apart(giver, p.spot) or 0
             if d <= PLACE_YARDS then d = 0 end
+            local pos = type(s) == 'table' and type(s.position) == 'table' and s.position
+            if giver and pos and d > 0 and (apart(giver, pos) or huge) <= PLACE_YARDS then d = -1 end
         end
         table.insert(at[i], {st = st, class = class, level = levelOf(st.row.quest), d = 0, far = d, q = st.row.quest})
     end
