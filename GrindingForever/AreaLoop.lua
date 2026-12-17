@@ -680,6 +680,32 @@ function A.Plan(c, G, skip)
             end
         end
     end
+    -- A delivery with no Grove that opens with the loop's own hand-ins (Thunderhorn's Report, given at Bloodhoof Village
+    -- for Wildmane Cleansing and handed in at Thunder Bluff): on the loop too, so its hand-in rides on the loop's way
+    -- instead of a second trip (live-audit 47, Mulgore). Not one that opens more here: a hand-in and the pickup it opens
+    -- at one spot are two stops of a loop, and a Grove its chain leads to would be visited first (Report to Thomas, then
+    -- Bounty on Murlocs; Young Lovers, then Speak with Gramma in Elwynn). The next loop starts from its hand-in.
+    -- And only given and handed in where the loop hands something in already: never a stop of its own.
+    local opensMore = {}   -- a quest before another one
+    for _, o in pairs(P) do for ch in pairs(o.chain) do opensMore[ch] = true end end
+    local function handedInAt(spots)
+        for m in pairs(member) do
+            for _, a in ipairs(c.where[m].turnin) do
+                for _, b in ipairs(spots) do if a.mapID == b.mapID and c.dist(a, b) <= HUB then return true end end
+            end
+        end
+        return false
+    end
+    local rides = {}
+    for q, e in pairs(P) do
+        if not member[q] and not opensMore[q] and not e.held and not next(e.groves) and next(e.chain) and not e.holds
+            and e.min <= c.level and e.level <= c.level + upTo(c) then
+            local chainOn = true
+            for ch in pairs(e.chain) do chainOn = chainOn and member[ch] == true end
+            if chainOn and handedInAt(c.where[q].pickup) and handedInAt(c.where[q].turnin) then rides[#rides + 1] = q end
+        end
+    end
+    for _, q in ipairs(rides) do member[q] = true end
     local needed = {}
     for q in pairs(member) do for ch in pairs(P[q].chain) do needed[ch] = true end end
     -- A hand-in in a Capital is on the loop only when the loop goes there anyway: a quest that must be handed in to open
@@ -1016,9 +1042,20 @@ local function build(start, quests, dist, room, opts, tight, quick)
         local ids = {}
         for q in pairs(loop) do ids[#ids + 1] = q end
         sort(ids)
+        -- Not a follow-up whose quest before it is handed in away from the start: it can't be taken until then (live-audit
+        -- 47, Elwynn: Bounty on Murlocs at Guard Thomas, open only once Deliver Thomas' Report is handed in at Goldshire,
+        -- held every Grove back, so the walk went Goldshire, Guard Thomas, Grove 52.5,59.1, Tower of Azora).
+        local function takenHere(l)
+            if not l.followUp then return true end
+            for _, pre in ipairs(l.e.direct or l.e.pre) do
+                local a = loop[pre]
+                if a and a.last and dist(start, nodes[a.last].at) > opts.near then return false end
+            end
+            return true
+        end
         for _, q in ipairs(ids) do
             local l = loop[q]
-            for _, n in ipairs({l.p or 0, l.e.ready and l.last or 0}) do
+            for _, n in ipairs({takenHere(l) and l.p or 0, l.e.ready and l.last or 0}) do
                 if n > 0 and nodes[n].kind ~= 'grove' and dist(start, nodes[n].at) <= opts.near then
                     for i, nd in ipairs(nodes) do
                         -- A pickup waits for the Grove the player stands in; so does a ready hand-in, unless the player

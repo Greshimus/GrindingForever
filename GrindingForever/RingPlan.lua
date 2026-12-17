@@ -908,11 +908,18 @@ local function makeLoop(map, steps, s, start, quick, extras)
     if not ns.AreaLoop then return nil end
     local c, G = areaOf(map, steps, s, start, extras)
     -- A level gained mid-loop: the loop goes on without the Groves it has left; what the level brings in reach there is
-    -- the next loop's (no trip back, ticket 38's Done-when).
+    -- the next loop's (no trip back, ticket 38's Done-when). Made at a Hub, only the Groves this loop passed stay left:
+    -- those of the loops before it are no trip back from a new outing (live-audit 47, Tirisfal: Grove 36.8,56.5, passed
+    -- at level 6, was left out of the level-10 walk from Brill to Grove 9.9,66.4 that goes by it, and walked to on its
+    -- own after).
     local old, passed = R.Loop(), nil
+    local atHub = false
+    for _, h in ipairs(start and rings()[map].hubs or NONE) do
+        if apart(start, R.HubSpot(h, map)) <= R.TOWN_YARDS then atHub = true break end
+    end
     if old and old.map == map and old.levelUp then
         passed = {}
-        for _, p in ipairs(old.passed or NONE) do passed[#passed + 1] = p end
+        for _, p in ipairs(not atHub and old.passed or NONE) do passed[#passed + 1] = p end
         for i = 1, math.min((tonumber(old.at) or 1) - 1, #old.places) do
             local p = old.places[i]
             if p.k == 'grove' then passed[#passed + 1] = spot(p.m, p.x, p.y) end
