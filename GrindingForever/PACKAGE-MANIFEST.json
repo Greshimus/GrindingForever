@@ -1,6 +1,174 @@
 {
   "Build": 55,
   "ExternalCompanionRequired": false,
+  "LocalHotfix": {
+    "Name": "Approved native GF trim and nail states",
+    "Date": "2026-11-18",
+    "Files": [
+      "DungeonBrowser.lua",
+      "Media/JournalNailOnlyOff.tga",
+      "Media/JournalNailOnlyOn.tga"
+    ],
+    "Scope": "Pin controls only; other staged code and artwork not installed."
+  },
+  "LocalFunctionalUpdate": {
+    "Name": "Approved Journal, trainer guidance and map consistency changes",
+    "Date": "2026-11-18",
+    "Files": [
+      "DungeonBrowser.lua",
+      "DungeonReference.lua",
+      "DungeonWorldMap.lua",
+      "ProfessionOnboarding.lua"
+    ],
+    "Scope": "Functional changes only; current installed RFC and Temple art retained. Existing native-trim nail hotfix preserved."
+  },
+  "LocalReaderHeightFix": {
+    "Name": "Usable quest/boss reader space, wing-menu dismissal, and cleaner boss rows",
+    "Date": "2026-11-18",
+    "Files": [
+      "DungeonBrowser.lua"
+    ],
+    "MenuFix": "Dismiss the owned wing selector on click-away and navigation",
+    "BossRows": "Remove Encounter-number subtitles without changing boss order",
+    "MapArtworkChanged": false,
+    "TOCChanged": false
+  },
+  "LocalWorldMapHeaderFix": {
+    "Name": "Remove redundant wooden name header and use full M-map viewport",
+    "Date": "2026-11-18",
+    "Files": [
+      "DungeonWorldMap.lua"
+    ],
+    "Preserved": "World Map/Dungeon controls, floor navigation, art aspect and marker behavior",
+    "MapArtworkChanged": false,
+    "TOCChanged": false
+  },
+  "LocalArtRevision": {
+    "Name": "Approved RFC cream/grayscale/pencil map and Temple open-stair map",
+    "Date": "2026-11-18",
+    "Files": [
+      "Main.lua",
+      "DungeonReference.lua",
+      "Media/DungeonMapCredits.txt",
+      "Media/DungeonMapRagefireLandscape.tga",
+      "Media/DungeonMapForeverTemplePitOfSacrificeLandscape.tga"
+    ],
+    "OriginalAuthoredAssetsRetained": true,
+    "TOCChanged": false,
+    "MarkerNotes": "Existing source facts retained; display registration uses derived records."
+  },
+  "CompiledRouteIntegration": {
+    "RegisteredZones": 44,
+    "UniqueGeometries": 3831,
+    "MaxNewMaterials": 4,
+    "Profiles": [
+      "auto",
+      "walk",
+      "mount",
+      "aquatic"
+    ],
+    "SelectedPreviewOnly": true,
+    "NativeClientTested": false,
+    "FullClientRestartRequired": true
+  },
+  "LocalCatalogueOrganization": {
+    "Date": "2026-11-26",
+    "PeerCategories": [
+      "Ore Veins",
+      "Herbs",
+      "Leather",
+      "Cloth",
+      "Fish",
+      "Raw Ingredients",
+      "Curatives",
+      "Elemental Drops",
+      "Specialty Reagents"
+    ],
+    "MoreMaterialsRemoved": true,
+    "LeatherNestedHeaderRemoved": true,
+    "InformationalSpecialtyLeatherIDs": [
+      5082,
+      4461,
+      249427,
+      249428
+    ],
+    "SourceFactsChanged": false,
+    "TOCChanged": false
+  },
+  "LocalRouteCoverageRepair": {
+    "Date": "2026-11-28",
+    "RegisteredZones": 44,
+    "MasterResourcesAudited": 216,
+    "SelectableResources": 212,
+    "ResourcesWithRoutesBefore": 125,
+    "ResourcesWithRoutesAfter": 131,
+    "AddedSingletonProfileLookups": 336,
+    "AddedMixedProfileLookups": 47772,
+    "TotalProfileLookups": 674904,
+    "SourceReferencesExplicit": true,
+    "TerrainPadding": 0,
+    "TerrainRebaked": false,
+    "NativeYieldOrAccessVerified": false,
+    "OrdinaryLeatherZoneCounts": {
+      "Light": 19,
+      "Medium": 18,
+      "Heavy": 17,
+      "Thick": 18,
+      "Rugged": 13
+    },
+    "OriginalGeometryAndLookupsPreserved": true,
+    "TOCChanged": false
+  },
+  "NativeQuestCompletionFix": {
+    "Date": "2026-11-28",
+    "NativeReadyAndNumericCompletionHonored": true,
+    "ExistingProcedureGuardsPreserved": true
+  },
+  "AutomaticQuestPickupFactionFix": {
+    "Date": "2026-11-28",
+    "OpposingCapitalPickupsFiltered": true,
+    "DungeonPathFactionReferencesHonored": true,
+    "AcceptedAndManualQuestsPreserved": true
+  },
+  "LocalUIRestyle": {
+    "Date": "2026-11-28",
+    "Stage": "native-frame-and-shared-narrow-width",
+    "DefaultLook": "natural",
+    "FontThroughout": "AvantGarde LT Medium",
+    "ForeverNativeBodyFont": false,
+    "ForeverWindowFrame": "ButtonFrameTemplateNoPortrait",
+    "NativeCloseButton": true,
+    "SharedMinimumWidth": 323,
+    "ContentSpecificHeightsPreserved": true,
+    "NarrowContentsReflow": true,
+    "HeaderEmblem": "ControlForeverEmblem",
+    "MeaningfulMapAndItemColorsPreserved": true,
+    "RemovedUnusedAssets": [
+      "Media/ClearForeverCrest.tga",
+      "Media/RidgedForeverCrest.tga"
+    ],
+    "TOCChanged": false,
+    "NativeClientTested": false,
+    "PublicTrackingAndImporterIncluded": false,
+    "PrivateToolsExcluded": true
+  },
+  "CurrentPublicPackage": {
+    "RegisteredOutdoorZones": 44,
+    "UniqueRouteGeometries": 3860,
+    "ExactRouteLookups": 674943,
+    "FarmingProfiles": [
+      "walk"
+    ],
+    "ExistingPackedAliasesRetained": true,
+    "NewClientArtAndProfessionModules": [
+      "ClientDungeonMaps.lua",
+      "Data/ClientDungeonMapArt.lua",
+      "Data/ClientMapArt.lua",
+      "ProfessionLevelingData.lua",
+      "ProfessionProgression.lua"
+    ],
+    "FullClientRestartRequired": true
+  },
   "Files": {
     "ClientDungeonMaps.lua": {
       "Bytes": 3355,
@@ -1023,8 +1191,8 @@
       "SHA256": "3091015374823FEA1514DA604189CD1DC954754A206CAC632BCB23FC9EEA9D26"
     },
     "QuestData.lua": {
-      "Bytes": 28764470,
-      "SHA256": "73C779791A19D3DBE8EBC3FF941BF08F50C473AF1F8DA9CDE656A707DFF72ACA"
+      "Bytes": 28766931,
+      "SHA256": "47F15AC210E9910E00C42F9FC39CA21FDDB8120C5D245BF637FE2FC72CD3A334"
     },
     "QuestLocationEvidence.lua": {
       "Bytes": 12204718,
@@ -1051,8 +1219,8 @@
       "SHA256": "0B35E891489192034669726E15397182416B835EF9DA879E02B937DD337C7A03"
     },
     "Main.lua": {
-      "Bytes": 1338986,
-      "SHA256": "D90A1074AB2D30FFC63A1F3832ED272949E96C73015042C1323F92F98C8666C8"
+      "Bytes": 1339244,
+      "SHA256": "327AFA24333263244282B01B04E25BDE8ED184124BFF55A1D6E6C707C4B3904E"
     },
     "GrindingForever.toc": {
       "Bytes": 2869,
@@ -1135,8 +1303,8 @@
       "SHA256": "B77234FF1E702F94262F8736E717F5591742A3B31D1D0D742C12DE807CD80B0E"
     },
     "ZoneRings.lua": {
-      "Bytes": 277572,
-      "SHA256": "25B680A76888F446CAF7D0CB9060733B9441126C03D4E905ADED353256F14770"
+      "Bytes": 289339,
+      "SHA256": "AE19C07C99486676D3394558B21160B12395DA758FD5E3944BD6BAD6D451F5B4"
     },
     "HolidayQuestData.lua": {
       "Bytes": 3536,
@@ -1187,8 +1355,8 @@
       "SHA256": "D536A41B5B2ED8471F7F572E7BBD828BE6C7A5BA94E74C936BD4E17DEC9DE1A9"
     },
     "ProfessionPathFacts.lua": {
-      "Bytes": 51894,
-      "SHA256": "59AB80368A85B69521B485443F215D002B4CC779B58A15FCF43D5FA92129EC35"
+      "Bytes": 51996,
+      "SHA256": "49F806F563BAB091CDCDC20C8D565E30A1CDB35E3AFF10B851BA586B97FAF872"
     },
     "CraftingSession.lua": {
       "Bytes": 36389,
@@ -1246,173 +1414,5 @@
       "Bytes": 10597,
       "SHA256": "2C4DA93457042B69AE201E92282997C3836FF7DD521EFC28D00FDC3E41A0BCB5"
     }
-  },
-  "LocalHotfix": {
-    "Name": "Approved native GF trim and nail states",
-    "Date": "2026-11-18",
-    "Files": [
-      "DungeonBrowser.lua",
-      "Media/JournalNailOnlyOff.tga",
-      "Media/JournalNailOnlyOn.tga"
-    ],
-    "Scope": "Pin controls only; other staged code and artwork not installed."
-  },
-  "LocalFunctionalUpdate": {
-    "Name": "Approved Journal, trainer guidance and map consistency changes",
-    "Date": "2026-11-18",
-    "Files": [
-      "DungeonBrowser.lua",
-      "DungeonReference.lua",
-      "DungeonWorldMap.lua",
-      "ProfessionOnboarding.lua"
-    ],
-    "Scope": "Functional changes only; current installed RFC and Temple art retained. Existing native-trim nail hotfix preserved."
-  },
-  "LocalReaderHeightFix": {
-    "Name": "Usable quest/boss reader space, wing-menu dismissal, and cleaner boss rows",
-    "Date": "2026-11-18",
-    "Files": [
-      "DungeonBrowser.lua"
-    ],
-    "MenuFix": "Dismiss the owned wing selector on click-away and navigation",
-    "BossRows": "Remove Encounter-number subtitles without changing boss order",
-    "MapArtworkChanged": false,
-    "TOCChanged": false
-  },
-  "LocalWorldMapHeaderFix": {
-    "Name": "Remove redundant wooden name header and use full M-map viewport",
-    "Date": "2026-11-18",
-    "Files": [
-      "DungeonWorldMap.lua"
-    ],
-    "Preserved": "World Map/Dungeon controls, floor navigation, art aspect and marker behavior",
-    "MapArtworkChanged": false,
-    "TOCChanged": false
-  },
-  "LocalArtRevision": {
-    "Name": "Approved RFC cream/grayscale/pencil map and Temple open-stair map",
-    "Date": "2026-11-18",
-    "Files": [
-      "Main.lua",
-      "DungeonReference.lua",
-      "Media/DungeonMapCredits.txt",
-      "Media/DungeonMapRagefireLandscape.tga",
-      "Media/DungeonMapForeverTemplePitOfSacrificeLandscape.tga"
-    ],
-    "OriginalAuthoredAssetsRetained": true,
-    "TOCChanged": false,
-    "MarkerNotes": "Existing source facts retained; display registration uses derived records."
-  },
-  "CompiledRouteIntegration": {
-    "RegisteredZones": 44,
-    "UniqueGeometries": 3831,
-    "MaxNewMaterials": 4,
-    "Profiles": [
-      "auto",
-      "walk",
-      "mount",
-      "aquatic"
-    ],
-    "SelectedPreviewOnly": true,
-    "NativeClientTested": false,
-    "FullClientRestartRequired": true
-  },
-  "LocalCatalogueOrganization": {
-    "Date": "2026-11-26",
-    "PeerCategories": [
-      "Ore Veins",
-      "Herbs",
-      "Leather",
-      "Cloth",
-      "Fish",
-      "Raw Ingredients",
-      "Curatives",
-      "Elemental Drops",
-      "Specialty Reagents"
-    ],
-    "MoreMaterialsRemoved": true,
-    "LeatherNestedHeaderRemoved": true,
-    "InformationalSpecialtyLeatherIDs": [
-      5082,
-      4461,
-      249427,
-      249428
-    ],
-    "SourceFactsChanged": false,
-    "TOCChanged": false
-  },
-  "LocalRouteCoverageRepair": {
-    "Date": "2026-11-28",
-    "RegisteredZones": 44,
-    "MasterResourcesAudited": 216,
-    "SelectableResources": 212,
-    "ResourcesWithRoutesBefore": 125,
-    "ResourcesWithRoutesAfter": 131,
-    "AddedSingletonProfileLookups": 336,
-    "AddedMixedProfileLookups": 47772,
-    "TotalProfileLookups": 674904,
-    "SourceReferencesExplicit": true,
-    "TerrainPadding": 0,
-    "TerrainRebaked": false,
-    "NativeYieldOrAccessVerified": false,
-    "OrdinaryLeatherZoneCounts": {
-      "Light": 19,
-      "Medium": 18,
-      "Heavy": 17,
-      "Thick": 18,
-      "Rugged": 13
-    },
-    "OriginalGeometryAndLookupsPreserved": true,
-    "TOCChanged": false
-  },
-  "NativeQuestCompletionFix": {
-    "Date": "2026-11-28",
-    "NativeReadyAndNumericCompletionHonored": true,
-    "ExistingProcedureGuardsPreserved": true
-  },
-  "AutomaticQuestPickupFactionFix": {
-    "Date": "2026-11-28",
-    "OpposingCapitalPickupsFiltered": true,
-    "DungeonPathFactionReferencesHonored": true,
-    "AcceptedAndManualQuestsPreserved": true
-  },
-  "LocalUIRestyle": {
-    "Date": "2026-11-28",
-    "Stage": "native-frame-and-shared-narrow-width",
-    "DefaultLook": "natural",
-    "FontThroughout": "AvantGarde LT Medium",
-    "ForeverNativeBodyFont": false,
-    "ForeverWindowFrame": "ButtonFrameTemplateNoPortrait",
-    "NativeCloseButton": true,
-    "SharedMinimumWidth": 323,
-    "ContentSpecificHeightsPreserved": true,
-    "NarrowContentsReflow": true,
-    "HeaderEmblem": "ControlForeverEmblem",
-    "MeaningfulMapAndItemColorsPreserved": true,
-    "RemovedUnusedAssets": [
-      "Media/ClearForeverCrest.tga",
-      "Media/RidgedForeverCrest.tga"
-    ],
-    "TOCChanged": false,
-    "NativeClientTested": false,
-    "PublicTrackingAndImporterIncluded": false,
-    "PrivateToolsExcluded": true
-  },
-  "CurrentPublicPackage": {
-    "RegisteredOutdoorZones": 44,
-    "UniqueRouteGeometries": 3860,
-    "ExactRouteLookups": 674943,
-    "FarmingProfiles": [
-      "walk"
-    ],
-    "ExistingPackedAliasesRetained": true,
-    "NewClientArtAndProfessionModules": [
-      "ClientDungeonMaps.lua",
-      "Data/ClientDungeonMapArt.lua",
-      "Data/ClientMapArt.lua",
-      "ProfessionLevelingData.lua",
-      "ProfessionProgression.lua"
-    ],
-    "FullClientRestartRequired": true
   }
 }

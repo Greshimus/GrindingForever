@@ -5584,7 +5584,9 @@ function Q.Eligible(id,s)
  local any,all,hasAny=false,true,false
  for _,p in ipairs(q.prerequisites or{})do if not p.breadcrumb then
   local previous=qs(math.abs(p.pre),s)
-  local done=p.pre<0 and previous.inLog==true or p.pre>0 and(previous.rewarded==true or previous.rewarded==1 or s.completed[p.pre]==true)
+  -- A helper (a repeatable that fetches something for the quest it needs in the log) is over once that quest is ready.
+  local needed=previous.inLog==true and not(q.helper and(previous.ready==true or previous.ready==1 or previous.complete==true or previous.complete==1))
+  local done=p.pre<0 and needed or p.pre>0 and(previous.rewarded==true or previous.rewarded==1 or s.completed[p.pre]==true)
   if p.mode=='all'then all=all and done else hasAny=true;any=any or done end
  end end
  return all and(not hasAny or any)and not q.repeatable
