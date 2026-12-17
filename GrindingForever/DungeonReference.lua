@@ -2,6 +2,7 @@ local _, ns = ...
 -- Encounter and quest facts referenced from ForeverDungeonJournal and matched to GF map floors.
 ns.DungeonReference = {
     ["Alcaz Prison"] = {
+        entrance = {1445,75.3,14.1,"Alcaz Prison Entrance"},
         encounters = {
             {["name"]="Overseer Wrex",["loot"]={{0,"Grips of Control"},{276734,"Wrex's Pinky Ring"}}},
             {["name"]="The Questioner",["npcID"]=256236,["loot"]={{276742,"Girdle of Extracted Answers"},{276743,"Fingerbreaker Stamp"},{276741,"Defias Enforcer's Shoulderpads"}}},
@@ -47,6 +48,7 @@ ns.DungeonReference = {
         },
     },
     ["Blackmaw Hold"] = {
+        entrance = {1447,38.6,33.2,"Blackmaw Hold Entrance"},
         encounters = {
             {["name"]="Withermaw",["npcID"]=247195,["loot"]={{0,"Withering Grips"}}},
             {["name"]="Impaan the Imprisoner",["npcID"]=247206,["loot"]={{0,"Impish Chain Hood"}}},
@@ -294,6 +296,7 @@ ns.DungeonReference = {
         },
     },
     ["Krol'dok Stronghold"] = {
+        entrance = {2548,37.5,37.3,"Krol'dok Stronghold Entrance"},
         encounters = {
             {["name"]="Slavecrusher Grox",["npcID"]=258966,["loot"]={{274996,"Resistance Breaker Spaulder"},{274997,"Chain of Binding"},{274995,"Slavecrusher Scepter"}}},
             {["name"]="Twilight Commander Zarmok",["npcID"]=258972,["loot"]={{275000,"Zarmok's Plated Signet"},{274998,"Shadowlight Athame"}}},
@@ -638,6 +641,7 @@ ns.DungeonReference = {
         },
     },
     ["Shaper's Terrace"] = {
+        entrance = {1449,48.1,6.1,"Shaper's Terrace Entrance"},
         encounters = {
         },
         quests = {
