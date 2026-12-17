@@ -856,17 +856,27 @@ local function areaOf(map, steps, s, start, extras)
         level = tonumber(s.level) or 1, faction = s.faction, pos = start, done = s.completed or NONE, held = {}}
     c.insideOnly = function(q) return insideOnly(q, where) end
     c.needsGroup = needsGroup
+    -- The area: the ring's own map and its Capital Hubs' (Need for a Cure, worked in Orgrimmar on the Durotar ring:
+    -- live-audit 53), so a Grove there is visited once with its work.
+    c.maps = {[map] = true}
+    for _, h in ipairs(ring.hubs or NONE) do if h.capital and h.m then c.maps[h.m] = true end end
     local planner, memo, shown = ns.ForeverQuestPlanner, {}, {}
     for _, st in ipairs(steps) do if st.row.kind == 'accept' and type(st.row.quest) == 'number' then shown[st.row.quest] = true end end
     -- Taken now only when the plan has its pickup among the ring's own steps: one it leaves out, or plans only where a
     -- loop stops anyway (R.Extra: more than two levels above), never makes a Grove; it waits for a level.
     c.shown = function(q) return shown[q] == true end
     c.full = full()   -- Completionist: the loop has no gray cap (ticket 38 item 1)
-    c.offered = function(q, done, anyLevel)
+    -- holding: quests taken as if in the log (a helper's holder, live-audit 53).
+    c.offered = function(q, done, anyLevel, holding)
         if neverOffered(q, where) or not (planner and planner.Eligible) then return false end
-        local k = done == c.done and (anyLevel and 1 or 0) or nil
+        local k = done == c.done and not holding and (anyLevel and 1 or 0) or nil
         if k and memo[q * 2 + k] ~= nil then return memo[q * 2 + k] end
-        local ok, yes = pcall(planner.Eligible, q, setmetatable({completed = done, level = anyLevel and 60 or c.level}, {__index = s}))
+        local st = {completed = done, level = anyLevel and 60 or c.level}
+        if holding then
+            st.quests = setmetatable({}, {__index = s.quests or NONE})
+            for _, h in ipairs(holding) do st.quests[h] = {inLog = true} end
+        end
+        local ok, yes = pcall(planner.Eligible, q, setmetatable(st, {__index = s}))
         yes = ok and yes == true
         if k then memo[q * 2 + k] = yes end
         return yes
@@ -1226,6 +1236,14 @@ function R.Route(block, start, speed, faction)
     block.ringData, block.ringLoop, block.ringName = ring, loop, format('%s ring', ring.zone or block.zone or 'Zone')
     return true
 end
+-- A loop made afresh becomes the loop under way (E.db.ringPlace); the Petal lock on its ring goes on with it.
+local function adopt(loop, map)
+    E.db.ringLoops = (tonumber(E.db.ringLoops) or 0) + 1
+    loop.key = format('%d:%d', map, E.db.ringLoops)
+    E.db.ringPlace = loop
+    local lock = R.CurrentLock()
+    if lock and not lock.done and lock.map == map then lock.key, lock.quests = loop.key, loop.quests end
+end
 -- The ring under way, once the plan has chosen it: its loop goes on, or a new one is made when the last is done.
 function R.Lead(block, start, speed, faction)
     if not (block and block.ring and block.ringData and E.db) then return end
@@ -1237,12 +1255,7 @@ function R.Lead(block, start, speed, faction)
     if back or not loop or loop ~= block.ringLoop then
         loop = makeLoop(map, block.stops, stateNow(), startOn(map, start, speed, faction), false, block.ringExtras)
         if not loop then return end
-        E.db.ringLoops = (tonumber(E.db.ringLoops) or 0) + 1
-        loop.key = format('%d:%d', map, E.db.ringLoops)
-        E.db.ringPlace = loop
-        -- The Petal lock on this ring goes on with a loop made afresh.
-        local lock = R.CurrentLock()
-        if lock and not lock.done and lock.map == map then lock.key, lock.quests = loop.key, loop.quests end
+        adopt(loop, map)
     end
     R.Route(block, start, speed, faction)
 end
@@ -1317,6 +1330,7 @@ function R.Place(blocks, st)
     return false
 end
 function R.Refit(blocks, tail, s)
+    local tried = false
     local extras, placed = {}, {}
     for i = #tail, 1, -1 do
         if R.Extra(tail[i].row, s) then
@@ -1341,7 +1355,23 @@ function R.Refit(blocks, tail, s)
                 end
             end
             for k = #blocks, i + 1, -1 do if blocks[k].ringData == b.ringData then table.remove(blocks, k) end end
-            if saved and saved.map == b.mapID and not saved.remake then loop = saved end
+            if saved and saved.map == b.mapID and not saved.remake then loop = saved
+            elseif (not loop or loop.remake) and not tried and E.db then
+                -- No loop under way on the first ring of the plan (the last one done, or nothing was in reach when it
+                -- was): a new one is tried once the level or the log changed, and kept as the loop under way, so a
+                -- Grove is never reached on a leftover step one quest at a time (live-audit 53, the Barrens Grove at
+                -- 46.8,81.3).
+                tried = true
+                local key = b.mapID .. '|' .. (tonumber(s.level) or 0) .. '|' .. logKey(s)
+                if E.db.ringLoopTried ~= key then
+                    E.db.ringLoopTried = key
+                    local again = makeLoop(b.mapID, steps, s, s.position, true, extras[b.mapID])
+                    if again then
+                        adopt(again, b.mapID)
+                        loop, saved = again, again
+                    end
+                end
+            end
             cutLive(whole, loop, steps, loop and loop == saved and extras[b.mapID] or nil, s, s.position, P.RunSpeed(s))
             local trips = R.Explode({whole})
             if whole.ringParts[1] then blocks[i] = trips[1] else b.route = {} end

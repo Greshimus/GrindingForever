@@ -224,10 +224,13 @@ local function enemyAt(c, G, memo, q, g)
     return memo[k]
 end
 
+-- In the area: on the ring's own map or a Capital Hub's (c.maps; only c.map when none is given).
+local function inArea(c, p) if c.maps then return c.maps[p.mapID] == true end return p.mapID == c.map end
+
 -- What a quest still needs before it can be taken: nil = never here; else {min = level, chain = {quests first}}.
 local function unlocker(c)
     local memo = {}
-    local function onMap(list) for _, p in ipairs(list) do if p.mapID ~= c.map then return false end end return true end
+    local function onMap(list) for _, p in ipairs(list) do if not inArea(c, p) then return false end end return true end
     local function unlock(q, seen)
         if c.held[q] then return {min = 0, chain = {}} end
         if c.offered(q, c.done, true) then return {min = (c.fact(q) or NONE).min_level or 1, chain = {}} end
@@ -253,8 +256,21 @@ local function unlocker(c)
         for _, p in ipairs(f.prerequisites or NONE) do
             if not p.breadcrumb then
                 local pre = tonumber(p.pre) or 0
-                if pre < 0 then return nil end
-                if p.mode == 'all' then
+                -- Held first (a helper: Finding the Antidote is taken while Need for a Cure is in the log, live-audit
+                -- 53): taken once that quest is picked up on the loop; never when it can't be.
+                if pre < 0 then
+                    local h = -pre
+                    if not c.held[h] then
+                        local w = c.where[h]
+                        if c.done[h] or not w or not c.fact(h) or c.insideOnly(h) or not w.pickup[1] or not w.turnin[1] or not onMap(w.work) then return nil end
+                        local u = unlock(h, seen)
+                        if not u then return nil end
+                        out.holds = out.holds or {}
+                        out.holds[#out.holds + 1] = h
+                        for k in pairs(u.chain) do out.chain[k], done[k] = true, true end
+                        out.min = max(out.min, u.min)
+                    end
+                elseif p.mode == 'all' then
                     local u = usable(pre)
                     if not u then return nil end
                     use(pre, u)
@@ -268,7 +284,7 @@ local function unlocker(c)
             end
         end
         if any and not anyOk then return nil end
-        if not next(out.chain) or not c.offered(q, done, true) then return nil end
+        if not next(out.chain) and not out.holds or not c.offered(q, done, true, out.holds) then return nil end
         return out
     end
     return function(q)
@@ -280,7 +296,7 @@ end
 -- The ring's quests now, each with its Groves, what it waits for and how high it is at each.
 local function pool(c, G)
     local P, unlock, memo = {}, unlocker(c), {}
-    local function onMap(list) for _, p in ipairs(list) do if p.mapID ~= c.map then return false end end return true end
+    local function onMap(list) for _, p in ipairs(list) do if not inArea(c, p) then return false end end return true end
     local n = 0
     for q, w in pairs(c.where) do
         local held = c.held[q]
@@ -291,7 +307,12 @@ local function pool(c, G)
             local u = unlock(q)
             if u then
                 local e = {q = q, level = levelOf(c, q), min = u.min, chain = u.chain, held = held ~= nil, ready = held and held.ready or false, groves = {}}
-                e.offered = not e.held and not next(u.chain) and u.min <= c.level
+                e.offered = not e.held and not next(u.chain) and not u.holds and u.min <= c.level
+                -- holds: quests to pick up first (this one helps them); helps: the quests it helps, handed in after it.
+                e.holds = u.holds
+                for _, p in ipairs((c.fact(q) or NONE).prerequisites or NONE) do
+                    if (tonumber(p.pre) or 0) < 0 then e.helps = e.helps or {} e.helps[#e.helps + 1] = -p.pre end
+                end
                 -- On offer, but the plan has no pickup for it among the ring's own steps (one planned only where a loop
                 -- stops anyway): it never makes a Grove worth going to by itself.
                 e.hidden = e.offered and c.shown ~= nil and not c.shown(q)
@@ -603,6 +624,32 @@ function A.Plan(c, G, skip)
             if not (g and V[g] and not set[g]) then member[q] = true end
         end
     end
+    -- A helper and the quest it helps (Finding the Antidote for Need for a Cure) go on the loop together, with the
+    -- other's Groves and the work in reach there: neither can be finished alone (live-audit 53).
+    local more = {}
+    for q, e in pairs(P) do
+        for _, h in ipairs(e.holds or NONE) do
+            if P[h] and (member[q] or member[h]) and P[q].level <= c.level + REACH and P[h].level <= c.level + REACH then
+                for _, x in ipairs({q, h}) do
+                    if not member[x] then
+                        member[x] = true
+                        for g in pairs(P[x].groves) do
+                            inTier[x .. ':' .. g] = true
+                            if not set[g] then set[g], more[g] = true, true end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    for g in pairs(more) do
+        for _, e in ipairs(V[g] and V[g].tier or NONE) do
+            if e.key[g] <= c.level + REACH and e.level <= c.level + REACH then
+                member[e.q], inTier[e.q .. ':' .. g] = true, true
+                for ch in pairs(e.chain) do member[ch] = true end
+            end
+        end
+    end
     local needed = {}
     for q in pairs(member) do for ch in pairs(P[q].chain) do needed[ch] = true end end
     -- A hand-in in a Capital is on the loop only when the loop goes there anyway: a quest that must be handed in to open
@@ -656,11 +703,15 @@ function A.Plan(c, G, skip)
         for _, p in ipairs(w.turnin) do
             if p.mapID == c.map or needed[q] or capital[p.mapID] and not (straight[p.mapID] and later) then turnin[#turnin + 1] = p end
         end
-        local ig = not e.held and insideOf(q)
+        -- A quest a helper waits on is taken at a stop of its own, even when its giver stands in a Grove: the helper
+        -- is taken after it and worked there (Need for a Cure's giver by Finding the Antidote's Grove).
+        local helped = false
+        for x in pairs(member) do for _, h in ipairs(P[x].holds or NONE) do helped = helped or h == q end end
+        local ig = not e.held and not helped and insideOf(q)
         -- A timed quest is taken only on a loop that hands it in: else its clock would run out on the way.
         if not (A.TIMED[q] and not e.held and not (whole and turnin[1])) then list[#list + 1] = {inside = ig and set[ig] and G.list[ig].at or nil, q = q, level = e.level, held = e.held, ready = e.ready,
             offered = e.offered, pickup = w.pickup, turnin = turnin, work = work, groves = ids, pre = pre, direct = direct[1] and direct or nil,
-            needs = e.needs,
+            needs = e.needs, holds = e.holds, helps = e.helps,
             nohand = not whole or not turnin[1]} end
     end
     sort(list, function(a, b) return a.q < b.q end)
@@ -759,6 +810,16 @@ local function build(start, quests, dist, room, opts, tight, quick)
         for _, pc in ipairs(stands) do
             local p = pc > 0 and pc or fresh(near(e.pickup))
             local placed, good = {}, true
+            for _, h in ipairs(e.holds or NONE) do
+                local a = loop[h]
+                if not a then good = false break end
+                if a.p and a.p ~= p then
+                    local list = {{p, a.p}}
+                    edges(list)
+                    if circle() then unedge(list) good = false break end
+                    placed[#placed + 1] = list
+                end
+            end
             for _, pre in ipairs(e.direct or e.pre) do
                 local a = loop[pre]
                 -- A quest before it that this loop can't hand in: it can't be taken on this loop either.
@@ -855,13 +916,29 @@ local function build(start, quests, dist, room, opts, tight, quick)
     while again do
         again = false
         for _, e in ipairs(ids) do
-            if not loop[e.q] and e.pre[1] then
+            if not loop[e.q] and (e.pre[1] or e.holds) then
                 local unlocked = true
                 for _, pre in ipairs(e.pre) do if not loop[pre] then unlocked = false end end
+                for _, h in ipairs(e.holds or NONE) do if not loop[h] then unlocked = false end end
                 if unlocked and add(e, true) then n, again = n + 1, true end
             end
         end
         pause()
+    end
+    -- A helper is handed in before the quest it helps is worked on or handed in (its item comes from that hand-in).
+    for _, l in pairs(loop) do
+        for _, h in ipairs(l.last and l.e.helps or NONE) do
+            local a = loop[h]
+            if a then
+                local list = {}
+                for _, g in ipairs(a.groves) do if g ~= l.last then list[#list + 1] = {g, l.last} end end
+                if a.last and a.last ~= l.last then list[#list + 1] = {a.last, l.last} end
+                for _, pair in ipairs(list) do
+                    edges({pair})
+                    if circle() then unedge({pair}) end
+                end
+            end
+        end
     end
     -- A ready hand-in at the Hub the player stands in that shares the stop closing the loop (another quest handed in
     -- there after its Groves): handed in on a stop of its own there, now (hard rule 4).
@@ -914,8 +991,10 @@ local function build(start, quests, dist, room, opts, tight, quick)
             for _, n in ipairs({l.p or 0, l.e.ready and l.last or 0}) do
                 if n > 0 and nodes[n].kind ~= 'grove' and dist(start, nodes[n].at) <= opts.near then
                     for i, nd in ipairs(nodes) do
-                        -- A pickup waits for the Grove the player stands in; a ready hand-in goes before it too.
-                        if nd.kind == 'grove' and (n == l.last or dist(start, nd.at) > SAME_GROVE) then
+                        -- A pickup waits for the Grove the player stands in; so does a ready hand-in, unless the player
+                        -- stands at its Hub (live-audit 53: Book Return's hand-in at Goldshire, 390 yd off, made the
+                        -- player leave the Fargodeep Grove and come back).
+                        if nd.kind == 'grove' and (n == l.last and dist(start, nodes[n].at) <= HUB or dist(start, nd.at) > SAME_GROVE) then
                             edges({{i, n}})
                             if circle() then unedge({{i, n}}) end
                         end
