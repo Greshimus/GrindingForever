@@ -5551,6 +5551,9 @@ function Q.Eligible(id,s)
  -- A quest begun by handing over an item it also starts from (Forever's Librarian books) needs that item in the bags.
  local plan=ns.QuestPlan
  if plan and plan.StartItemMissing and plan.StartItemMissing(id)then return false end
+ -- Reputation work, not leveling (owner, 2026-12-17: cloth donations and the war effort "more completionist than
+ -- leveling"; the data marks them, ticket 56): only the Completionist journey offers it.
+ if q.eligibility and q.eligibility.completionistOnly and not(E.db and E.db.journey=='Completionist')then return false end
  -- Reputation a quest needs first (QuestPlan.lua P.RepMissing: A New Need for Shadow Protection wants Magram Friendly).
  if plan and plan.RepMissing and plan.RepMissing(id)then return false end
  -- A giver's window left it out at this level (QuestPlan.lua P.NotOffered, live-audit 32: Khan Shaka at Warug).

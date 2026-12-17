@@ -29,6 +29,12 @@ local STRAIGHT = 1e5      -- yd: the cost of a Grove on a straight trip
 local A_SECOND = 7        -- yd a second, for the clock of a timed quest
 local FIGHT_SECONDS = 180 -- a guess: fighting at a Grove, a quest
 A.SAME_GROVE, A.REACH = SAME_GROVE, REACH
+-- The walled-off fresh areas inside the starting zones, by the area the quest data gives their quests: Camp Narache
+-- (Red Cloud Mesa), the Valley of Trials, Deathknell, Northshire Valley, Coldridge Valley and Shadowglen. Everything
+-- taken, worked or handed in there is finished before the player leaves, and nothing sends them back (owner,
+-- 2026-12-17: "any quest that is completed in those areas needs to be fully addressed before the player leaves. There
+-- should never be a reason to return.").
+A.WALLED = {[220] = true, [363] = true, [154] = true, [9] = true, [132] = true, [188] = true}
 A.NEAR = 400   -- yd: every pickup this close to the start comes before the first Grove (build plan, "take everything near")
 
 -- Timed quests (warcraft.wiki.gg, classicdb.ch; Forever unconfirmed): seconds from taking to handing in. The walk keeps
@@ -589,10 +595,82 @@ local function choose(c, G, V, skip)
     return best, bk and bk[1]
 end
 
+-- A walled-off starting area (A.WALLED) is finished before the player leaves it, in two parts. While its own work is
+-- left (quests handed in there), the loop is that work only: nothing outside, and not the quests given there that are
+-- handed in outside. Then one loop takes those (Rites of the Earthmother and A Task Unfinished to Bloodhoof, The
+-- Adventurer) and walks out with them, so none is fetched from outside later. Live-audit 47: a fresh Tauren took the
+-- Bloodhoof deliveries at level 4 with The Battleboars still to do, and later walked back up the mesa for The
+-- Battleboars and A Task Unfinished. Only while the player is still inside (near its quests' places): a quest of it
+-- skipped there never pulls him back from Bloodhoof.
+local function walledOnly(c, P)
+    local inside, spots = {}, {}
+    for q in pairs(P) do
+        local f = c.fact(q)
+        if f and A.WALLED[f.zone_area] then
+            inside[q] = true
+            for _, p in ipairs(c.where[q].pickup) do spots[#spots + 1] = p end
+        end
+    end
+    -- Any spot of `list` within `yards` of one of `of`.
+    local function meets(list, of, yards)
+        for _, a in ipairs(list) do
+            for _, p in ipairs(of) do if a.mapID == p.mapID and c.dist(a, p) <= yards then return true end end
+        end
+        return false
+    end
+    local function near(list) return meets(list, spots, HUB) end
+    -- Also given there, whatever area the data files it under (Forever's The Adventurer at Camp Narache).
+    for q in pairs(P) do if not inside[q] and near(c.where[q].pickup) then inside[q] = true end end
+    -- Handed in outside: where quests of the outside are given (Bloodhoof, Goldshire, Brill). Not Grace of An'she's
+    -- hand-in on the far side of the mesa, where nobody gives a quest.
+    local towns = {}
+    for _, w in pairs(c.where) do
+        for _, p in ipairs(w.pickup) do if not near({p}) then towns[#towns + 1] = p end end
+    end
+    local function outside(list) return meets(list, towns, HUB) end
+    -- Left to do: taken already, or on offer in reach now (shown by the plan: not the Valley of Trials' Burning Blade
+    -- pair or a class letter, which it never offers).
+    local function left(e) return e.held or e.offered and not e.hidden and e.level <= c.level + upTo(c) end
+    local own, out = {}, false
+    for q in pairs(inside) do
+        if not outside(c.where[q].turnin) then own[q] = true
+        elseif left(P[q]) and not P[q].held then out = true end
+    end
+    local work = false
+    for q in pairs(own) do work = work or left(P[q]) end
+    if not (work or out) then return false end
+    -- The player is inside: within a Grove's reach of where its own quests are given or handed in. Not of their
+    -- Groves: a ring's Grove may reach past the wall (Elwynn's 52.5,59.1, 354 yd from Goldshire, holds Northshire work).
+    local places = {}
+    for q in pairs(own) do
+        for _, k in ipairs({'pickup', 'turnin'}) do for _, p in ipairs(c.where[q][k]) do places[#places + 1] = p end end
+    end
+    if not (c.pos and meets({c.pos}, places, SAME_GROVE)) then return false end
+    for q, e in pairs(P) do
+        if not (work and own[q] or not work and inside[q]) then P[q] = nil
+        elseif work then
+            -- Nor a follow-up that leads out, carried with the quest before it (Rite of Strength, then Rites of the
+            -- Earthmother): it waits for the way out.
+            local keep = {}
+            for ch, v in pairs(e.chain) do if own[ch] then keep[ch] = v end end
+            e.chain = keep
+        end
+    end
+    return true
+end
 -- The loop's quests now, as A.Order takes them, and the Groves chosen. nil when the ring has nothing to work.
-function A.Plan(c, G, skip)
+-- `passed`: Groves the loop has left, not gone back to now; inside a walled-off starting area they are (nothing there
+-- is left behind).
+function A.Plan(c, G, skip, passed)
     skip = skip or NONE
     local P = pool(c, G)
+    local walled = walledOnly(c, P)
+    if not walled and passed and next(passed) then
+        local both = {}
+        for g in pairs(skip) do both[g] = true end
+        for g in pairs(passed) do both[g] = true end
+        skip = both
+    end
     pause()
     local V = visits(c, G, P, true)
     local set, short = choose(c, G, V, skip)
@@ -774,6 +852,7 @@ function A.Plan(c, G, skip)
     local groves = {}
     for g in pairs(set) do groves[#groves + 1] = G.list[g] end
     sort(groves, function(a, b) return a.k < b.k end)
+    if list[1] then list.walled = walled end
     return list[1] and list or nil, groves, short
 end
 
@@ -1292,16 +1371,21 @@ end
 -- The loop now: A.Plan's Groves in A.Order's walk. A Grove whose follow-up can't join the walk (the quest before it isn't
 -- handed in on this loop) waits for a later loop, so it is still visited once with all its work.
 function A.Make(c, G, start, room, opts)
-    local skip, made, list = {}, nil, nil
+    local skip, made, list, passed = {}, nil, nil, {}
     -- c.passed: spots of Groves this loop has left (a level gained on the way): not gone back to now.
     for g, gr in pairs(G.list) do
-        for _, p in ipairs(c.passed or NONE) do if c.dist(p, gr.at) <= SAME_GROVE then skip[g] = true end end
+        for _, p in ipairs(c.passed or NONE) do if c.dist(p, gr.at) <= SAME_GROVE then passed[g] = true end end
     end
     for _ = 1, 4 do
-        list = A.Plan(c, G, skip)
+        list = A.Plan(c, G, skip, passed)
         if not list then return nil end
         made = A.Order(start, list, c.dist, room, opts)
         if not made then return nil end
+        -- A loop in a walled-off starting area (walledOnly): RingPlan sends nothing outside first. Its Groves never
+        -- wait for a follow-up that can't join (the wait would be outside): worked now, visited again for the follow-up
+        -- (Deathknell: The Scarlet Crusade now, The Red Messenger after).
+        made.walled = list.walled
+        if made.walled then break end
         local more = false
         for _, e in ipairs(list) do
             if not made.loop[e.q] and not e.held and not e.offered then

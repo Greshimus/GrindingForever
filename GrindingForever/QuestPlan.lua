@@ -1282,20 +1282,24 @@ function P.LogStatus(id)
 end
 -- Quests begun by handing over an item they also start from (Forever's Librarian collection: the book starts the quest
 -- and is its only objective): only offered with the item in the bags (owner, 2026-12-02: "I don't have the books to even
--- start those quests"). Returns the missing item, or nil.
+-- start those quests"). And a quest the data says is offered only with an item in the bags (eligibility.itemInBags, one
+-- id or a list where any one does: the Librarian shows a book's quest only to a player holding the book, owner
+-- 2026-12-17, ticket 56). Returns the missing item, or nil.
 local startItem = {}
 function P.StartItemMissing(id)
     local need = startItem[id]
     if need == nil then
         need = false
         local q = questFacts(id)
+        local inBags = q and type(q.eligibility) == 'table' and q.eligibility.itemInBags
+        if num(inBags) then need = {inBags} elseif type(inBags) == 'table' and inBags[1] then need = inBags end
         local giver = false
         for _, st in ipairs(q and q.starts or EMPTY) do if st.kind == 'npc' then giver = true end end
         for _, st in ipairs(q and q.starts or EMPTY) do
             -- Not when a quest giver hands the item over on accepting (the data marks it as the quest's provided item).
             if st.kind == 'item' and not (giver and q.providedItem == st.id) then
                 for _, o in ipairs(q.objectives or EMPTY) do
-                    if o.kind == 'item' and o.target == st.id then need = st.id end
+                    if o.kind == 'item' and o.target == st.id and not need then need = {st.id} end
                 end
             end
         end
@@ -1303,7 +1307,10 @@ function P.StartItemMissing(id)
     end
     if not need then return nil end
     local count = C_Item and C_Item.GetItemCount or GetItemCount
-    return (num(call(count, need)) or 0) < 1 and need or nil
+    for _, item in ipairs(need) do
+        if (num(call(count, item)) or 0) >= 1 then return nil end
+    end
+    return need[1]
 end
 -- Where an NPC stands, from any record that places them: other quests' pickup and hand-in spots, and the dungeon data's
 -- quest givers. The last resort for a quest whose own records give no spot (owner, 2026-12-02: "The step doesn't tell me

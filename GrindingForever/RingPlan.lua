@@ -929,7 +929,7 @@ local function makeLoop(map, steps, s, start, quick, extras)
     pause()
     local made, list = ns.AreaLoop.Make(c, G, start, R.LogRoom(s), {timed = ns.AreaLoop.TIMED, quick = quick, level = c.level, near = ns.AreaLoop.NEAR})
     if not made or not made.route[1] then return nil end
-    local loop, at = {map = map, level = s.level, quests = {}, places = {}, had = {}, fresh = {}, at = 1, passed = passed, log = logKey(s)}, {}
+    local loop, at = {map = map, level = s.level, quests = {}, places = {}, had = {}, fresh = {}, at = 1, passed = passed, log = logKey(s), walled = made.walled or nil}, {}
     for i, n in ipairs(made.route) do
         at[n] = i
         loop.places[i] = {k = KIND[n.kind], m = n.at.mapID, x = n.at.x, y = n.at.y, n = n.kind ~= 'grove' and n.at.name or nil, q = {}}
@@ -1079,8 +1079,10 @@ local function layOut(loop, steps, extras, s)
             local i, objective
             if not far then i, objective = placeFor(loop, st, where, own) end
             -- A pickup of the loop whose giver stands where the player is: taken now, before leaving (hard rules 3, 4).
-            -- Not a timed one: its clock starts on its own stop, the last before its hand-in (Zamah).
-            if row.kind == 'accept' and own and i and i > loop.at and inTown(s, st) and not ns.AreaLoop.TIMED[row.quest] then i = loop.at end
+            -- Not a timed one: its clock starts on its own stop, the last before its hand-in (Zamah). Not from inside
+            -- the Grove under way: its town is the loop's next stop, after the Grove's work (one visit: rule 1;
+            -- live-audit 47, Zephras Isle: Rorian's camp 190 yd from the Grove of Al'Aketh Thugs).
+            if row.kind == 'accept' and own and i and i > loop.at and not inGrove and inTown(s, st) and not ns.AreaLoop.TIMED[row.quest] then i = loop.at end
             -- A ready hand-in whose giver the player stands at (not just in its town): handed in now, never carried
             -- round the loop and back (hard rule 4). Not in the middle of the Grove under way (one visit: rule 1).
             if row.kind == 'turnin' and i and i > loop.at and not inGrove and atGiver(s, st, where) then i = loop.at end
@@ -1102,7 +1104,8 @@ local function layOut(loop, steps, extras, s)
         local timed = ns.AreaLoop and ns.AreaLoop.TIMED[o.q]
         local i = left > 0 and not timed and placeFor(loop, o.st, where, false)
         -- On offer where the player stands, in reach: taken now, before leaving (hard rules 3 and 4).
-        if left > 0 and not timed and not o.extra and inTown(s, o.st) and (not i or i > loop.at) then i = loop.at end
+        -- Not from inside the Grove under way (its work first: rule 1).
+        if left > 0 and not timed and not o.extra and not inGrove and inTown(s, o.st) and (not i or i > loop.at) then i = loop.at end
         if i then
             if o.extra then spare = spare - 1 else open = open - 1 end
             put(i, o.st, 5)
@@ -1233,17 +1236,20 @@ local function cutLive(block, loop, steps, extras, s, start, speed)
     end
     return loop
 end
+-- A level gained: the Groves are chosen again from where the player stands, unless a Grove is half done. Both ways a
+-- ring's steps are laid out ask (R.Route, R.Refit).
+local function leveledUp(loop, map, steps, s)
+    if not (loop and loop.map == map and (tonumber(s.level) or 0) > (tonumber(loop.level) or 0)) then return end
+    local rows = {}
+    for i, st in ipairs(steps) do rows[i] = st.row end
+    if not R.MidGrove(rows, s) then loop.remake, loop.levelUp = true, true end
+end
 function R.Route(block, start, speed, faction)
     local map, s = block.mapID, stateNow()
     if not R.Has(map) or block.bagRun then return false end
     local loop, ring = R.Loop(), rings()[map]
     start = startOn(map, start, speed, faction)
-    -- A level gained: the Groves are chosen again from where the player stands, unless a Grove is half done.
-    if loop and loop.map == map and (tonumber(s.level) or 0) > (tonumber(loop.level) or 0) then
-        local rows = {}
-        for i, st in ipairs(block.stops) do rows[i] = st.row end
-        if not R.MidGrove(rows, s) then loop.remake, loop.levelUp = true, true end
-    end
+    leveledUp(loop, map, block.stops, s)
     if not (loop and loop.map == map and not loop.remake and live(loop, block.stops)) then loop = makeLoop(map, block.stops, s, start, true, block.ringExtras) end
     loop = cutLive(block, loop, block.stops, loop and loop == R.Loop() and block.ringExtras or nil, s, start, speed)
     if not block.route[1] then return false end
@@ -1370,6 +1376,19 @@ function R.Refit(blocks, tail, s)
                 end
             end
             for k = #blocks, i + 1, -1 do if blocks[k].ringData == b.ringData then table.remove(blocks, k) end end
+            leveledUp(saved, b.mapID, steps, s)
+            -- With the order held, the loop made afresh for a level is kept only when it brings a quest the loop under
+            -- way doesn't hold (live-audit 47, Zephras Isle: a level-9 loop went on to level 10 and reached a Grove
+            -- without Al'Aketh Assassins); else the loop keeps its order (live-audit 38).
+            if saved and saved.map == b.mapID and saved.remake and saved.levelUp and E.db then
+                local again = makeLoop(b.mapID, steps, s, s.position, true, extras[b.mapID])
+                local gains = false
+                for q in pairs(again and again.quests or NONE) do gains = gains or not saved.quests[q] end
+                if gains then
+                    adopt(again, b.mapID)
+                    saved = again
+                else saved.remake, saved.levelUp, saved.level = nil, nil, s.level end
+            end
             if saved and saved.map == b.mapID and not saved.remake then loop = saved
             elseif (not loop or loop.remake) and not tried and E.db then
                 -- No loop under way on the first ring of the plan (the last one done, or nothing was in reach when it
@@ -2130,8 +2149,12 @@ local function groveWants(rows, s, speed)
     end
     return false
 end
+-- The loop under way works a walled-off starting area (AreaLoop's walledOnly): nothing outside goes first, since the
+-- player doesn't leave before it is done (owner, 2026-12-17; live-audit 47: a fresh Tauren was sent down to hand in
+-- The Adventurer with The Battleboars still to do in Camp Narache).
 local function goFirst(rows, s, map, speed, route, ringFirst)
-    if R.MidGrove(rows, s) and not groveWants(rows, s, speed) then return {} end
+    local loop = R.Loop()
+    if R.MidGrove(rows, s) and not groveWants(rows, s, speed) or loop and loop.walled and next(loop.quests) then return {} end
     local old = P.locked and P.locked.plan and P.locked.plan.blocks[1]
     old = old and old.hereHandIns and old or nil
     local inTrip, left = old and old.quests or NONE, old and old.hereHubs or NONE
