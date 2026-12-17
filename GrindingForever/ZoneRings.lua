@@ -2249,9 +2249,9 @@ ns.AllianceZoneRings[2521] = {zone="Zephras Isle",faction="Alliance",levels={1,6
    pickup={92460,92461,92462,92463,92464,92470,92471,92472,92473,92474,92481,92482,92483,92485,92532,92597,93552,94414,96638},
    turnin={92460,92461,92462,92463,92469,92470,92471,92473,92474,92481,92482,92483,92485,92532,92597,93552,94414},
    vendor={"Destin Thriceforged","Fevrath Skyhammer","Jolee Brightmeadows","Uualia Suncrest"},repair={"Destin Thriceforged","Fevrath Skyhammer","Jolee Brightmeadows","Uualia Suncrest"},flight={},inn={},
-   work={{92597,"talk"}},
+   work={},
    petals={
-    {yards=1529,stops={{x=47.25,y=21.98,work={{92465,"pickup"},{92469,"pickup"},{92464,"turnin"},{92465,"turnin"}}},{x=44.27,y=27.28,work={{92461,"kill"},{92462,"kill"},{92463,"kill"},{92465,"kill"},{92470,"kill"},{92473,"item"},{92544,"kill"},{93552,"item"},{92474,"event"}}},{x=37.14,y=32.29,work={{92544,"kill"}}},{x=38.31,y=30.18,work={{92544,"pickup"},{92544,"turnin"}}},{x=41.51,y=26.94,work={{92470,"item"},{92544,"kill"}}}}},
+    {yards=1813,stops={{x=46.29,y=17.87,work={{92597,"talk"}}},{x=47.25,y=21.98,work={{92465,"pickup"},{92469,"pickup"},{92464,"turnin"},{92465,"turnin"}}},{x=44.27,y=27.28,work={{92461,"kill"},{92462,"kill"},{92463,"kill"},{92465,"kill"},{92470,"kill"},{92473,"item"},{92544,"kill"},{93552,"item"},{92474,"event"}}},{x=37.14,y=32.29,work={{92544,"kill"}}},{x=38.31,y=30.18,work={{92544,"pickup"},{92544,"turnin"}}},{x=41.51,y=26.94,work={{92470,"item"},{92544,"kill"}}}}},
    }},
   {name="Elaadrin Evengale",x=66.28,y=79.83,levels={8,13},
    pickup={92640,92643,92699,92709,92727,92741,92834,92840,92860,92881,93065,93089,93320,93791,93949,94369,94568,94946,99260},
