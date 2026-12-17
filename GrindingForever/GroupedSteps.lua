@@ -765,7 +765,26 @@ local function routeRows(rows, state, current)
   if current.ring and row.hubErrand then return 'pickup' end
   return current.ring and RING_ROLE[current.places and current.places[row.id]] or roleOf(row)
  end
- local function add(kind, action)
+ -- On a ring each step sits under its own heading of the loop's walk (RingPlan R.Now's `at`: "At Razor Hill", "Out
+ -- from Razor Hill", "Back to Sen'jin Village"), in the order the walk meets them (live-audit 38: a loop crosses Hubs).
+ -- A heading met again after another starts a section of its own; `byName`: the last section of each heading.
+ local walk, byName, lastName = {}, {}, nil
+ local function add(kind, action, row)
+  local name = current.ring and current.at and row and current.at[row.id]
+  if name then
+   if name ~= lastName then
+    local key = name .. '#' .. (#walk + 1)
+    sections[key] = {kind = name:find('^Out ') and 'field' or name:find('^Back ') and 'return' or 'pickup', name = name, actions = {}}
+    walk[#walk+1], byName[name], lastName = key, key, name
+   end
+   kind = byName[name]
+  elseif current.ring and current.at and sections[kind] and byName[sections[kind].name] then
+   -- A heading the walk already has ("Back to Razor Hill"): its last section.
+   kind = byName[sections[kind].name]
+  elseif current.ring and current.at and sections[kind] and not sections[kind].walked then
+   sections[kind].walked = true
+   walk[#walk+1] = kind
+  end
   sections[kind].actions[#sections[kind].actions+1] = action
  end
  local function member(row) return questRow(row) and current.quests[row.quest] end
@@ -820,7 +839,7 @@ local function routeRows(rows, state, current)
      break
     end
    end
-   for _, action in ipairs(actions) do ranked[#ranked+1] = action; add(role(row), action) end
+   for _, action in ipairs(actions) do ranked[#ranked+1] = action; add(role(row), action, row) end
   end
  end
  local first = ranked[1]
@@ -835,8 +854,16 @@ local function routeRows(rows, state, current)
   local fact = locations[row.quest]
   if quest and fact and not returns[row.quest] then
    returns[row.quest] = true
-   add('return',{id='planned-turnin:'..row.quest,state='later',title='Turn in '..quest.title,
-    detail=fact.endPoints and fact.endPoints[1] and fact.endPoints[1].name})
+   local action = {id='planned-turnin:'..row.quest,state='later',title='Turn in '..quest.title,
+    detail=fact.endPoints and fact.endPoints[1] and fact.endPoints[1].name}
+   -- On a ring: under "Back to" the Hub it is handed in at (a loop crosses Hubs).
+   local hub = current.ring and current.at and current.returns and current.returns[row.quest]
+   local key = hub and 'Back to ' .. hub
+   if key and not byName[key] then
+    sections[key] = {kind = 'return', name = key, actions = {}}
+    walk[#walk+1], byName[key] = key, key
+   end
+   if key then sections[byName[key]].actions[#sections[byName[key]].actions+1] = action else add('return', action) end
   end
   if not current.class and quest and fact and row.kind == 'accept' and not pickups[row.quest] then
    pickups[row.quest] = true
@@ -862,6 +889,15 @@ local function routeRows(rows, state, current)
  end
  if current.picked and selected.id ~= current.picked then current.picked = nil end
  local order = current.holiday and {'field'} or {'pickup','field','return'}
+ if current.ring and walk[1] then
+  -- The walk's headings, then the planned hand-ins and objectives still to come; the flight-path line under the first
+  -- Hub heading.
+  order = {}
+  for _, name in ipairs(walk) do order[#order+1] = name end
+  for _, kind in ipairs({'pickup','field','return'}) do if not sections[kind].walked then order[#order+1] = kind end end
+  local hub = sections[walk[1]]
+  if hub and hub ~= sections.pickup and hub.kind == 'pickup' then hub.note, sections.pickup.note = sections.pickup.note, nil end
+ end
  if not current.ring and not current.holiday and (first.row.starterTurnIn or first.row.localQuestTurnIn) then order = {'return','pickup','field'} end
  local view = {}
  for _, kind in ipairs(order) do
@@ -957,6 +993,7 @@ function routeGroups(rows, state)
   local id = 'quest-route:ring:'..ring.key
   if not (route and route.id == id) then route = {id=id, name=ring.name, hub=ring.hub, anchor=ring.anchor, ring=true} end
   route.quests, route.places, route.petal, route.flight, route.hint = ring.quests, ring.places, ring.petal, ring.flight, ring.hint
+  route.at, route.returns = ring.at, ring.returns
   return routeRows(rows, state, route) or rows
  end
  if route and route.ring then route = nil end

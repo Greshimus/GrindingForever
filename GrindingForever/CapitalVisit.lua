@@ -386,6 +386,18 @@ local function rideAlongs(out, map, s)
             if row.kind == 'turnin' and ready or row.kind == 'accept' and R.Due(q, s) then rows[#rows + 1] = row end
         end
     end
+    -- A due dungeon's pickup the list leaves out (an Extra of a ring not under way: live-audit 38) is still taken on
+    -- a visit that goes there (owner, 2026-12-16).
+    local have = {}
+    for _, row in ipairs(rows) do have[row.id or row] = true end
+    for _, st in ipairs(P.last and P.last.order or NONE) do
+        local row = type(st) == 'table' and st.row
+        local q = row and row.kind == 'accept' and type(row.quest) == 'number' and row.quest
+        if q and not have[row.id or row] and type(row.destination) == 'table' and capitalOf(row.destination) == map and not C.Never(q)
+            and R.Due(q, s) then
+            have[row.id or row], rows[#rows + 1] = true, row
+        end
+    end
     -- Recipes to buy from a vendor in this Capital (QuestPlan keeps every recipe row in P.recipeRows).
     for _, row in ipairs(P.recipeRows or NONE) do
         if type(row.destination) == 'table' and capitalOf(row.destination) == map then rows[#rows + 1] = row end
@@ -622,6 +634,9 @@ local function errandRows(out, v, s)
         if spot and spot.name == place.name and (not after or after == k - 1) then after = k end
         if row.planAwaiting and not firstHeld then firstHeld = k end
     end
+    -- No step in that Town: standing in it, the errand is done now, first (a loop seldom starts there: live-audit 38).
+    local pos = s.position
+    if not after and type(pos) == 'table' and town.near(pos) then after = 0 end
     after = after or (firstHeld and firstHeld - 1) or #out
     local skips = ns.TrainSkips or NONE
     for _, row in ipairs(T.Rows(live, town)) do

@@ -751,8 +751,12 @@ end
 local function ringUnderWay()
     for _, b in ipairs(P.last and P.last.blocks or NONE) do if type(b) == 'table' and b.ringHub then return b end end
 end
--- Where the round under way ends: the last Stop of its Petal, walked the way the ring goes (the ring's own data).
+-- Where the round under way ends: the loop's last place (live-audit 38); else the last Stop of its Petal, walked the
+-- way the ring goes (the ring's own data).
 local function roundEnd(b)
+    local loop = b and b.ringLoop
+    local last = loop and loop.places and loop.places[#loop.places]
+    if last then return spot(last.m or b.mapID, last.x, last.y) end
     local hub = b and b.ringData and b.ringHubIndex and b.ringData.hubs and b.ringData.hubs[b.ringHubIndex]
     local petal = hub and b.ringPetal and hub.petals and hub.petals[b.ringPetal]
     local stops = petal and petal.stops

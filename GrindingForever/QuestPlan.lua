@@ -1930,7 +1930,7 @@ function P.Build(rows, s, pace, bags)
     legMemo = setmetatable({}, weakKeys)
     local level = num(s.level) or 1
     local speed, faction, start = runSpeed(s), s.faction, s.position
-    local values, blocks, byZone, tail, made = {}, {}, {}, {}, {}
+    local values, blocks, byZone, tail, made, extras = {}, {}, {}, {}, {}, {}
     local run = bagRun(rows, start, bags)
     -- A ticked, live Holiday's rows are its own trip, first (RingPlan.lua, holiday rings ticket 05).
     local holiday = ns.RingPlan and ns.RingPlan.HolidayBlock(newBlock)
@@ -1946,13 +1946,22 @@ function P.Build(rows, s, pace, bags)
             ns.RingPlan.TakeHoliday(holiday, st)
         elseif run and run.members[row] then
             if not addStop(run, st) then tail[#tail + 1] = st end
+        elseif ns.RingPlan and ns.RingPlan.Extra(row, s) then
+            -- Taken only where the ring's loop stops anyway (live-audit 38); else no step at all.
+            local home = ns.RingPlan.RingOf(row, loc)
+            if home then
+                extras[home] = extras[home] or {}
+                extras[home][#extras[home] + 1] = st
+            end
         elseif waitsForSpace(row, s, bags) then
             st.waits = true
             tail[#tail + 1] = st
         elseif S3.holdsOff(row, bags) then
             st.holds = true
             tail[#tail + 1] = st
-        elseif type(loc) ~= 'table' or not loc.mapID or not world(loc) or row._questRisk
+        -- A quest above the player that a ring holds stays on the ring: its loop decides by the enemies' level at each
+        -- Grove, not the quest's (live-audit 38).
+        elseif type(loc) ~= 'table' or not loc.mapID or not world(loc) or row._questRisk and not (ns.RingPlan and ns.RingPlan.Holds(row))
             or (qv.value < S1.WORTHLESS and not row._critical and not row._classChain and not (E.db and E.db.journey == 'Completionist')
                 and not (ns.RingPlan and ns.RingPlan.Holds(row))) then
             tail[#tail + 1] = st
@@ -1987,6 +1996,7 @@ function P.Build(rows, s, pace, bags)
     end
     pause()
     for _, b in ipairs(blocks) do
+        if b.ring then b.ringExtras = extras[b.mapID] end
         routeBlock(b, start, speed, faction)
         -- A Holiday starting at a Hub: the ring's walk from here is the Return point (holiday rings ticket 06).
         if b.ring and ns.RingPlan then ns.RingPlan.SaveReturn(b) end
@@ -2013,6 +2023,8 @@ function P.Build(rows, s, pace, bags)
     if first then
         table.insert(blocks, 1, table.remove(blocks, first))
         lead = blocks[1]
+        -- Its loop goes on, or the next one is made from here (RingPlan.lua, live-audit 38).
+        if ns.RingPlan then ns.RingPlan.Lead(lead, start, speed, faction) end
     end
     -- Every trip in one fixed order (live-audit 06): Class trips, dungeon trips (zone-rings 08), the trip that leads,
     -- hand-in Trips, then the Band's order. No score: the order changes only when the trips do.
@@ -2489,7 +2501,11 @@ end
 local ABANDON_SHOWN = 6
 local function abandonRow(left)
     local names = {}
-    for _, o in ipairs(left) do if o.inLog then names[#names + 1] = format('%s (%s)', o.title, o.why) end end
+    for _, o in ipairs(left) do
+        -- A held dungeon quest is never offered for abandoning: it waits for its run (live-audit 38).
+        local f = questFacts(o.quest)
+        if o.inLog and not (f and f.type == 81) then names[#names + 1] = format('%s (%s)', o.title, o.why) end
+    end
     local n = #names
     if n == 0 or dismissed('gf-plan:abandon') then return nil end
     return {id = 'gf-plan:abandon', kind = 'information', category = 'Questing',
@@ -2567,7 +2583,7 @@ local function stopFor(row, s, pace, level, values)
 end
 local function onTrip(st)
     local loc = st.loc
-    return type(loc) == 'table' and loc.mapID and world(loc) and (st.row._holiday or not st.row._questRisk
+    return type(loc) == 'table' and loc.mapID and world(loc) and (st.row._holiday or (not st.row._questRisk or ns.RingPlan and ns.RingPlan.Holds(st.row))
         and not (st.quest.value < S1.WORTHLESS and not st.row._critical)) and true or false
 end
 function S2.decision(rows, s, bags, elsewhere)
@@ -2631,14 +2647,17 @@ function S2.refit(old, rows, s, pace)
     end
     local tail = {}
     for _, st in ipairs(old.tail) do
-        local row = take(byId[st.row.id])
+        local row = byId[st.row.id]
+        -- Set aside as too hard, and a level-up brought it in reach: planned again below (live-audit 38).
+        local eased = row and st.row._questRisk and not row._questRisk
+        row = not eased and take(row)
         if row then st.row = row; tail[#tail + 1] = st end
     end
     for _, row in ipairs(rows) do
         if not used[row] then
             local st = stopFor(row, s, pace, level, values)
             if not onTrip(st) then tail[#tail + 1] = st
-            elseif ns.RingPlan and ns.RingPlan.Place(blocks, st) then -- joined its Stop on the ring (RingPlan.lua)
+            elseif ns.RingPlan and ns.RingPlan.Place(blocks, st) then -- joined its ring's trip (RingPlan.lua)
             else
                 local map, home = st.loc.mapID, nil
                 -- A hand-in that became ready in the zone of the trip under way joins that trip (owner, 2026-12-03:
@@ -2658,6 +2677,7 @@ function S2.refit(old, rows, s, pace)
             end
         end
     end
+    if ns.RingPlan then ns.RingPlan.Refit(blocks, tail, s) end
     for _, b in ipairs(blocks) do
         b.quests = {}
         for _, st in ipairs(b.route) do b.quests[st.row.quest] = true end
@@ -2683,15 +2703,17 @@ function S2.returnRow(b, s)
         if not giver and st.row.kind ~= 'objective' and S2.near(st.loc, b.hub) and type(st.loc.name) == 'string' then giver = st.loc.name end
     end
     local n = #names
-    local place = b.ringHub or b.zone
+    local place = b.ringBack or b.zone
     local home = ns.RingPlan and ns.RingPlan.Home(s, b)
     if home then
-        return {id = 'gf-plan:return', kind = 'information', category = 'Questing', title = 'Back to ' .. place,
+        -- The nearest Hub, not the one the loop ends at.
+        local hub, name = ns.RingPlan.HomeHub(s, b)
+        return {id = 'gf-plan:return', kind = 'information', category = 'Questing', title = 'Back to ' .. name,
             body = format(home == 'bags' and 'Your bags are nearly full: head back to %s now to sell and repair, then carry on with the ring.'
-                or 'Your gear is nearly broken: head back to %s now to repair and sell, then carry on with the ring.', place),
-            destination = P.Spot(b.hub, place), planReturn = true, ringHome = home, questStep = false}
+                or 'Your gear is nearly broken: head back to %s now to repair and sell, then carry on with the ring.', name),
+            destination = P.Spot(hub, name), planReturn = true, ringHome = home, questStep = false}
     end
-    -- A ring's Petal always ends back at its Hub (to sell, repair and pick up), hand-ins or not.
+    -- A loop always ends at a Hub (to sell, repair and pick up), hand-ins or not.
     if n == 0 and b.ringPetal then
         return {id = 'gf-plan:return', kind = 'information', category = 'Questing', title = 'Back to ' .. place,
             body = format('When the Petal is done, return to %s to sell, repair and pick up what\'s next.', place),
@@ -2787,6 +2809,7 @@ function P.Apply(out, s)
     -- The Petal lock (zone-rings 26) reads this pass's progress before Stage 2 decides.
     if ns.RingPlan then ns.RingPlan.Track(s, out, P.moved) end
     pause()
+    if ns.RingPlan and #out > MAX_PLANNED then ns.RingPlan.TrimExtras(out, s, MAX_PLANNED, reorderable) end
     local slots, rows = {}, {}
     for i, row in ipairs(out) do
         if reorderable(row) and #rows < MAX_PLANNED then slots[#slots + 1], rows[#rows + 1] = i, row end
@@ -2841,6 +2864,7 @@ function P.Apply(out, s)
         if not used[row] then used[row], seq[#seq + 1] = true, row end
     end
     for k, i in ipairs(slots) do out[i] = seq[k] end
+    if ns.RingPlan then ns.RingPlan.DropExtras(out, plan, s) end
     if placed ~= #rows or #plan.order ~= #rows then P.lastError = format('order: %d planned, %d rows', #plan.order, #rows) end
     local firstBlock, nextBlock = plan.blocks[1], plan.blocks[2]
     P.journey = firstBlock and {first = firstBlock.mapID, second = nextBlock and nextBlock.mapID, quests = firstBlock.quests, lock = P.locked} or nil

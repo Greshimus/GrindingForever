@@ -107,6 +107,8 @@ PlanData.lua
 QuestPlan.lua
 ZoneRings.lua
 ClassChains.lua
+EnemyLevels.lua
+AreaLoop.lua
 RingPlan.lua
 GatheringTrips.lua
 CraftingTownFacts.lua

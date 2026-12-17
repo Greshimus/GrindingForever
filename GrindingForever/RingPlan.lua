@@ -1,16 +1,13 @@
 -- Ring planner (zone rings, owner 2026-12-04): in a zone with a Zone ring (ZoneRings.lua) the step list follows the ring.
--- GF joins at the Hub nearest the player, picks the direction round the ring that reaches the most of the player's own
--- quest work soonest, and walks each Petal's Stops in the ring's order with only what the player's quests need there
--- (Stops with nothing are passed by), back to the Hub after each Petal. Each Petal is one trip of the plan ("Durotar
--- ring"), so the planner's order-holding model (QuestPlan.lua, Stage 2) holds the ring between plans. Zones without
--- ring data are planned as before. Lives in its own file: QuestPlan.lua is close to Lua 5.1's limit of 200 locals.
+-- GF makes one loop over the ring's Groves, across its Hubs, with the quests at the player's level (ADR 0009), and walks
+-- it to the end. The loop is one trip of the plan ("Durotar ring"), so the planner's order-holding model
+-- (QuestPlan.lua, Stage 2) holds the ring between plans. Zones without ring data are planned as before. Lives in its own file: QuestPlan.lua is close to Lua 5.1's limit of 200 locals.
 --
--- The Hub rules (ticket 05): the ring is the only order. GF plans the ring afresh only back at a Hub (the Petal done,
--- sent home, or quests handed in or picked up there) or on Fresh Steps (at once, from the nearest Hub). Everyday play
--- never moves it: kills (also for other quests), gathering, a quest picked up (its steps join their Stop), objectives
--- finishing out of order (that Stop is passed by), side trips, deaths, level-ups and reloads (the place on the ring is
--- kept in the character's saved settings). A Petal heads home when the bags are nearly full or the gear nearly broken,
--- never for food, water, ammo or reagents. After a detour the player rejoins at the nearest Stop going the same way.
+-- The Hub rules (ticket 05): the loop is the only order. It is made once, from where the player stands, and kept in the
+-- character's saved settings until its quests are handed in: kills, gathering, objectives finishing out of order (that
+-- place is passed by), side trips, deaths and reloads never move it. Steps join it as they come: a quest picked up, a
+-- hand-in now ready, a held quest a level-up brings in reach. GF heads home when the bags are nearly full or the gear
+-- nearly broken, never for food, water, ammo or reagents.
 local _, ns = ...
 local P, E = ns.QuestPlan, ns.Forever
 if not (P and E) then return end
@@ -18,7 +15,7 @@ if not (P and E) then return end
 local R = {}
 ns.RingPlan = R
 local format, sort, huge = string.format, table.sort, math.huge
-local STOP_SECONDS, SPREAD_YARDS = 20, 1000
+local STOP_SECONDS = 20
 -- In a Hub: within this of its spot. Gear nearly broken: an item at this share of its durability or less.
 local HUB_YARDS, GEAR_LOW = 120, 0.2
 local KIND_ORDER = {turnin = 1, accept = 2, objective = 3}
@@ -114,221 +111,6 @@ local function placeOf(row, loc, list, ring)
     end
     return best or any
 end
-local function byKind(list)
-    sort(list, function(a, b)
-        local ka, kb = KIND_ORDER[a.row.kind] or 4, KIND_ORDER[b.row.kind] or 4
-        if ka ~= kb then return ka < kb end
-        -- Steps sharing a Spot keep one order wherever the player stands (zone-rings 27: a hunting ground holds many
-        -- quests); Main.lua's order (a.index) depends on the player's position, so it only breaks ties within a quest.
-        local qa, qb = tonumber(a.row.quest) or 0, tonumber(b.row.quest) or 0
-        if qa ~= qb then return qa < qb end
-        return a.index < b.index
-    end)
-    local out = {}
-    for i, e in ipairs(list) do out[i] = e.st end
-    return out
-end
-
--- The ring walked one way round from Hub `join`: its parts (one per Petal with work, the Hub's own steps leading the
--- Hub's first part), and how soon the work comes ("the most work soonest": each step counts less the farther along).
--- With `from` (a Petal, and a Stop on it), the walk starts there instead: the rest of that Petal, back to its Hub (its
--- own steps then), on round the ring, and last the Petals (and Stops) behind the starting point.
-local function order(i, count, dir) return dir == 1 and i or count + 1 - i end
-local function walk(ring, slots, join, dir, start, from)
-    local n, parts, score = #ring.hubs, {}, 0
-    local cum = start and yards(start, ring.hubs[join]._spot) or 0
-    local prev
-    for k = 0, from and n or n - 1 do
-        local hi = (join - 1 + dir * k) % n + 1
-        local h = ring.hubs[hi]
-        if prev and prev ~= h then cum = cum + (yards(prev._spot, h._spot) or 0) end
-        prev = h
-        local hubSteps = k < n and slots[hi] and slots[hi].hub or {}
-        local petals = h.petals or {}
-        local m0, m1 = 1, #petals
-        local onJoin = from and (k == 0 or k == n)
-        local fromAt = onJoin and from.petal and petals[from.petal] and order(from.petal, #petals, dir)
-        if fromAt and k == 0 then m0 = fromAt elseif fromAt and k == n then m1 = fromAt elseif k == n then m1 = 0 end
-        local trailing = from and k == 0
-        local first = true
-        for m = m0, m1 do
-            local pi = order(m, #petals, dir)
-            local petal = petals[pi]
-            local steps = {}
-            local count = #petal.stops
-            local c0, c1 = 1, count
-            if onJoin and pi == from.petal and from.stop then
-                if k == 0 then c0 = order(from.stop, count, dir) else c1 = order(from.stop, count, dir) - 1 end
-            elseif onJoin and pi == from.petal and k == n then c1 = 0 end
-            for c = c0, c1 do
-                local si = order(c, count, dir)
-                local here = slots[hi] and slots[hi][pi] and slots[hi][pi][si]
-                for _, st in ipairs(here or {}) do steps[#steps + 1] = st end
-            end
-            if #steps > 0 then
-                local route = {}
-                if first and not trailing then for _, st in ipairs(hubSteps) do route[#route + 1] = st end end
-                for _, st in ipairs(steps) do route[#route + 1] = st end
-                if first and trailing then for _, st in ipairs(hubSteps) do route[#route + 1] = st end end
-                local reach = cum + (petal.yards or 0) / 2
-                score = score + #route / (1 + reach / SPREAD_YARDS)
-                parts[#parts + 1] = {hub = hi, petal = pi, route = route, yards = petal.yards or 0, at = cum}
-                cum = cum + (petal.yards or 0)
-                first = false
-            end
-        end
-        if first and #hubSteps > 0 then
-            local route = {}
-            for _, st in ipairs(hubSteps) do route[#route + 1] = st end
-            score = score + #route / (1 + cum / SPREAD_YARDS)
-            parts[#parts + 1] = {hub = hi, route = route, yards = 0, at = cum}
-        end
-    end
-    return parts, score
-end
--- Where a (Hub, Petal) comes along a walk: later Petals rank higher; Petals behind the starting point come last.
-local function rank(ring, w, hi, pi)
-    local n = #ring.hubs
-    local k = ((hi - w.join) * w.dir) % n
-    local petals = ring.hubs[hi].petals or {}
-    local m = pi and petals[pi] and order(pi, #petals, w.dir) or 0
-    local fromAt = w.from and w.from.petal and order(w.from.petal, #petals, w.dir)
-    if k == 0 and fromAt and m < fromAt then k = n end
-    return k * 1000 + m
-end
-
--- QuestPlan's routeBlock for a zone with a ring: the block's route is the whole ring pass, cut into Petals later
--- (R.Explode). Returns false when the zone has no ring, so the usual loop runs.
-function R.Route(block, start, speed, faction)
-    local all = rings()
-    local ring = all and all[block.mapID]
-    if not (ring and R.Has(block.mapID)) or block.bagRun then return false end
-    local mapID = block.mapID
-    local list = places(mapID, ring)
-    -- Which Hub or Stop holds each of the player's steps; Hub steps hand in first, then pick up.
-    local raw = {}
-    for index, st in ipairs(block.stops) do
-        local p = type(st.loc) == 'table' and placeOf(st.row, st.loc, list, ring)
-        if p then
-            raw[p.hub] = raw[p.hub] or {hub = {}}
-            local key = p.stop and (p.petal .. ':' .. p.stop) or 'hub'
-            raw[p.hub][key] = raw[p.hub][key] or {}
-            local into = raw[p.hub][key]
-            into[#into + 1] = {st = st, row = st.row, index = index}
-            st.ringPlace = {hub = p.hub, petal = p.petal, stop = p.stop}
-        end
-    end
-    local slots = {}
-    for hi, groups in pairs(raw) do
-        slots[hi] = {hub = byKind(groups.hub)}
-        for key, entries in pairs(groups) do
-            local pi, si = key:match('^(%d+):(%d+)$')
-            if pi then
-                pi, si = tonumber(pi), tonumber(si)
-                slots[hi][pi] = slots[hi][pi] or {}
-                slots[hi][pi][si] = byKind(entries)
-            end
-        end
-    end
-    -- Join at the Hub nearest the player (or where the trip before this one ends), and go the way round that reaches the
-    -- most work soonest. After a /reload or relog: the Petal under way, the same way round. After a detour: the nearest
-    -- Stop with work, the same way round.
-    local join, joinD = 1, nil
-    if start then
-        for hi, h in ipairs(ring.hubs) do
-            local d = yards(start, h._spot)
-            if d and (not joinD or d < joinD) then join, joinD = hi, d end
-        end
-        -- From another continent (a capital across the sea, ticket 07): the Hub soonest reached by boat or zeppelin.
-        if not joinD then
-            for hi, h in ipairs(ring.hubs) do
-                local t = P.TravelSeconds(start, h._spot, speed, faction)
-                if t and (not joinD or t < joinD) then join, joinD = hi, t end
-            end
-        end
-    end
-    local keep = R.from and R.from.map == mapID and R.from or nil
-    local dir, from, parts = 1, nil, nil
-    if keep and keep.mode == 'resume' and ring.hubs[keep.hub] then
-        join, dir, from = keep.hub, keep.dir, keep.petal and {petal = keep.petal} or nil
-    elseif keep and start then
-        dir = keep.dir
-        local best, bestD
-        for _, p in ipairs(list) do
-            local here = slots[p.hub] and (p.stop and slots[p.hub][p.petal] and slots[p.hub][p.petal][p.stop] or not p.stop and slots[p.hub].hub)
-            local d = here and here[1] and yards(start, p.loc)
-            if d and (not bestD or d < bestD) then best, bestD = p, d end
-        end
-        if best then join, from = best.hub, best.stop and {petal = best.petal, stop = best.stop} or nil end
-    end
-    if keep then parts = walk(ring, slots, join, dir, start, from)
-    else
-        local score, back, backScore
-        parts, score = walk(ring, slots, join, 1, start)
-        back, backScore = walk(ring, slots, join, -1, start)
-        if backScore > score then parts, dir = back, -1 end
-    end
-    if not parts[1] then return false end
-    speed = speed or 7
-    local route, travel, from = {}, 0, start
-    for _, part in ipairs(parts) do
-        local h = ring.hubs[part.hub]
-        local leg = from and (P.TravelSeconds(from, h._spot, speed, faction) or (yards(from, h._spot) or 0) / speed) or 0
-        part.travel = leg + part.yards / speed
-        travel = travel + part.travel
-        from = h._spot
-        for _, st in ipairs(part.route) do route[#route + 1] = st end
-    end
-    block.route, block.travel, block.last = route, travel, from
-    block.minutes = (travel + block.work) / 60
-    block.ringParts, block.ringData, block.ringName = parts, ring, format('%s ring', ring.zone or block.zone or 'Zone')
-    block.ringWalk = {join = join, dir = dir, from = from}
-    return true
-end
-
--- A ring trip's name: "Durotar ring", or at a Capital Hub "Orgrimmar · Durotar ring" (zone-rings 27), so the player
--- sees where the quest comes from.
-function R.TripName(h, ringName)
-    if type(h) == 'table' and h.capital and h.name then return format('%s \194\183 %s', h.name, ringName) end
-    return ringName
-end
--- Each ring block becomes one trip per Petal (in ring order, back to back), so the step list's "Now" is the current
--- Petal, its last step the return to the Hub, and the plan's order holds Petal by Petal.
-function R.Explode(blocks)
-    local out = {}
-    for _, b in ipairs(blocks) do
-        if b.ringParts and b.route and #b.route > 0 then
-            local marker = {}
-            for _, part in ipairs(b.ringParts) do
-                local h = b.ringData.hubs[part.hub]
-                local nb = {mapID = b.mapID, zone = R.TripName(h, b.ringName), stops = {}, work = 0, quests = {}, xp = 0, gold = 0,
-                    upgrades = {}, route = part.route, hub = h._spot, last = h._spot, ringHub = h.name, ringPetal = part.petal,
-                    siblingOf = marker, returns = {}, ringHubIndex = part.hub, ringData = b.ringData, ringWalk = b.ringWalk,
-                    ringName = b.ringName, ringRank = rank(b.ringData, b.ringWalk, part.hub, part.petal), handIn = b.handIn}
-                local returns = 0
-                for _, st in ipairs(part.route) do
-                    local q = st.row.quest
-                    nb.stops[#nb.stops + 1] = st
-                    nb.work = nb.work + (st.work or 0)
-                    if not nb.quests[q] then
-                        nb.quests[q] = true
-                        local qv = st.quest or {}
-                        nb.xp, nb.gold = nb.xp + (qv.xp or 0), nb.gold + (qv.gold or 0)
-                    end
-                    -- Quests handed in back at this Hub when the Petal is done.
-                    if st.row.kind == 'objective' and not nb.returns[q] and has(h.turnin, q) then nb.returns[q], returns = true, returns + 1 end
-                end
-                nb.travel = part.travel or 0
-                nb.minutes = (nb.travel + nb.work + returns * STOP_SECONDS) / 60
-                out[#out + 1] = nb
-            end
-        else
-            out[#out + 1] = b
-        end
-    end
-    return out
-end
-
 -- The one-line flight-path mention under a Hub's heading (ticket 10): a flight master at this Hub whose flight path
 -- the character lacks (P.FlightErrand, measured from the Hub, not the player). Never a step. Kept per Hub until the
 -- known flight paths change.
@@ -350,30 +132,48 @@ function R.FlightLine(spotAt, key, s)
     return line or nil
 end
 
--- The ring Petal under way, for the step list's card (GroupedSteps.lua): nil unless the plan just applied is on a ring.
--- places[row id] = 'hub' or 'stop' (where the ring put that step), petal = the Petal's name ("Out to <petal>"), flight =
--- the Hub's flight-path line or nil.
+-- The loop under way, for the step list's card (GroupedSteps.lua): nil unless the plan just applied is on a ring.
+-- places[row id] = 'hub' or 'stop' (a Hub or giver, or a Grove), at[row id] = its heading in the order of the walk ("At
+-- Razor Hill", "Out from Razor Hill", "Back to Razor Hill"), returns[quest] = the Hub it is handed in at, flight = the
+-- Hub's flight-path line or nil.
 function R.Now()
     local trips, last = P.trips, P.last
     local b = trips and last and last.blocks and last.blocks[1]
     if not (b and b.ringHub and b.quests) then return nil end
-    local places = {}
+    local ring, places, at, returns, begins = b.ringData, {}, {}, {}, nil
+    local here, seen, heading = nil, {}, nil
     for _, st in ipairs(b.route or {}) do
-        if st.row and st.row.id ~= nil and st.ringPlace then places[st.row.id] = st.ringPlace.stop and 'stop' or 'hub' end
+        if st.row and st.row.id ~= nil and st.ringPlace then
+            local stop = st.ringPlace.stop
+            places[st.row.id] = stop and 'stop' or 'hub'
+            if not stop then
+                -- The Hub of the loop's place it is done at (a giver a little outside the Hub's spot is still that Hub).
+                local lp = b.ringLoop and b.ringLoop.places and b.ringLoop.places[tonumber(st.ringPlace.at) or 0]
+                local h = R.HubNear(ring, b.mapID, st.loc) or lp and R.HubNear(ring, b.mapID, spot(lp.m or b.mapID, lp.x, lp.y))
+                local name = h and h.name or lp and lp.n or type(st.loc) == 'table' and st.loc.name or b.ringHub
+                if name ~= here or not heading then heading = (seen[name] and 'Back to ' or 'At ') .. name end
+                here, seen[name], at[st.row.id] = name, true, heading
+                begins = begins or h
+            else
+                heading, at[st.row.id] = nil, 'Out from ' .. (here or b.ringHub)
+            end
+        end
     end
-    local ring, hi = b.ringData, b.ringHubIndex
-    local h = ring and hi and ring.hubs[hi]
-    local petal = h and b.ringPetal and h.petals and h.petals[b.ringPetal]
-    local name = petal and type(petal.name) == 'string' and petal.name ~= '' and petal.name or nil
+    for q in pairs(b.quests) do
+        for _, h in ipairs(ring.hubs) do if has(h.turnin, q) then returns[q] = h.name break end end
+    end
     -- The Training nudge (crafting plan ticket 09) goes first under every Hub heading, above the flight-path line.
-    local flight = R.FlightLine(b.hub, format('%d:%s', b.mapID, b.ringHub))
+    -- Both speak of the Hub the list begins at, and the turn-in errands of the one the player is in.
+    local now = R.HubNamed(ring, R.HubAt(type(E.state) == 'table' and E.state.position)) or begins or R.HubNamed(ring, b.ringHub)
+    local anchor = now and R.HubSpot(now, b.mapID) or b.hub
+    local flight = R.FlightLine(anchor, format('%d:%s', b.mapID, now and now.name or b.ringHub))
     local T = ns.TrainingErrands
     local live = T and T.Current()
     if live then flight = T.HeadingNote(T.NudgeLines(live), flight) end
-    -- A named Seed source on this Petal that seldom drops its item: one line under its heading (zone-rings 28, Q2).
-    local hint = R.SeedHint(ring, hi, b.ringPetal, E.state) or nil
-    return {key = format('%d:%s:%s', b.mapID, b.ringHub, tostring(b.ringPetal or 0)), name = b.zone, hub = b.ringHub,
-        anchor = b.hub, quests = b.quests, places = places, petal = name, flight = flight, hint = hint}
+    -- A named Seed source on this loop that seldom drops its item: one line under its heading (zone-rings 28, Q2).
+    local hint = R.SeedHint(ring, b, E.state) or nil
+    return {key = format('%d:%s', b.mapID, b.ringLoop and b.ringLoop.key or b.ringHub), name = b.zone, hub = b.ringHub, back = b.ringBack,
+        anchor = anchor, quests = b.quests, places = places, at = at, returns = returns, flight = flight, hint = hint}
 end
 
 -- ---------------------------------------------------------------- the Hub rules (ticket 05)
@@ -391,6 +191,17 @@ function R.HubAt(pos)
             local d = map == pos.mapID and yards(pos, spot(map, h.x, h.y))
             if d and d <= HUB_YARDS then return h.name end
         end
+    end
+end
+function R.HubNamed(ring, name)
+    for _, h in ipairs(name and ring.hubs or {}) do if h.name == name then return h end end
+end
+-- The Hub of a ring a spot is at (a Capital Hub: anywhere on its map), or nil.
+function R.HubNear(ring, map, at)
+    for _, h in ipairs(type(at) == 'table' and ring.hubs or {}) do
+        if h.m and h.m == at.mapID then return h end
+        local d = not h.m and yards(at, R.HubSpot(h, map))
+        if d and d <= HUB_YARDS then return h end
     end
 end
 local function gearLow()
@@ -432,14 +243,16 @@ function R.Decide(lock, rows, s)
     local first = lock and lock.plan and lock.plan.blocks[1]
     if not (first and first.ringHub) then return nil end
     if (P.clears or 0) ~= lock.clears then return 'dungeon' end
-    -- The Petal lock moved this pass (zone-rings 26): the new Petal leads at once, wherever the player is.
+    -- The Petal lock moved to another ring this pass (zone-rings 26): it leads at once, wherever the player is.
     if R.relock then
         R.relock = nil
         local l = R.CurrentLock()
-        if l and not (first.mapID == l.map and first.ringHubIndex == l.hub and first.ringPetal == l.petal) then return 'lock' end
+        if l and first.mapID ~= l.map then return 'lock' end
     end
-    local leave = R.Leave(lock, rows)
+    local leave = R.Leave(lock, rows, s)
     if leave then return leave end
+    -- The loop's quests are handed in (or let go): the next loop.
+    if first.mapID == (R.Loop() or {}).map and not R.LoopLive(rows) then return 'loop' end
     local r = lock.ring or {}
     lock.ring = r
     if R.Home(s, first) then r.home = true end
@@ -473,54 +286,34 @@ end
 local function ringGoingOn(why, lock)
     if why == 'here' and not (lock and not lock.done) then return P.locked and P.locked.plan and P.locked.plan.leadMap end
 end
--- Before a plan from scratch: where on the ring to start (R.Route reads R.from). A new session in the ring's zone
--- resumes the Petal under way; any other plan from scratch, except at a Hub, rejoins at the nearest Stop going the
--- same way round.
+-- Before a plan from scratch. The loop under way always goes on, after a Hub return (bags, gear), a detour, a reload or
+-- hand-ins on the way; one not begun yet is made afresh from where the player stands.
 function R.Prepare(why, s)
     R.from, R.why = nil, why
-    -- A Holiday over (holiday rings ticket 06): back to the Hub left and the Petal it was about to do, once.
+    -- A Holiday over (holiday rings ticket 06): back to the ring and Hub left, once.
     local back = why == 'return' and E.db and E.db.holidayReturn
     if type(back) == 'table' and back.map and back.hub then
-        R.from = {mode = 'resume', map = back.map, hub = back.hub, petal = back.petal, dir = back.dir or 1, returning = true}
+        R.from = {map = back.map, hub = back.hub}
         E.db.holidayReturn, E.db.holidayBack = nil, {map = back.map, hub = back.hub}
         return
     end
-    local saved = E.db and E.db.ringPlace
-    -- Locked into a Petal (zone-rings 26): every plan resumes it, a Hub return mid-Petal (bags, gear) included. With the
-    -- Petal finished: back at a Hub the ring is planned from there as before, anywhere else it rejoins that ring at
-    -- the nearest Stop with work.
-    local lock = R.CurrentLock()
-    local going = ringGoingOn(why, lock)
-    if going and type(saved) == 'table' and saved.map == going then
-        R.from = {mode = 'resume', map = going, hub = saved.hub, petal = saved.petal, dir = saved.dir or 1}
-        return
-    end
-    if lock and not (lock.done and why == 'hub') then
-        local dir = type(saved) == 'table' and saved.map == lock.map and saved.dir or 1
-        if lock.done then R.from = {mode = 'rejoin', map = lock.map, dir = dir}
-        else R.from = {mode = 'resume', map = lock.map, hub = lock.hub, petal = lock.petal, dir = dir} end
-        return
-    end
-    if type(saved) ~= 'table' or why == 'hub' or not saved.map or not saved.dir then return end
-    local here = s and s.position and s.position.mapID
-    if why == 'start' then
-        if here == saved.map then R.from = {mode = 'resume', map = saved.map, hub = saved.hub, petal = saved.petal, dir = saved.dir} end
-    else
-        R.from = {mode = 'rejoin', map = saved.map, dir = saved.dir}
-    end
+    local loop = R.Loop()
+    -- Standing at the loop's next place, or back after a reload, with the log as it was: it goes on as it was (a reload
+    -- never reorders it). A quest taken or handed in since makes it afresh.
+    local p = loop and loop.places and loop.places[tonumber(loop.at) or 1]
+    local pos = type(s) == 'table' and s.position
+    local on = why == 'start' or p and type(pos) == 'table' and (yards(pos, spot(p.m, p.x, p.y)) or math.huge) <= ns.AreaLoop.SAME_GROVE
+    if loop and loop.log ~= nil and loop.log ~= R.LogKey(s) then on = false end
+    if loop and not loop.begun and why ~= 'here' and not on then loop.remake = true end
 end
--- After each plan: the place on the ring is kept (the character's saved settings), for a /reload, relog or detour.
+-- After each plan: the ring under way, for the planner's own rules (the loop itself is kept by R.Lead).
 function R.Hold(plan)
     R.from = nil
+    R.Aim(plan)
     -- Handing in on the way (R.HereHandIns): the ring after it is the ring under way.
     local b = R.UnderWay(plan)
-    if b and plan.blocks[1] ~= b then
-        if P.journey then P.journey.ring = plan.leadMap end
-        if b.mapID ~= plan.leadMap then return end -- those hand-ins were the ring's last work: its place stays
-    end
-    if not (b and b.ringHub and b.ringWalk) then return end
-    if E.db then E.db.ringPlace = {map = b.mapID, hub = b.ringHubIndex, petal = b.ringPetal, dir = b.ringWalk.dir} end
-    if P.journey then P.journey.ring = b.mapID end
+    if b and plan.blocks[1] ~= b and P.journey then P.journey.ring = plan.leadMap end
+    if b and b.ringHub and (plan.blocks[1] == b or b.mapID == plan.leadMap) and P.journey then P.journey.ring = b.mapID end
 end
 -- The ring the player is on, for a plan from scratch (QuestPlan's P.Build): the index in `blocks` of the ring of the
 -- Petal locked into, or of the last one finished (zone-rings 26), wherever the player stands or quests: questing
@@ -560,71 +353,6 @@ function R.Current(blocks, s)
     -- counts as that ring.
     return find(here) or find(here and R.HostMap(here)) or find(type(saved) == 'table' and saved.map or nil)
 end
--- Stage 2's refit on a ring: a step new to the plan (a quest picked up, a hand-in now ready) joins the Petal and Stop
--- where its work is, in the Petal's order; the steps already listed keep their places. A hand-in at the Hub of the
--- Petal under way waits at its end (back at the Hub). Returns false when the step is not on a ring of the plan.
-function R.Place(blocks, st)
-    local loc = st.loc
-    if R.PlaceHoliday(blocks, st) then return true end
-    if R.PlaceClass(blocks, st) then return true end
-    if R.ClassQuest(st.row.quest) then return false end
-    local home, model = R.RingOf(st.row, loc), nil
-    for _, b in ipairs(blocks) do if b.ringData and b.mapID == home then model = b break end end
-    if not model then return false end
-    local ring, w = model.ringData, model.ringWalk
-    local p = placeOf(st.row, loc, places(model.mapID, ring), ring)
-    if not p then return false end
-    st.ringPlace = {hub = p.hub, petal = p.petal, stop = p.stop}
-    local target, current = nil, blocks[1]
-    if current and current.ringData == ring and current.ringHubIndex == p.hub and (not p.stop or current.ringPetal == p.petal) then target = current end
-    for bi = 2, #blocks do
-        local b = blocks[bi]
-        if not target and b.ringData == ring and b.ringHubIndex == p.hub and (not p.stop or b.ringPetal == p.petal) then target = b end
-    end
-    local h = ring.hubs[p.hub]
-    if not target then
-        target = {mapID = model.mapID, zone = R.TripName(h, model.ringName), stops = {}, work = 0, quests = {}, xp = 0, gold = 0, upgrades = {},
-            route = {}, hub = h._spot, last = h._spot, ringHub = h.name, ringPetal = p.petal, siblingOf = model.siblingOf, returns = {},
-            ringHubIndex = p.hub, ringData = ring, ringWalk = w, ringName = model.ringName, ringRank = rank(ring, w, p.hub, p.petal), minutes = 0}
-        -- In ring order among the trips after the one under way; a Petal already passed waits for the ring to come round.
-        local at, lastRing = nil, 1
-        for bi = 2, #blocks do
-            local b = blocks[bi]
-            if b.ringData == ring then
-                lastRing = bi
-                if not at and (b.ringRank or 0) > target.ringRank and target.ringRank > (current and current.ringRank or 0) then at = bi end
-            end
-        end
-        table.insert(blocks, at or lastRing + 1, target)
-    end
-    -- Where in the trip: after the steps at Stops before it (a Hub step leads, or ends the Petal under way).
-    local route, dir = target.route, w.dir
-    local pos
-    if not p.stop then
-        if target == current then pos = #route + 1
-        else
-            pos = 1
-            while route[pos] and route[pos].ringPlace and not route[pos].ringPlace.stop
-                and (KIND_ORDER[route[pos].row.kind] or 4) <= (KIND_ORDER[st.row.kind] or 4) do pos = pos + 1 end
-        end
-    else
-        local count = #(h.petals[p.petal].stops)
-        local mine = order(p.stop, count, dir)
-        pos = 1
-        while route[pos] and route[pos].ringPlace and not route[pos].ringPlace.stop do pos = pos + 1 end
-        for i = pos, #route do
-            local op = route[i].ringPlace
-            if not (op and op.stop) then break end
-            if order(op.stop, count, dir) <= mine then pos = i + 1 end
-        end
-    end
-    table.insert(route, pos, st)
-    target.stops[#target.stops + 1] = st
-    if target.quests then target.quests[st.row.quest] = true end
-    target.minutes = (target.minutes or 0) + (st.work or 0) / 60
-    if st.row.kind == 'objective' and target.returns and has(h.turnin, st.row.quest) then target.returns[st.row.quest] = true end
-    return true
-end
 -- ---------------------------------------------------------------- leaving the ring (ticket 07)
 -- Every quest a ring holds (picked up, handed in or worked at its Hubs, a Capital Hub included, and Stops).
 local function questSet(mapID)
@@ -640,6 +368,22 @@ local function questSet(mapID)
     end
     for q in pairs(set) do if R.ClassQuest(q) then set[q] = nil end end
     ring._quests = set
+    return set
+end
+-- The quests a ring has outside its Capital: given, handed in or worked at its own Hubs and Stops.
+local function ownSet(mapID)
+    local all = rings()
+    local ring = all and mapID and all[mapID]
+    if not (ring and R.Has(mapID)) then return nil end
+    if ring._own then return ring._own end
+    local set = {}
+    local function add(list) for _, v in ipairs(list or {}) do set[type(v) == 'table' and v[1] or v] = true end end
+    for _, h in ipairs(ring.hubs) do
+        if not h.capital then add(h.pickup) add(h.turnin) end
+        add(h.work)
+        for _, petal in ipairs(h.petals or {}) do for _, st in ipairs(petal.stops or {}) do add(st.work) end end
+    end
+    ring._own = set
     return set
 end
 -- The ring a step belongs to (zone-rings 25): the ring of its zone (or the ring carrying that zone's Petals) when that
@@ -658,6 +402,13 @@ function R.RingOf(row, loc)
     local home = R.HostMap(map)
     local q = type(row) == 'table' and row.quest
     if type(q) ~= 'number' or R.ClassQuest(q) then return home end
+    -- A step in a Capital for a quest its ring has nowhere else, but a ring in play has (Serpentbloom: given in Thunder
+    -- Bluff, worked in the Barrens): that ring's, so its loop can go to the Capital for it (live-audit 38). From
+    -- anywhere else it stays the Capital's own ring's ("Orgrimmar · Durotar ring", zone-rings 27).
+    -- A dungeon's quest stays the Capital's: it is taken where a loop or visit stops there anyway (owner, 2026-12-16).
+    if not (ownSet(home) or {})[q] and R.CapitalOf(loc) and not (P.DungeonChains and P.DungeonChains()[q]) then
+        for _, m in ipairs(R.MapsInPlay(E.state)) do if m ~= home and (ownSet(m) or {})[q] then return m end end
+    end
     local set = questSet(home)
     if set and set[q] then return home end
     local action, all, best, bestD = ACTION[row.kind], rings(), nil, nil
@@ -698,60 +449,48 @@ end
 -- have a Petal for the player at their level right now? The steps planned are the player's own (their quests, and
 -- the pickups they can take at their level: Main.lua leaves out those above it), so 'loop' when none of them is on the
 -- ring. Completionist the same. A Pick-one row is no Petal work (zone-rings 32).
-function R.Leave(lock, rows)
+function R.Leave(lock, rows, s)
     local first = lock.plan.blocks[1]
     local set = questSet(first.mapID)
     for _, row in ipairs(rows) do
-        if type(row.quest) == 'number' and not row.pickOne and (set and set[row.quest] or first.quests and first.quests[row.quest]) then return nil end
+        if type(row.quest) == 'number' and not row.pickOne and not R.Extra(row, s) and (set and set[row.quest] or first.quests and first.quests[row.quest]) then return nil end
     end
     return 'loop'
 end
 -- ---------------------------------------------------------------- the Petal lock (zone-rings 26)
--- The player is locked into a Petal once they hold half or more of its available quests (in the log, or offered to
--- pick up at their level) and make progress on one of them (a kill, loot or use counted) at one of its Stops. The
--- ring the player is on is the ring of that Petal, or of the last Petal they finished (E.db.petalLock, done = true).
+-- The player is locked into a loop once they hold half or more of its available quests (in the log, or offered to
+-- pick up at their level) and make progress on one of them (a kill, loot or use counted) at one of its Groves. The
+-- ring the player is on is the ring of that loop, or of the last one they finished (E.db.petalLock, done = true).
 -- Handing in at another ring's Hub, flights, Trips, reloads and Capital visits leave it as it is; locking into
--- another Petal moves it (owner: GF reads intent, no button).
+-- another ring's loop moves it (owner: GF reads intent, no button).
 local NONE = {}
-local function petalQuests(petal)
-    if petal._quests then return petal._quests end
-    local set = {}
-    for _, st in ipairs(petal.stops or NONE) do
-        for _, w in ipairs(st.work or NONE) do
-            -- A named Seed's pickup at its Stop counts too (zone-rings 28): it is that Petal's quest.
-            local seed = w[2] == 'pickup' and R.SeedOf(w[1])
-            if (seed or w[2] ~= 'pickup' and w[2] ~= 'turnin') and not R.ClassQuest(w[1]) then set[w[1]] = true end
-        end
-    end
-    petal._quests = set
-    return set
-end
--- A Petal's identity across ring rebuilds (an addon update renumbers Hubs and Petals): its Hub and first Stop.
-local function petalKey(h, petal)
-    local st = petal.stops and petal.stops[1]
-    return format('%s|%s,%s', tostring(h.name), tostring(st and st.x), tostring(st and st.y))
-end
--- The lock saved, or nil: {map, hub, petal, key, done}. A lock whose Petal can't be found again is dropped (the
--- zone-rings 24 finder takes over until the next lock).
+-- The lock saved, or nil: {map, key, quests, done}; its identity is the loop's quests. One saved before loops (a Hub and
+-- a Petal, no quests) keeps only its ring, as a finished lock: the ring the player is on stays theirs after the update.
 local function currentLock()
     local lock = E.db and E.db.petalLock
-    if type(lock) ~= 'table' or not lock.map then return nil end
-    local all = rings()
-    local ring = all and all[lock.map]
-    for hi, h in ipairs(type(ring) == 'table' and ring.hubs or NONE) do
-        for pi, petal in ipairs(h.petals or NONE) do
-            if petalKey(h, petal) == lock.key then lock.hub, lock.petal, lock._petal = hi, pi, petal return lock end
-        end
+    if type(lock) ~= 'table' then return nil end
+    if not R.Has(lock.map) then E.db.petalLock = nil return nil end
+    if type(lock.quests) ~= 'table' then
+        lock = {map = lock.map, quests = {}, done = true}
+        E.db.petalLock = lock
     end
-    E.db.petalLock = nil
+    return lock
 end
 R.CurrentLock = currentLock
-local function nearStop(pos, map, petal)
-    for _, st in ipairs(petal.stops or NONE) do
-        st._spot = st._spot or spot(st.m or map, st.x, st.y)
-        local d = yards(pos, st._spot)
-        if d and d <= WORK_YARDS then return d end
+-- Whether a quest is worked at a Grove of `map`'s ring near the player: how near, or nil.
+local function nearGrove(pos, map, quests)
+    local best
+    for _, p in ipairs(places(map, rings()[map])) do
+        for _, w in ipairs(p.stop and p.work or NONE) do
+            -- A named Seed's pickup at its Grove counts too (zone-rings 28).
+            if quests[w[1]] and w[2] ~= 'turnin' and (w[2] ~= 'pickup' or R.SeedOf(w[1])) then
+                local d = yards(pos, p.loc)
+                if d and d <= WORK_YARDS and (not best or d < best) then best = d end
+                break
+            end
+        end
     end
+    return best
 end
 local function inLog(s)
     local set = {}
@@ -760,33 +499,37 @@ local function inLog(s)
     end
     return set
 end
--- The Petal the player shows intent for: a quest that moved is worked at one of its Stops near the player, and half
--- or more of its available quests are held. Several: the most held, then the nearest.
-local function intent(s, rows, moved, held)
-    local all, pos = rings(), s.position
+-- The ring the player shows intent for: a quest that moved is worked at one of its Groves near the player, and half
+-- or more of the loop's available quests are held (on the ring under way its loop's, on another ring every quest there
+-- at the player's level; a dungeon quest never counts). Several: the most held, then the nearest.
+-- The quests in the log, as one key: a loop made with another log (a quest taken or handed in since) is made afresh
+-- while not begun, wherever the player stands.
+local function logKey(s)
+    local ids = {}
+    for q in pairs(type(s) == 'table' and inLog(s) or NONE) do ids[#ids + 1] = q end
+    table.sort(ids)
+    return table.concat(ids, ',')
+end
+R.LogKey = logKey
+local function intent(s, offered, moved, held)
+    local all, pos, loop = rings(), s.position, R.Loop()
     if not (all and type(pos) == 'table') then return nil end
-    local offered = {}
-    -- A Pick-one row is no version on offer: unpicked versions never count (zone-rings 32, Q2).
-    for _, row in ipairs(rows or NONE) do
-        if type(row) == 'table' and row.kind == 'accept' and type(row.quest) == 'number' and not row.pickOne then offered[row.quest] = true end
-    end
     local best, bestShare, bestD
-    for map, ring in pairs(all) do
-        for hi, h in ipairs(R.Has(map) and ring.hubs or NONE) do
-            for pi, petal in ipairs(h.petals or NONE) do
-                local set, hit = petalQuests(petal), false
-                for q in pairs(moved) do if set[q] then hit = true break end end
-                local d = hit and nearStop(pos, map, petal)
-                if d then
-                    local have, avail = 0, 0
-                    for q in pairs(set) do
-                        if held[q] then have, avail = have + 1, avail + 1 elseif offered[q] then avail = avail + 1 end
-                    end
-                    local share = avail > 0 and have / avail or 0
-                    if share >= 0.5 and (not bestShare or share > bestShare or share == bestShare and d < bestD) then
-                        best, bestShare, bestD = {map = map, hub = hi, petal = pi, key = petalKey(h, petal)}, share, d
-                    end
+    for map in pairs(all) do
+        local set = R.Has(map) and (loop and loop.map == map and loop.quests or questSet(map)) or NONE
+        local hit = {}
+        for q in pairs(moved) do if set[q] and R.LoopQuest(q, map, s) then hit[q] = true end end
+        local d = next(hit) and nearGrove(pos, map, hit)
+        if d then
+            local have, avail, quests = 0, 0, {}
+            for q in pairs(set) do
+                if (held[q] or offered[q]) and R.LoopQuest(q, map, s) then
+                    have, avail, quests[q] = have + (held[q] and 1 or 0), avail + 1, true
                 end
+            end
+            local share = have / avail
+            if share >= 0.5 and (not bestShare or share > bestShare or share == bestShare and d < bestD) then
+                best, bestShare, bestD = {map = map, quests = quests}, share, d
             end
         end
     end
@@ -797,27 +540,831 @@ end
 function R.Track(s, rows, moved)
     if type(s) ~= 'table' or not E.db then return end
     local held, lock = inLog(s), currentLock()
+    R.LoopTrack(held, moved)
+    local loop, offered = R.Loop(), {}
+    -- A Pick-one row is no version on offer: unpicked versions never count (zone-rings 32, Q2).
+    for _, row in ipairs(rows or NONE) do
+        if type(row) == 'table' and row.kind == 'accept' and type(row.quest) == 'number' and not row.pickOne then offered[row.quest] = true end
+    end
     if lock and not lock.done then
+        if loop and loop.key == lock.key then lock.quests = loop.quests end
+        -- Done once none of its quests is held or still on offer. Away from its ring those still to take can't be seen,
+        -- so they count.
+        local pos = type(s.position) == 'table' and s.position.mapID
+        local away = loop and loop.key == lock.key and not (pos and R.HostMap(pos) == lock.map)
         local any = false
-        for q in pairs(petalQuests(lock._petal)) do if held[q] then any = true break end end
+        for q in pairs(lock.quests) do any = any or (held[q] or offered[q] or away) and not R.DungeonOnly(q, lock.map) end
         if not any then lock.done = true end
     end
     if not next(moved or NONE) then return end
-    local best = intent(s, rows, moved, held)
-    -- The Petal under way keeps the lead until its quests are handed in or abandoned (zone-rings 05 and 26, live-audit
-    -- 19): with a lock not done, or with no lock yet, the ring Petal the order leads with while any of its quests is
-    -- in the log (an order made while questing elsewhere has no Petal under way). Progress on another Petal of that
-    -- ring doesn't move it; a Petal on another ring does.
-    if not best then return end
-    if lock and not lock.done then
-        if lock.map == best.map then return end
-    elseif not lock and R.why ~= 'elsewhere' then
-        local b = R.UnderWay(P.locked and P.locked.plan)
-        if b and b.ringHub and b.mapID == best.map and not (b.ringHubIndex == best.hub and b.ringPetal == best.petal) then
-            for q in pairs(b.quests or NONE) do if held[q] then return end end
+    -- The loop under way keeps the lead until its quests are handed in or abandoned (zone-rings 05 and 26, live-audit
+    -- 19): with a lock not done, or with no lock yet, the ring the order leads with. Progress elsewhere on that ring
+    -- doesn't move it; a loop on another ring does.
+    local best = intent(s, offered, moved, held)
+    if not best or lock and not lock.done and lock.map == best.map then return end
+    local same = loop and loop.map == best.map
+    E.db.petalLock = {map = best.map, key = same and loop.key or nil, quests = same and loop.quests or best.quests}
+    if not same then
+        if loop then loop.remake = true end
+        R.relock = true
+    end
+end
+-- ---------------------------------------------------------------- the loop (live-audit 38, ADR 0009)
+-- A Petal is one loop over the ring's Groves, across its Hubs. GF builds it around the quests held or on offer at most
+-- one level above the player, lowest level first, up to the free quest log slots. Every rule about the order is one
+-- place coming after another: a quest's pickup, then its Groves, then its hand-in; an item's Grove before the Grove it
+-- is used at; a hand-in that opens a follow-up before that follow-up. A follow-up whose places would make a circle
+-- waits for the next loop, so nothing is gone back to. Then the shortest walk.
+-- The loop is made once and kept as E.db.ringPlace: {map, key, quests, places in order, at = the next place, level}.
+-- Each plan only lays the player's steps out along it. It ends when none of its quests has a step left.
+-- Everything else a Hub on the loop offers is taken there too, at any level, while the log has room; a held quest up to
+-- two levels above the player is worked at a Grove the loop visits anyway, after the loop's own.
+do
+local LOOP_LEVELS, PLACE_YARDS, FAR = 1, 60, 1e6
+local LOG_MAX = 40                    -- the quest log's size on Forever, when the game can't be asked
+local DUNGEON, GROUP = 81, {[1] = true, [62] = true}
+local function pause()
+    local f = E.PlanPause
+    if f then f() end
+end
+local function apart(a, b) return yards(a, b) or FAR end
+local function full() return E.db ~= nil and E.db.journey == 'Completionist' end
+local function levelOf(q) local f = questFacts(q) return f and tonumber(f.level or f.min_level) or 0 end
+-- Free slots in the quest log, how many are used, and its size.
+function R.LogRoom(s)
+    local used = 0
+    for _ in pairs(inLog(s)) do used = used + 1 end
+    local most = tonumber(E.Call(C_QuestLog and C_QuestLog.GetMaxNumQuestsCanAccept)) or LOG_MAX
+    return math.max(0, most - used), used, most
+end
+-- The ring read by quest: {[q] = {pickup = {spots}, turnin = {spots}, work = {spots}}}. A quest's Groves within
+-- WORK_YARDS of one another are one hunting ground, whichever Hub lists them. Also the quests each quest opens.
+local function byQuest(map)
+    local ring = rings()[map]
+    if ring._byQuest then return ring._byQuest, ring._opens end
+    local all, opens = {}, {}
+    local function of(q) all[q] = all[q] or {pickup = {}, turnin = {}, work = {}} return all[q] end
+    local function add(work, at)
+        for _, w in ipairs(work or NONE) do
+            if w[2] == 'pickup' or w[2] == 'turnin' then table.insert(of(w[1])[w[2]], at)
+            else
+                local list, same = of(w[1]).work, false
+                for _, g in ipairs(list) do same = same or apart(g, at) <= WORK_YARDS end
+                if not same then list[#list + 1] = at end
+            end
         end
     end
-    E.db.petalLock, R.relock = best, true
+    for _, p in ipairs(places(map, ring)) do
+        if p.stop then add(p.work, p.loc)
+        else
+            local h = ring.hubs[p.hub]
+            for _, q in ipairs(h.pickup or NONE) do table.insert(of(q).pickup, p.loc) end
+            for _, q in ipairs(h.turnin or NONE) do table.insert(of(q).turnin, p.loc) end
+            add(h.work, p.loc)
+        end
+    end
+    -- A quest of this ring given or handed in at another ring's Capital only (Serpentbloom in Thunder Bluff, worked in the
+    -- Barrens): that Capital is one of its places too, so a loop can go there for it (owner, live-audit 38). A hand-in
+    -- elsewhere off the ring (Mura Runetotem in the Sepulcher) never is: it waits for its own ring.
+    -- Only a Capital on the ring's own continent: across the sea is never part of a loop.
+    local maps, home = {}, ring.hubs[1] and R.HubSpot(ring.hubs[1], map)
+    for m in pairs(rings() or NONE) do if m ~= map then maps[#maps + 1] = m end end
+    sort(maps)
+    for _, m in ipairs(maps) do
+        for _, h in ipairs(rings()[m].hubs or NONE) do
+            if h.capital and home and yards(home, R.HubSpot(h, m)) then
+                local at = R.HubSpot(h, m)
+                for _, q in ipairs(h.pickup or NONE) do
+                    local w = all[q]
+                    if w and w.work[1] and not w.pickup[1] then w.pickup[1], w.capital = at, true end
+                end
+                for _, q in ipairs(h.turnin or NONE) do
+                    local w = all[q]
+                    if w and not w.turnin[1] and (w.pickup[1] or w.work[1]) then w.turnin[1], w.capital = at, true end
+                end
+            end
+        end
+    end
+    local ids = {}
+    for q in pairs(all) do ids[#ids + 1] = q end
+    sort(ids)
+    for _, q in ipairs(ids) do
+        for _, p in ipairs((questFacts(q) or NONE).prerequisites or NONE) do
+            local pre = not p.breadcrumb and tonumber(p.pre)
+            if pre and pre > 0 then
+                opens[pre] = opens[pre] or {}
+                table.insert(opens[pre], q)
+            end
+        end
+    end
+    ring._byQuest, ring._opens = all, opens
+    return all, opens
+end
+local function nearestOf(list, from)
+    local best, bestD
+    for _, p in ipairs(list or NONE) do
+        local d = apart(from, p)
+        if not bestD or d < bestD then best, bestD = p, d end
+    end
+    return best, bestD
+end
+-- A dungeon quest with nothing to do outside: taken and held, then it waits for the Dungeon run (ADR 0008).
+local function insideOnly(q, where)
+    local f = questFacts(q)
+    return f ~= nil and f.type == DUNGEON and (f.objectives or NONE)[1] ~= nil and not (where[q] and where[q].work[1])
+end
+function R.DungeonOnly(q, map) return R.Has(map) and insideOnly(q, (byQuest(map))) end
+-- Where each quest of `map`'s ring is picked up, worked and handed in (byQuest), for code outside this block.
+function R.WhereOf(map) return byQuest(map) end
+-- A group or raid quest: taken and held, worked where the loop goes anyway.
+local function needsGroup(q) local f = questFacts(q) return f ~= nil and GROUP[f.type] == true and not full() end
+-- A quest the loop may be built around, by its level and kind.
+local function leads(q, s, where)
+    return not insideOnly(q, where) and not needsGroup(q) and (full() or levelOf(q) <= (tonumber(s.level) or 1) + LOOP_LEVELS)
+end
+-- A quest that counts for the Petal lock on a ring.
+function R.LoopQuest(q, map, s)
+    local loop = R.Loop()
+    return not R.ClassQuest(q) and (loop ~= nil and loop.map == map and loop.quests[q] or leads(q, s, (byQuest(map)))) and not R.DungeonOnly(q, map)
+end
+-- A pickup GF plans only where a loop stops anyway: a dungeon or group quest, or one more than two levels above the
+-- player. It never brings the player anywhere, makes a ring worth going to, or keeps one going.
+function R.Extra(row, s)
+    if type(row) ~= 'table' or row.kind ~= 'accept' or type(row.quest) ~= 'number' or full() or row.pickOne or row.questStarterItem
+        or row.seedSource or row.dungeonPrep or row._holiday or R.ClassQuest(row.quest) or not R.Holds(row) then return false end
+    local q = row.quest
+    -- Its giver where the player stands: taken in passing, like any pickup there (owner, live-audit 38: a dungeon
+    -- quest's giver is met on a trip that goes there anyway, or in passing).
+    local pos = type(s) == 'table' and s.position
+    if type(pos) == 'table' and type(row.destination) == 'table' and (apart(pos, row.destination) or math.huge) <= R.TOWN_YARDS then return false end
+    if insideOnly(q, (byQuest(R.RingOf(row, row.destination)))) or needsGroup(q) then return true end
+    return not row._critical and levelOf(q) > (tonumber(s.level) or 1) + LOOP_LEVELS + 1
+end
+-- The rings in play: of the zone the player is in, and of the loop under way.
+function R.MapsInPlay(s)
+    local pos = type(s) == 'table' and type(s.position) == 'table' and s.position.mapID
+    local here, loop, maps = pos and R.HostMap(pos), R.Loop(), {}
+    if here and R.Has(here) then maps[1] = here end
+    if loop and loop.map ~= here then maps[#maps + 1] = loop.map end
+    return maps
+end
+-- Main.lua: whether a quest's pickup may be a step at any level and distance: a ring in play gives it.
+function R.InPlay(q, s)
+    for _, map in ipairs(R.MapsInPlay(s)) do
+        local at = byQuest(map)[q]
+        if at and at.pickup[1] then return true end
+    end
+    return false
+end
+-- With more steps than a plan holds, the extras go first, highest level first (Main.lua offers every one on the ring).
+function R.TrimExtras(out, s, most, counts)
+    local n, extras = 0, {}
+    for _, row in ipairs(out) do
+        if counts(row) then
+            n = n + 1
+            if R.Extra(row, s) then extras[#extras + 1] = row end
+        end
+    end
+    if n <= most then return end
+    sort(extras, function(a, b)
+        local x, y = levelOf(a.quest), levelOf(b.quest)
+        if x ~= y then return x > y end
+        return a.quest > b.quest
+    end)
+    local drop = {}
+    for i = 1, math.min(n - most, #extras) do drop[extras[i]] = true end
+    for i = #out, 1, -1 do if drop[out[i]] then table.remove(out, i) end end
+end
+-- An extra no loop picks up is no step at all.
+function R.DropExtras(out, plan, s)
+    local drop
+    for _, st in ipairs(plan.tail) do
+        if R.Extra(st.row, s) then
+            drop = drop or {}
+            drop[st.row] = true
+        end
+    end
+    for i = drop and #out or 0, 1, -1 do if drop[out[i]] then table.remove(out, i) end end
+end
+
+-- ------------------------------------------------ the saved loop
+-- The loop under way, or nil. A place saved before loops (a Hub and a Petal) has no quests: only its map is still read.
+function R.Loop()
+    local loop = E.db and E.db.ringPlace
+    if type(loop) ~= 'table' or type(loop.quests) ~= 'table' or type(loop.places) ~= 'table' or not R.Has(loop.map) then return nil end
+    return loop
+end
+-- Begun: one of its quests was taken, moved or handed in, or its walk went on. Until then a plan from scratch makes it
+-- afresh from where the player stands, and a Gathering trip or a Capital visit may still go first.
+function R.LoopBegun()
+    local loop = R.Loop()
+    return loop ~= nil and loop.begun == true
+end
+-- Where the loop ends: its last place.
+function R.LoopEnd()
+    local loop = R.Loop()
+    local p = loop and loop.places[#loop.places]
+    return p and spot(p.m, p.x, p.y, p.n) or nil
+end
+local function live(loop, steps)
+    for _, st in ipairs(steps) do
+        local row = st.row or st
+        if type(row.quest) == 'number' and not row.pickOne and loop.quests[row.quest] then return true end
+    end
+    return false
+end
+-- Whether the loop under way still has a step for the player among `rows`.
+function R.LoopLive(rows)
+    local loop = R.Loop()
+    return loop ~= nil and live(loop, rows)
+end
+-- R.Track, each pass: a quest of the loop handed in or abandoned leaves it.
+function R.LoopTrack(held, moved)
+    local loop = R.Loop()
+    if not loop then return end
+    loop.had = type(loop.had) == 'table' and loop.had or {}
+    for q in pairs(loop.quests) do
+        if held[q] then
+            -- Taken on this loop, or worked.
+            if loop.fresh and loop.fresh[q] or moved and moved[q] then loop.begun = true end
+            local p = moved and moved[q] and loop.places[loop.at]
+            if p and p.k == 'grove' and p.q[q] then loop.worked = loop.at end
+            loop.had[q] = true
+        elseif loop.had[q] then loop.quests[q], loop.begun = nil, true end
+    end
+end
+
+-- In the middle of a Grove: work was done at it and some is left. It is finished before a hand-in nearby, so nobody has
+-- to come back to it (the no-comeback rule; R.HereHandIns).
+function R.MidGrove(rows, s)
+    local loop = R.Loop()
+    local p = loop and loop.worked == loop.at and loop.places[loop.at]
+    local here = p and spot(p.m, p.x, p.y)
+    if not here or apart(s.position, here) > WORK_YARDS then return false end
+    for _, row in ipairs(rows) do
+        if row.kind == 'objective' and not row._questRisk then
+            if p.q[row.quest] and loop.quests[row.quest] or apart(row.destination, here) <= WORK_YARDS then return true end
+            for _, o in ipairs(row.objectives or NONE) do if apart(o.destination, here) <= WORK_YARDS then return true end end
+        end
+    end
+    return false
+end
+
+-- ------------------------------------------------ making a loop
+-- The Groves and their order come from AreaLoop.lua (live-audit 38, ADR 0009): plan from the Grove's side.
+local function byLevel(a, b)
+    if a.level ~= b.level then return a.level < b.level end
+    if a.d ~= b.d then return a.d < b.d end
+    return a.q < b.q
+end
+-- The Groves a held quest still needs: those near an objective not done yet, when its step says where they are.
+local function grovesLeft(row, work)
+    if not work[1] then return type(row.destination) == 'table' and {row.destination} or NONE end
+    local open, left = 0, {}
+    for _, o in ipairs(row.objectives or NONE) do if type(o.destination) == 'table' then open = open + 1 end end
+    for _, g in ipairs(work) do
+        for _, o in ipairs(row.objectives or NONE) do
+            if type(o.destination) == 'table' and apart(o.destination, g) <= WORK_YARDS then left[#left + 1] = g break end
+        end
+    end
+    return left[1] and #left >= math.min(open, #work) and left or work
+end
+-- From another continent (a capital across the sea): the Hub soonest reached by boat or zeppelin.
+local function startOn(map, start, speed, faction)
+    local best, bestT
+    for _, h in ipairs(rings()[map].hubs) do
+        local at = R.HubSpot(h, map)
+        if start and yards(start, at) then return start end
+        local t = start and P.TravelSeconds(start, at, speed, faction)
+        if not best or t and (not bestT or t < bestT) then best, bestT = at, t end
+    end
+    return best
+end
+-- A quest GF never offers on a loop: a profession's (the game offers it only with the profession), or a timed one whose
+-- hand-in isn't on this ring (it is taken only on a straight trip to its end).
+local function neverOffered(q, where)
+    local f = questFacts(q)
+    if not f or f.eligibility and f.eligibility.liveOfferOnly then return true end
+    local w = where[q]
+    return ns.AreaLoop.TIMED[q] ~= nil and not (w and w.turnin[1])
+end
+-- What AreaLoop needs to know about the ring and the player.
+local function areaOf(map, steps, s, start, extras)
+    local ring, where = rings()[map], byQuest(map)
+    local data = ns.ForeverQuestData or NONE
+    local c = {map = map, where = where, fact = questFacts, dist = apart, spawns = data.spawns, sources = data.itemSources,
+        level = tonumber(s.level) or 1, faction = s.faction, pos = start, done = s.completed or NONE, held = {}}
+    c.insideOnly = function(q) return insideOnly(q, where) end
+    c.needsGroup = needsGroup
+    local planner, memo, shown = ns.ForeverQuestPlanner, {}, {}
+    for _, st in ipairs(steps) do if st.row.kind == 'accept' and type(st.row.quest) == 'number' then shown[st.row.quest] = true end end
+    -- Taken now only when the plan has its pickup among the ring's own steps: one it leaves out, or plans only where a
+    -- loop stops anyway (R.Extra: more than two levels above), never makes a Grove; it waits for a level.
+    c.shown = function(q) return shown[q] == true end
+    c.full = full()   -- Completionist: the loop has no gray cap (ticket 38 item 1)
+    c.offered = function(q, done, anyLevel)
+        if neverOffered(q, where) or not (planner and planner.Eligible) then return false end
+        local k = done == c.done and (anyLevel and 1 or 0) or nil
+        if k and memo[q * 2 + k] ~= nil then return memo[q * 2 + k] end
+        local ok, yes = pcall(planner.Eligible, q, setmetatable({completed = done, level = anyLevel and 60 or c.level}, {__index = s}))
+        yes = ok and yes == true
+        if k then memo[q * 2 + k] = yes end
+        return yes
+    end
+    for _, st in ipairs(steps) do
+        local row, q = st.row, st.row.quest
+        if type(q) == 'number' and where[q] and (row.kind == 'objective' or row.kind == 'turnin') then
+            local h = c.held[q] or {did = {}}
+            c.held[q] = h
+            if row.kind == 'turnin' then h.ready = true else h.left = grovesLeft(row, where[q].work) end
+        end
+    end
+    for q in pairs(inLog(s)) do if where[q] and not c.held[q] then c.held[q] = {did = {}} end end
+    for _, h in pairs(c.held) do if h.ready then h.left = NONE end end
+    if not ring._groves then ring._groves = ns.AreaLoop.Groves(c) end
+    return c, ring._groves
+end
+local KIND = {first = 'pick', grove = 'grove', last = 'hand'}
+-- A loop over a ring, or nil when it has nothing to work now. `quick`: for a ring not under way, its walk not shortened.
+local function makeLoop(map, steps, s, start, quick, extras)
+    if not ns.AreaLoop then return nil end
+    local c, G = areaOf(map, steps, s, start, extras)
+    -- A level gained mid-loop: the loop goes on without the Groves it has left; what the level brings in reach there is
+    -- the next loop's (no trip back, ticket 38's Done-when).
+    local old, passed = R.Loop(), nil
+    if old and old.map == map and old.levelUp then
+        passed = {}
+        for _, p in ipairs(old.passed or NONE) do passed[#passed + 1] = p end
+        for i = 1, math.min((tonumber(old.at) or 1) - 1, #old.places) do
+            local p = old.places[i]
+            if p.k == 'grove' then passed[#passed + 1] = spot(p.m, p.x, p.y) end
+        end
+    end
+    c.passed = passed
+    pause()
+    local made, list = ns.AreaLoop.Make(c, G, start, R.LogRoom(s), {timed = ns.AreaLoop.TIMED, quick = quick, level = c.level, near = ns.AreaLoop.NEAR})
+    if not made or not made.route[1] then return nil end
+    local loop, at = {map = map, level = s.level, quests = {}, places = {}, had = {}, fresh = {}, at = 1, passed = passed, log = logKey(s)}, {}
+    for i, n in ipairs(made.route) do
+        at[n] = i
+        loop.places[i] = {k = KIND[n.kind], m = n.at.mapID, x = n.at.x, y = n.at.y, n = n.kind ~= 'grove' and n.at.name or nil, q = {}}
+    end
+    for q, l in pairs(made.loop) do
+        loop.quests[q] = true
+        if l.p and at[l.p] then loop.places[at[l.p]].q[q], loop.fresh[q] = true, true end
+        for _, g in ipairs(l.groves) do if at[g] then loop.places[at[g]].q[q] = true end end
+    end
+    return loop
+end
+
+-- ------------------------------------------------ the player's steps along a loop
+-- The data's own spot for a step (its Hub, giver or Grove), else where the step itself points.
+local function dataSpot(st, where)
+    local w = where[st.row.quest]
+    local list = w and (st.row.kind == 'accept' and w.pickup or st.row.kind == 'turnin' and w.turnin)
+    local at, d = nearestOf(list or NONE, st.loc)
+    return at and d < FAR and at or st.loc
+end
+-- A held quest not on the loop joins it when it is within the limit now (a ding, or just taken) and all its Groves are
+-- still ahead; its hand-in is added when the loop doesn't pass it afterwards.
+local function joinHeld(loop, st, s, where)
+    local q, w = st.row.quest, where[st.row.quest]
+    if not (w and leads(q, s, where)) then return end
+    local hand
+    for _, t in ipairs(w.turnin) do if t.mapID == loop.map then hand = hand or t end end
+    local groves, last = {}, 0
+    for _, g in ipairs(hand and grovesLeft(st.row, w.work) or NONE) do
+        local at
+        for i = loop.at, #loop.places do
+            local p = loop.places[i]
+            if p.k == 'grove' and apart(p.spot, g) <= WORK_YARDS then at = i break end
+        end
+        if not at then return end
+        groves[#groves + 1], last = at, math.max(last, at)
+    end
+    if not groves[1] then return end
+    loop.quests[q], loop.had[q] = true, true
+    for _, i in ipairs(groves) do loop.places[i].q[q] = true end
+    for i = last + 1, #loop.places do
+        local p = loop.places[i]
+        for _, t in ipairs(p.k ~= 'grove' and w.turnin or NONE) do if apart(p.spot, t) <= PLACE_YARDS then return end end
+    end
+    loop.places[#loop.places + 1] = {k = 'hand', m = hand.mapID, x = hand.x, y = hand.y, n = hand.name, q = {}, spot = hand}
+end
+-- The place, from the next one on, where a step is done, or nil; and for a quest with several objectives, which one is
+-- done there. `own`: a step of the loop's, which always has a place: one found again after its place was passed is last.
+local function placeFor(loop, st, where, own)
+    local row, q = st.row, st.row.quest
+    local at = row.kind ~= 'objective' and dataSpot(st, where)
+    local passed
+    -- A pickup of the loop is taken at the stop the loop made for it (Zamah's own stop, the last before its hand-in).
+    local mine = false
+    if own and row.kind == 'accept' then for _, p in ipairs(loop.places) do mine = mine or p.k == 'pick' and p.q[q] == true end end
+    for i, p in ipairs(loop.places) do
+        local hit, objective = false, nil
+        if row.kind == 'objective' then
+            if p.k == 'grove' and (not own or p.q[q]) then
+                for k, o in ipairs(row.objectives or NONE) do
+                    if type(o.destination) == 'table' and apart(o.destination, p.spot) <= WORK_YARDS then hit, objective = true, k break end
+                end
+                hit = hit or apart(st.loc, p.spot) <= WORK_YARDS
+                -- Work of another quest on the Grove's ground (400 yd): done on this visit, not on a trip back.
+                if not hit and not own then
+                    for k, o in ipairs(row.objectives or NONE) do
+                        if type(o.destination) == 'table' and apart(o.destination, p.spot) <= ns.AreaLoop.SAME_GROVE then hit, objective = true, k break end
+                    end
+                    hit = hit or apart(st.loc, p.spot) <= ns.AreaLoop.SAME_GROVE
+                end
+            end
+        elseif p.k ~= 'grove' then
+            -- A Capital is one town: any of its givers is met at the loop's stop there.
+            local near = apart(at, p.spot) <= PLACE_YARDS
+            if not near and p.n then local c = R.CapitalOf(p.spot) near = c ~= nil and R.CapitalOf(at) == c end
+            hit = near and (row.kind ~= 'accept' or not own or p.k == 'pick' and (not mine or p.q[q]))
+        -- A giver standing inside a Grove of the loop: met on that visit, before its work. So is a named Seed's mob
+        -- (its quest-starting drop: zone-rings 28) at a Grove the loop visits.
+        elseif row.kind == 'accept' and (own and p.q[q] or not own and row.seedSource) and apart(at, p.spot) <= WORK_YARDS then hit = true end
+        if hit and i >= loop.at then return i, objective end
+        passed = passed or hit and i
+    end
+    if not own then return nil end
+    -- Its objective's nearest spot is off the Grove's middle, but still on its ground: the Grove the loop has for it. Work
+    -- left only at a Grove this loop doesn't visit is the next loop's.
+    local function onGround(p)
+        if apart(st.loc, p.spot) <= ns.AreaLoop.SAME_GROVE then return true end
+        for _, o in ipairs(row.objectives or NONE) do
+            if type(o.destination) == 'table' and apart(o.destination, p.spot) <= ns.AreaLoop.SAME_GROVE then return true end
+        end
+        return false
+    end
+    for i = loop.at, row.kind == 'objective' and #loop.places or 0 do
+        if loop.places[i].k == 'grove' and loop.places[i].q[q] and onGround(loop.places[i]) then return i end
+    end
+    return #loop.places + (passed or 1)
+end
+-- Whether the loop under way still goes to the Hub or giver a hand-in is for.
+function R.LoopPasses(row)
+    local loop = R.Loop()
+    if not loop or R.RingOf(row, row.destination) ~= loop.map then return false end
+    local at = dataSpot({row = row, loc = row.destination}, (byQuest(loop.map)))
+    for i = loop.at, #loop.places do
+        local p = loop.places[i]
+        if p.k ~= 'grove' and apart(at, spot(p.m, p.x, p.y)) <= PLACE_YARDS then return true end
+    end
+    return false
+end
+-- Whether the player stands in town at this step's giver (R.TOWN_YARDS: set further down, read when planning).
+local function inTown(s, st)
+    local pos = type(s) == 'table' and s.position
+    return type(pos) == 'table' and apart(pos, st.loc) <= R.TOWN_YARDS
+end
+-- Whether the player stands at this step's giver itself (within PLACE_YARDS of its spot in the data).
+local function atGiver(s, st, where)
+    local pos = type(s) == 'table' and s.position
+    return type(pos) == 'table' and (apart(pos, dataSpot(st, where)) or math.huge) <= PLACE_YARDS
+end
+-- Lays steps out along a loop. Returns the loop's route and the steps with no place on it (the next loop's).
+-- At a place: hand-ins, then pickups, the loop's own first; at a Grove its own work, then the rest.
+local function layOut(loop, steps, extras, s)
+    local where = byQuest(loop.map)
+    for _, p in ipairs(loop.places) do p.spot = spot(p.m, p.x, p.y, p.n) end
+    for _, st in ipairs(steps) do
+        if st.row.kind == 'objective' and not loop.quests[st.row.quest] then joinHeld(loop, st, s, where) end
+    end
+    local at, rest, others = {}, {}, {}
+    local function put(i, st, class, objective)
+        at[i] = at[i] or {}
+        st.ringPlace = {at = i, stop = st.row.kind == 'objective' or nil, objective = objective}
+        table.insert(at[i], {st = st, class = class, level = levelOf(st.row.quest), d = 0, q = st.row.quest})
+    end
+    -- Slots left once every quest at the player's level has one, on this loop or waiting for the next; `open`: for the
+    -- quests waiting.
+    local room = R.LogRoom(s)
+    local spare, open = room, 0
+    -- The player stands in the Grove the loop is at.
+    local cur, pos = loop.places[loop.at], type(s) == 'table' and s.position
+    local inGrove = cur and cur.k == 'grove' and type(pos) == 'table' and (apart(pos, cur.spot) or math.huge) <= ns.AreaLoop.SAME_GROVE
+    for _, st in ipairs(steps) do
+        local row = st.row
+        local own = loop.quests[row.quest] and not row.pickOne or false
+        if row.kind == 'accept' and not row.pickOne and not row.questStarterItem then spare = spare - 1 end
+        if own or row.kind ~= 'accept' or row.pickOne then
+            -- Work not of the loop is done at a Grove it visits only when in reach (at most two levels above).
+            local far = not own and row.kind == 'objective' and levelOf(row.quest) > (tonumber(s.level) or 1) + 2
+            local i, objective
+            if not far then i, objective = placeFor(loop, st, where, own) end
+            -- A pickup of the loop whose giver stands where the player is: taken now, before leaving (hard rules 3, 4).
+            -- Not a timed one: its clock starts on its own stop, the last before its hand-in (Zamah).
+            if row.kind == 'accept' and own and i and i > loop.at and inTown(s, st) and not ns.AreaLoop.TIMED[row.quest] then i = loop.at end
+            -- A ready hand-in whose giver the player stands at (not just in its town): handed in now, never carried
+            -- round the loop and back (hard rule 4). Not in the middle of the Grove under way (one visit: rule 1).
+            if row.kind == 'turnin' and i and i > loop.at and not inGrove and atGiver(s, st, where) then i = loop.at end
+            if i then put(i, st, (KIND_ORDER[row.kind] or 4) * 2 + (own and 0 or 1), objective) else rest[#rest + 1] = st end
+        else
+            others[#others + 1], open = {st = st, level = levelOf(row.quest), d = 0, q = row.quest}, open + 1
+        end
+    end
+    open = open + spare
+    -- The other quests on offer where the loop stops, lowest level first.
+    for _, st in ipairs(extras or NONE) do
+        others[#others + 1] = {st = st, level = levelOf(st.row.quest), d = 0, q = st.row.quest, extra = true}
+    end
+    sort(others, byLevel)
+    local waiting = {}
+    for _, o in ipairs(others) do
+        local left = o.extra and spare or open
+        -- A timed quest is never taken in passing: only on the loop that walks straight to its end (Zamah, 853).
+        local timed = ns.AreaLoop and ns.AreaLoop.TIMED[o.q]
+        local i = left > 0 and not timed and placeFor(loop, o.st, where, false)
+        -- On offer where the player stands, in reach: taken now, before leaving (hard rules 3 and 4).
+        if left > 0 and not timed and not o.extra and inTown(s, o.st) and (not i or i > loop.at) then i = loop.at end
+        if i then
+            if o.extra then spare = spare - 1 else open = open - 1 end
+            put(i, o.st, 5)
+        elseif timed and not o.extra then waiting[#waiting + 1] = {st = o.st}
+        elseif not o.extra then rest[#rest + 1] = o.st end
+    end
+    local order = {}
+    for i in pairs(at) do order[#order + 1] = i end
+    sort(order)
+    -- The log is full and nothing is handed in at the next place: its pickups wait until something is.
+    -- With no later place, they wait after everything else (never a walk there and back with a full log).
+    if room == 0 and order[1] then
+        local here, last, kept, hands = at[order[1]], #order > 1 and at[order[#order]] or waiting, {}, false
+        for _, e in ipairs(here) do hands = hands or e.st.row.kind == 'turnin' end
+        for _, e in ipairs(hands and NONE or here) do
+            local wait = e.st.row.kind == 'accept' and not e.st.row.pickOne
+            if wait then e.class = 9 end
+            table.insert(wait and last or kept, e)
+        end
+        if not hands then at[order[1]] = kept end
+    end
+    local route = {}
+    for _, i in ipairs(order) do
+        sort(at[i], function(a, b)
+            if a.class ~= b.class then return a.class < b.class end
+            return byLevel(a, b)
+        end)
+        for _, e in ipairs(at[i]) do route[#route + 1] = e.st end
+    end
+    local now = route[1] and route[1].ringPlace.at
+    if now and now <= #loop.places and now > loop.at then loop.at, loop.begun = now, true end
+    for _, p in ipairs(loop.places) do p.spot = nil end
+    local after = {}
+    for _, e in ipairs(waiting) do after[#after + 1] = e.st end
+    return route, rest, after
+end
+-- Steps on no loop yet, the nearest place next from `from`; at a place hand-ins, then pickups, then work.
+local function nearestNext(steps, where, from)
+    local groups, route = {}, {}
+    for _, st in ipairs(steps) do
+        local at, g = dataSpot(st, where), nil
+        for _, x in ipairs(groups) do if apart(x.at, at) <= PLACE_YARDS then g = x break end end
+        if not g then
+            g = {at = at}
+            groups[#groups + 1] = g
+        end
+        st.ringPlace = {stop = st.row.kind == 'objective' or nil}
+        g[#g + 1] = st
+    end
+    while groups[1] do
+        local best, bestD = 1, nil
+        for i, g in ipairs(groups) do
+            local d = from and apart(from, g.at) or 0
+            if not bestD or d < bestD then best, bestD = i, d end
+        end
+        local g = table.remove(groups, best)
+        sort(g, function(a, b)
+            local x, y = KIND_ORDER[a.row.kind] or 4, KIND_ORDER[b.row.kind] or 4
+            if x ~= y then return x < y end
+            x, y = tonumber(a.row.quest) or 0, tonumber(b.row.quest) or 0
+            if x ~= y then return x < y end
+            return tostring(a.row.id) < tostring(b.row.id)
+        end)
+        for _, st in ipairs(g) do route[#route + 1] = st end
+        from = g.at
+    end
+    return route
+end
+local function nearestHub(ring, map, at)
+    local best, bestD
+    for _, h in ipairs(ring.hubs) do
+        local d = at and yards(at, R.HubSpot(h, map))
+        if d and (not bestD or d < bestD) then best, bestD = h, d end
+    end
+    return best or ring.hubs[1]
+end
+-- The ring's Hub nearest the player, for the way home (bags nearly full, gear nearly broken): its spot and name.
+function R.HomeHub(s, b)
+    local h = nearestHub(b.ringData, b.mapID, s and s.position)
+    return R.HubSpot(h, b.mapID), h.name
+end
+-- A ring block's parts: the loop's steps, then the next loop's.
+local function cut(block, loop, steps, extras, s, start, speed)
+    local route, rest, after = {}, steps, NONE
+    if loop then route, rest, after = layOut(loop, steps, extras, s) end
+    pause()
+    local tail = route[#route]
+    rest = nearestNext(rest, (byQuest(block.mapID)), tail and tail.loc or start)
+    -- Work out of reach (more than two levels above) never leads: it comes after everything else.
+    local near, far = {}, {}
+    for _, st in ipairs(rest) do
+        local out = st.row.kind == 'objective' and levelOf(st.row.quest) > (tonumber(s.level) or 1) + 2
+        table.insert(out and far or near, st)
+    end
+    rest = near
+    for _, list in ipairs({after, far}) do for _, st in ipairs(list) do rest[#rest + 1] = st end end
+    block.ringParts, block.route, block.travel = {}, {}, 0
+    local prev = start
+    for i, list in ipairs({route, rest}) do
+        local travel = 0
+        for _, st in ipairs(list) do
+            travel = travel + (prev and yards(prev, st.loc) or 0) / (speed or 7)
+            prev = st.loc
+            block.route[#block.route + 1] = st
+        end
+        if list[1] then block.ringParts[#block.ringParts + 1] = {route = list, loop = i == 1 and loop or nil, travel = travel} end
+        block.travel = block.travel + travel
+    end
+    block.last = prev
+end
+local function stateNow() return type(P.flightState) == 'table' and P.flightState or E.state end
+-- QuestPlan's routeBlock for a zone with a ring: the steps along its loop: the one under way, or for another ring a
+-- quick one. Returns false when the zone has no ring, so the usual route runs.
+-- cut, and when every place of the loop is behind (what its quests still need is at Groves it doesn't visit), a new
+-- loop takes them (live-audit 38). Returns the loop used.
+local function cutLive(block, loop, steps, extras, s, start, speed)
+    cut(block, loop, steps, extras, s, start, speed)
+    -- The loop has nothing left before a step off it (past its places, or a leftover with no place): a new loop, so a
+    -- Grove is never reached on a leftover step while a quest for it is still on offer (hard rule 2).
+    local first = block.route[1] and block.route[1].ringPlace
+    if loop and first and (not first.at or first.at > #loop.places) and not loop.remake then
+        loop.remake = true
+        local again = makeLoop(block.mapID, steps, s, start, true, extras)
+        if again then
+            loop = again
+            cut(block, loop, steps, nil, s, start, speed)
+        end
+    end
+    return loop
+end
+function R.Route(block, start, speed, faction)
+    local map, s = block.mapID, stateNow()
+    if not R.Has(map) or block.bagRun then return false end
+    local loop, ring = R.Loop(), rings()[map]
+    start = startOn(map, start, speed, faction)
+    -- A level gained: the Groves are chosen again from where the player stands, unless a Grove is half done.
+    if loop and loop.map == map and (tonumber(s.level) or 0) > (tonumber(loop.level) or 0) then
+        local rows = {}
+        for i, st in ipairs(block.stops) do rows[i] = st.row end
+        if not R.MidGrove(rows, s) then loop.remake, loop.levelUp = true, true end
+    end
+    if not (loop and loop.map == map and not loop.remake and live(loop, block.stops)) then loop = makeLoop(map, block.stops, s, start, true, block.ringExtras) end
+    loop = cutLive(block, loop, block.stops, loop and loop == R.Loop() and block.ringExtras or nil, s, start, speed)
+    if not block.route[1] then return false end
+    block.minutes = (block.travel + block.work) / 60
+    block.ringData, block.ringLoop, block.ringName = ring, loop, format('%s ring', ring.zone or block.zone or 'Zone')
+    return true
+end
+-- The ring under way, once the plan has chosen it: its loop goes on, or a new one is made when the last is done.
+function R.Lead(block, start, speed, faction)
+    if not (block and block.ring and block.ringData and E.db) then return end
+    local map, loop = block.mapID, R.Loop()
+    -- Back from a Holiday: the ring goes on from the Return point's Hub (holiday rings ticket 06).
+    local back = R.from and R.from.map == map and R.from.hub and rings()[map].hubs[R.from.hub]
+    if back then start = R.HubSpot(back, map) end
+    -- Back from a Holiday, the loop is made afresh from that Hub (R.from lasts one plan: R.Hold clears it).
+    if back or not loop or loop ~= block.ringLoop then
+        loop = makeLoop(map, block.stops, stateNow(), startOn(map, start, speed, faction), false, block.ringExtras)
+        if not loop then return end
+        E.db.ringLoops = (tonumber(E.db.ringLoops) or 0) + 1
+        loop.key = format('%d:%d', map, E.db.ringLoops)
+        E.db.ringPlace = loop
+        -- The Petal lock on this ring goes on with a loop made afresh.
+        local lock = R.CurrentLock()
+        if lock and not lock.done and lock.map == map then lock.key, lock.quests = loop.key, loop.quests end
+    end
+    R.Route(block, start, speed, faction)
+end
+-- A trip's name: "Durotar ring", or at a Capital Hub "Orgrimmar · Durotar ring" (zone-rings 27), so the player
+-- sees where the quest comes from.
+function R.TripName(h, ringName)
+    if type(h) == 'table' and h.capital and h.name then return format('%s \194\183 %s', h.name, ringName) end
+    return ringName
+end
+-- One part as a trip of the plan. Its Hub (`hub`) is where it ends: the loop's last hand-in, else the Hub nearest its end;
+-- `ringHub` names the Hub it begins at, for the headings.
+local function tripOf(b, part, marker)
+    local route, loop = part.route, part.loop
+    local first = nearestHub(b.ringData, b.mapID, route[1].loc)
+    if loop and loop.hub then
+        for _, h in ipairs(b.ringData.hubs) do if h.name == loop.hub then first = h end end
+    elseif loop then loop.hub = first.name end
+    local last = route[#route].loc
+    local ends = loop and loop.places[#loop.places]
+    if ends and ends.k ~= 'grove' then last = spot(ends.m, ends.x, ends.y, ends.n) end
+    local h = nearestHub(b.ringData, b.mapID, last)
+    local nb = {mapID = b.mapID, zone = R.TripName(first, b.ringName), stops = {}, work = 0, quests = {}, xp = 0, gold = 0,
+        upgrades = {}, route = route, hub = R.HubSpot(h, b.mapID), last = last, ringHub = first.name, ringBack = h.name,
+        siblingOf = marker, returns = {}, ringData = b.ringData, ringLoop = loop, ringName = b.ringName, handIn = b.handIn}
+    local returns = 0
+    for _, st in ipairs(route) do
+        local q = st.row.quest
+        nb.stops[#nb.stops + 1] = st
+        nb.work = nb.work + (st.work or 0)
+        if not nb.quests[q] then
+            nb.quests[q] = true
+            local qv = st.quest or {}
+            nb.xp, nb.gold = nb.xp + (qv.xp or 0), nb.gold + (qv.gold or 0)
+        end
+        if st.row.kind == 'objective' then
+            nb.ringPetal, nb.last = true, nb.hub
+            -- Handed in where the loop ends, once its work is done.
+            if not nb.returns[q] and has(h.turnin, q) then nb.returns[q], returns = true, returns + 1 end
+        end
+    end
+    nb.travel = part.travel or 0
+    nb.minutes = (nb.travel + nb.work + returns * STOP_SECONDS) / 60
+    return nb
+end
+-- Each ring block becomes one trip per loop, the one under way first, so the step list's "Now" is the loop and its last
+-- step the return to a Hub.
+function R.Explode(blocks)
+    local out = {}
+    for _, b in ipairs(blocks) do
+        if b.ringParts and b.route and #b.route > 0 then
+            local marker = {}
+            for _, part in ipairs(b.ringParts) do out[#out + 1] = tripOf(b, part, marker) end
+        else
+            out[#out + 1] = b
+        end
+    end
+    return out
+end
+-- Stage 2's refit on a ring: a step new to the plan (a quest picked up, a hand-in now ready) joins the ring's trip;
+-- R.Refit then lays the ring's steps out along the loop again. False when the step is on no ring of the plan.
+function R.Place(blocks, st)
+    if R.PlaceHoliday(blocks, st) then return true end
+    if R.PlaceClass(blocks, st) then return true end
+    if R.ClassQuest(st.row.quest) then return false end
+    local home = R.RingOf(st.row, st.loc)
+    for _, b in ipairs(blocks) do
+        if b.ringData and b.mapID == home then
+            b.route[#b.route + 1] = st
+            return true
+        end
+    end
+    return false
+end
+function R.Refit(blocks, tail, s)
+    local extras, placed = {}, {}
+    for i = #tail, 1, -1 do
+        if R.Extra(tail[i].row, s) then
+            local map = R.RingOf(tail[i].row, tail[i].loc)
+            extras[map] = extras[map] or {}
+            table.insert(extras[map], table.remove(tail, i))
+        end
+    end
+    local done, i = {}, 1
+    while blocks[i] do
+        local b = blocks[i]
+        if b.ringData and not done[b.mapID] then
+            done[b.mapID] = true
+            local whole = {mapID = b.mapID, ringData = b.ringData, ringName = b.ringName, handIn = b.handIn}
+            local steps, loop, saved = {}, b.ringLoop, R.Loop()
+            for k = i, #blocks do
+                if blocks[k].ringData == b.ringData then
+                    loop = loop or blocks[k].ringLoop
+                    for _, st in ipairs(blocks[k].route) do
+                        st.loc, steps[#steps + 1] = st.row.destination or st.loc, st
+                    end
+                end
+            end
+            for k = #blocks, i + 1, -1 do if blocks[k].ringData == b.ringData then table.remove(blocks, k) end end
+            if saved and saved.map == b.mapID and not saved.remake then loop = saved end
+            cutLive(whole, loop, steps, loop and loop == saved and extras[b.mapID] or nil, s, s.position, P.RunSpeed(s))
+            local trips = R.Explode({whole})
+            if whole.ringParts[1] then blocks[i] = trips[1] else b.route = {} end
+            if trips[2] then table.insert(blocks, i + 1, trips[2]) end
+        end
+        i = i + 1
+    end
+    for _, b in ipairs(blocks) do for _, st in ipairs(b.route) do placed[st] = true end end
+    for _, list in pairs(extras) do for _, st in ipairs(list) do if not placed[st] then tail[#tail + 1] = st end end end
+end
+-- After each plan: a step with several objectives points at the one its place on the loop has, not the nearest one.
+function R.Aim(plan)
+    for _, b in ipairs(plan.blocks) do
+        for _, st in ipairs(b.ringData and b.route or NONE) do
+            local k = st.ringPlace and st.ringPlace.objective
+            local o = k and st.row.objectives and st.row.objectives[k]
+            if o and type(o.destination) == 'table' then
+                st.row.destination, st.row.zone = o.destination, o.destination.zone or st.row.zone
+                if st.row.questDestination then st.row.questDestination = o.destination end
+            end
+        end
+    end
+end
 end
 -- The Band's order of trips (live-audit 05 and 06; ADR 0006), sorting `list` in place: first a ring the player holds a
 -- Branch to (a quest in the log that the ring lists as opening it), then rings with quests at their level (a step not
@@ -1416,43 +1963,40 @@ function R.TripOrder(blocks, s, lead, speed, faction)
     end
 end
 -- Ready hand-ins that go before the ring under way (live-audit 33 and 37, owner 2026-12-15), as one short trip, then back
--- to the ring. Three rules:
+-- to the ring. The rules:
 --   * "33 B", with no Petal locked: every ready hand-in in the zone the player stands in, when that zone isn't the
 --     ring's own (its zone, or a Capital it carries).
 --   * "B with a one minute limit": a ready hand-in within about a minute's travel, in any zone, locked into a Petal
 --     (zone-rings 26) or not. The lock stays. On the ring's own zone with no Petal locked, only one at a Hub: the ring
 --     orders the lone givers out on its Petals.
---   * At a Hub of the ring (37), one such hand-in brings the Hub's other ready hand-ins and then the quests it offers up
---     to HERE_LEVELS above the player. With the last hand-in done they stay while the player is in town: walking off
+--   * One at a Hub the loop under way still passes waits for the loop (live-audit 38): going there first and back to the
+--     Groves walked Durotar's loop about 1,000 yd longer.
+--   * At a Hub of the ring (37), one such hand-in brings the Hub's other ready hand-ins and then every quest it offers. With the last hand-in done they stay while the player is in town: walking off
 --     leaves them to the ring. Another ring's pickups wait for that ring.
--- When the list already starts with a Petal that starts with every one of those hand-ins, they stay in it.
+-- When the list already starts with a loop that starts with every one of those hand-ins, they stay in it. In the middle
+-- of a Grove nothing goes first: its work is finished before leaving (live-audit 38).
 -- About a minute: Sen'jin Village is 65 s from the Echo Isles' eggs, the owner's own example (live-audit 34). The rest
 -- of the Hub may be a little farther (HUB_SECONDS). What is already in the trip stays HERE_EDGE longer, so the list
 -- doesn't flip back and forth at the edge.
-local HERE_SECONDS, HUB_SECONDS, HERE_EDGE, HERE_LEVELS = 75, 100, 25, 1
+local HERE_SECONDS, HUB_SECONDS, HERE_EDGE = 75, 100, 25
 local function onRing(loc, map) return loc.mapID == map or R.HostMap(loc.mapID) == map end
 -- A hand-in or pickup these rules may move at all.
 local function movable(row)
     local loc = row.destination
     return (row.kind == 'turnin' or row.kind == 'accept') and type(row.quest) == 'number' and type(loc) == 'table' and loc.mapID
-        and not (row._holiday or row.pickOne or row._questRisk or R.ClassQuest(row.quest)) and true or false
+        and not (row._holiday or row.pickOne or row._questRisk and not R.Extra(row, E.state) or R.ClassQuest(row.quest)) and true or false
 end
 -- The Hub (its index) of `map`'s ring a step is done at, or nil: another ring's, or a lone giver out on a Petal.
 local function hubOf(row, map, list, ring)
     local place = onRing(row.destination, map) and placeOf(row, row.destination, list, ring)
     return place and not place.stop and place.hub or nil
 end
-local function atLevel(q, s)
-    local facts = questFacts(q)
-    local level = facts and tonumber(facts.level)
-    return level ~= nil and level <= (tonumber(s.level) or 1) + HERE_LEVELS
-end
--- The quests the Petal under way starts by handing in.
+-- The quests the loop under way hands in before it goes to a Grove.
 local function leadingHandIns(route)
     local leading = {}
     for _, st in ipairs(route or NONE) do
-        if st.row.kind ~= 'turnin' then break end
-        leading[st.row.quest] = true
+        if st.row.kind == 'objective' then break end
+        if st.row.kind == 'turnin' then leading[st.row.quest] = true end
     end
     return leading
 end
@@ -1464,7 +2008,7 @@ local function reach(s, loc, speed)
 end
 -- The ready hand-ins that go first by themselves: hubOfStep[row] = the Hub on the ring under way, or false; and whether
 -- any of them isn't at the start of the Petal (`leading`) already. `at(row)` gives a step's Hub, or nil.
-local function dueHandIns(rows, s, map, speed, leading, inTrip, at)
+local function dueHandIns(rows, s, map, speed, leading, inTrip, at, ringFirst)
     local lock = currentLock()
     local locked = lock and not lock.done
     local hubOfStep, lifted = {}, false
@@ -1473,7 +2017,8 @@ local function dueHandIns(rows, s, map, speed, leading, inTrip, at)
             local loc = row.destination
             local own = onRing(loc, map)
             local goes = not locked and not own and loc.mapID == s.position.mapID
-            local seconds = not goes and reach(s, loc, speed)
+            -- The loop under way, leading the list, comes there later: it is handed in then (no trip out and back).
+            local seconds = not goes and not (own and ringFirst and R.LoopPasses(row)) and reach(s, loc, speed)
             goes = goes or seconds and seconds <= HERE_SECONDS + (inTrip[row.quest] and HERE_EDGE or 0)
             local hub = goes and own and at(row) or false
             if goes and (locked or not own or hub) then
@@ -1484,25 +2029,64 @@ local function dueHandIns(rows, s, map, speed, leading, inTrip, at)
     end
     return hubOfStep, lifted
 end
--- Adds what those hand-ins bring along: the rest of their Hubs' hand-ins, and the pickups there. `open`: the Hubs with a
--- hand-in due; `left`: the Hubs of the trip under way, whose pickups stay while the player is in town.
+-- Adds what those hand-ins bring along: the rest of their Hubs' hand-ins, and the pickups there, at any level, while the
+-- log has room (those at the player's level first, then the lowest). `open`: the Hubs with a hand-in due; `left`: the
+-- Hubs of the trip under way, whose pickups stay while the player is in town.
 local function addHubSteps(hubOfStep, rows, s, map, speed, open, left, inTrip, at)
     local capital = R.HostMap(s.position.mapID) == map and s.position.mapID ~= map and s.position.mapID
+    local room, pickups = R.LogRoom(s), {}
     for _, row in ipairs(rows) do
         local loc = row.destination
-        if hubOfStep[row] == nil and movable(row) and onRing(loc, map) and (row.kind == 'turnin' or atLevel(row.quest, s)) then
+        if hubOfStep[row] then room = room + 1
+        elseif hubOfStep[row] == nil and movable(row) and onRing(loc, map) then
             local seconds = reach(s, loc, speed)
             if seconds and seconds <= HUB_SECONDS + (inTrip[row.quest] and HERE_EDGE or 0) then
                 local hub = at(row)
                 local inTown = capital == loc.mapID or yards(s.position, loc) <= TOWN_YARDS
-                if hub and (open[hub] or left[hub] and inTown) then hubOfStep[row] = hub end
+                if hub and (open[hub] or left[hub] and inTown) then
+                    if row.kind == 'turnin' then hubOfStep[row], room = hub, room + 1
+                    else pickups[#pickups + 1] = {row = row, hub = hub, extra = R.Extra(row, s)} end
+                end
             end
+        end
+        -- A slot is kept for every quest at the player's level, here or further on.
+        if row.kind == 'accept' and not row.pickOne and not R.Extra(row, s) then pickups.kept = (pickups.kept or 0) + 1 end
+    end
+    sort(pickups, function(a, b)
+        if a.extra ~= b.extra then return b.extra end
+        local x, y = questFacts(a.row.quest) or NONE, questFacts(b.row.quest) or NONE
+        local i, j = tonumber(x.level or x.min_level) or 0, tonumber(y.level or y.min_level) or 0
+        if i ~= j then return i < j end
+        return a.row.quest < b.row.quest
+    end)
+    local spare = room - (pickups.kept or 0)
+    for _, p in ipairs(pickups) do
+        local takes = p.extra and spare or room
+        if takes > 0 then
+            hubOfStep[p.row], room = p.hub, room - 1
+            if p.extra then spare = spare - 1 end
         end
     end
 end
 -- The steps that go first right now: hubOfStep (as above), empty when none does. `map` is the zone of the ring under
--- way, `route` the steps of its Petal when the list starts with it.
-local function goFirst(rows, s, map, speed, route)
+-- way, `route` the steps of its Petal when the list starts with it; `ringFirst`: the ring under way leads the list.
+-- Mid-Grove, a quest worked at this Grove is on offer within the trip's reach: it is taken before the work goes on
+-- (hard rule 2 outranks finishing the Grove first).
+local function groveWants(rows, s, speed)
+    local loop = R.Loop()
+    local p = loop and loop.places[loop.at]
+    local here = p and spot(p.m, p.x, p.y)
+    local where = here and R.WhereOf(loop.map)
+    for _, row in ipairs(here and rows or NONE) do
+        local w = row.kind == 'accept' and movable(row) and where[row.quest]
+        if w and reach(s, row.destination, speed) then
+            for _, g in ipairs(w.work) do if (yards(g, here) or WORK_YARDS + 1) <= WORK_YARDS then return true end end
+        end
+    end
+    return false
+end
+local function goFirst(rows, s, map, speed, route, ringFirst)
+    if R.MidGrove(rows, s) and not groveWants(rows, s, speed) then return {} end
     local old = P.locked and P.locked.plan and P.locked.plan.blocks[1]
     old = old and old.hereHandIns and old or nil
     local inTrip, left = old and old.quests or NONE, old and old.hereHubs or NONE
@@ -1512,7 +2096,7 @@ local function goFirst(rows, s, map, speed, route)
         list = list or places(map, ring)
         return hubOf(row, map, list, ring)
     end
-    local hubOfStep, lifted = dueHandIns(rows, s, map, speed, leadingHandIns(route), inTrip, at)
+    local hubOfStep, lifted = dueHandIns(rows, s, map, speed, leadingHandIns(route), inTrip, at, ringFirst)
     if not lifted and not next(left) then return {} end
     local open = {}
     for _, hub in pairs(hubOfStep) do if hub then open[hub] = true end end
@@ -1526,7 +2110,8 @@ function R.HereKey(plan, rows, s, speed)
     local lead = R.UnderWay(plan)
     if not (lead and plan.leadMap and type(s.position) == 'table') or lead.bagRun or lead.holiday then return '' end
     local list = {}
-    for row in pairs(goFirst(rows, s, plan.leadMap, speed, lead.ringHub and lead.route or nil)) do list[#list + 1] = row end
+    local route = lead.ringHub and lead.route or nil
+    for row in pairs(goFirst(rows, s, plan.leadMap, speed, route, route ~= nil)) do list[#list + 1] = row end
     return key(list)
 end
 -- The trip's name: its Hub on the ring under way, else its zone, else just nearby.
@@ -1546,8 +2131,8 @@ end
 -- ring place stay the ring's. `make`/`add` are QuestPlan's newBlock/addStop.
 function R.HereHandIns(blocks, rows, s, lead, speed, make, add)
     if not (lead and lead.mapID and type(s.position) == 'table') then return nil, blocks end
-    local petal = blocks[1] == lead and lead.ringParts and lead.ringParts[1]
-    local hubOfStep = goFirst(rows, s, lead.mapID, speed, petal and petal.route or nil)
+    local route = blocks[1] == lead and lead.ringParts and lead.route or nil
+    local hubOfStep = goFirst(rows, s, lead.mapID, speed, route, route ~= nil)
     if next(hubOfStep) == nil then return nil, blocks end
     local trip = make(nil, '')
     local into = {block = trip}
@@ -2954,15 +3539,18 @@ end
 -- Holidays back to back keep the first.
 function R.SaveReturn(b)
     local start = R.holidayStart
-    local part = b.ringParts and b.ringParts[1]
-    if not (start and part and b.mapID == start.map and E.db) or E.db.holidayReturn then return end
+    if not (start and b.ringParts and b.mapID == start.map and E.db) or E.db.holidayReturn then return end
     R.holidayStart = nil
-    E.db.holidayReturn = {map = b.mapID, hub = part.hub, petal = part.petal, dir = b.ringWalk and b.ringWalk.dir}
+    -- With the loop under way on that ring (live-audit 38): it goes on when the Holiday is over.
+    local loop = R.Loop()
+    for i, h in ipairs(b.ringData.hubs) do
+        if h.name == start.hub then E.db.holidayReturn = {map = b.mapID, hub = i, key = loop and loop.map == b.mapID and loop.key or nil} end
+    end
 end
 -- P.Build, after the order is set: the ring of the Return point goes first, ahead of everything but a bag trip and the
 -- hand-ins that go first (R.HereHandIns). Returns its zone, or nil.
 function R.ReturnFirst(blocks)
-    local back = R.from and R.from.returning and R.from
+    local back = R.from
     if not back then return end
     for i, b in ipairs(blocks) do
         if b.ring and b.mapID == back.map then
@@ -3046,7 +3634,6 @@ end
 -- held it is an ordinary quest; one handing in on another ring is a Branch into that ring (R.BandOrder). It never
 -- makes a Trip of its own.
 do
-local LOG_MAX = 20   -- the quest log's size in Classic
 -- RingSeeds[q] = {itemID, "source", "npc"/"object", percent or nil, "Dungeon" or nil, "item"}.
 local function seedOf(q) local all = ns.RingSeeds return type(all) == 'table' and all[q] or nil end
 R.SeedOf = seedOf
@@ -3176,9 +3763,7 @@ end
 -- (from your bags)" and leads (Q3). While the quest log is full it waits: a line under Later instead of the step.
 function R.SeedUse(out, s)
     if type(s) ~= 'table' then return end
-    local held = 0
-    for _, l in pairs(s.quests or NONE) do if type(l) == 'table' and (l.inLog == true or l.inLog == 1) then held = held + 1 end end
-    local most = tonumber(E.Call(C_QuestLog and C_QuestLog.GetMaxNumQuestsCanAccept)) or LOG_MAX
+    local _, held, most = R.LogRoom(s)
     local waits, n = {}, 0
     for i = 1, #out do
         local row = out[i]
@@ -3190,7 +3775,7 @@ function R.SeedUse(out, s)
                 waits[#waits + 1] = {id = 'gf-plan:seed-waits:' .. row.quest, kind = 'information', category = 'Questing',
                     planAwaiting = true, questStep = false, seedWaits = row.quest,
                     title = format('Use %s once your quest log has room', name),
-                    body = format('Your quest log is full (%d of %d). Hand in or abandon a quest, then use %s from your bags: it starts %s.',
+                    body = format('Your quest log is full (%d of %d). Hand in a quest, then use %s from your bags: it starts %s.',
                         held, most, name, questTitle(row.quest))}
                 row = nil
             else
@@ -3202,19 +3787,24 @@ function R.SeedUse(out, s)
     end
     for _, w in ipairs(waits) do out[#out + 1] = w end
 end
--- The hint under a Petal (Q2): "Hive'Zora Abomination may drop Combat Task Briefing I (2%)." for each low-chance named
--- source there whose quest is open; nil when none. `ring` is a ring's data or its map.
-function R.SeedHint(ring, hi, pi, s)
-    if type(ring) ~= 'table' then ring = rings() and rings()[ring] end
-    local h = ring and hi and ring.hubs and ring.hubs[hi]
-    local petal = h and pi and h.petals and h.petals[pi]
+-- The hint under a loop (Q2): "Hive'Zora Abomination may drop Combat Task Briefing I (2%)." for each low-chance named
+-- source near its Groves whose quest is open; nil when none. `b` is the loop's trip.
+function R.SeedHint(ring, b, s)
     s = s or E.state
-    if not (petal and petal.hints and type(s) == 'table') then return nil end
+    if type(s) ~= 'table' then return nil end
     local lines = {}
-    for _, x in ipairs(petal.hints) do
-        local seed = seedOf(x[1])
-        if seedOpen(x[1], s) then
-            lines[#lines + 1] = format('%s may drop %s%s.', x[3], itemName(x[2], seed and seed[6]), x[4] and format(' (%d%%)', x[4]) or '')
+    for _, h in ipairs(ring.hubs or NONE) do
+        for _, petal in ipairs(h.petals or NONE) do
+            local works = false
+            for _, st in ipairs(petal.hints and petal.stops or NONE) do
+                for _, w in ipairs(st.work or NONE) do works = works or b.quests[w[1]] end
+            end
+            for _, x in ipairs(works and petal.hints or NONE) do
+                local seed = seedOf(x[1])
+                if seedOpen(x[1], s) then
+                    lines[#lines + 1] = format('%s may drop %s%s.', x[3], itemName(x[2], seed and seed[6]), x[4] and format(' (%d%%)', x[4]) or '')
+                end
+            end
         end
     end
     return lines[1] and table.concat(lines, ' ') or nil
@@ -3305,7 +3895,7 @@ function R.SeedGateRows(s)
         rows[#rows + 1] = {id = format('gf-plan:seed-gate:%d:%d', map, pre), kind = 'information', category = 'Questing',
             planAwaiting = true, questStep = false, seedGate = pre,
             title = format('%s %s once you have %s', names, #g.names == 1 and 'drops a quest' or 'drop quests', title),
-            body = format('Pick up %s%s first; then GF plans %s as Stops.', title, where and (' (' .. where .. ')') or '',
+            body = format('Pick up %s%s first; then GF plans %s as Groves.', title, where and (' (' .. where .. ')') or '',
                 #g.names == 1 and 'it' or 'them'),
             destination = P.QuestStartPoint and P.QuestStartPoint(pre) or nil}
     end

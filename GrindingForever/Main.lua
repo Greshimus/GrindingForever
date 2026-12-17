@@ -5922,6 +5922,9 @@ function Q.ObjectiveLocation(id,slot,s,live)
   local key=loc.mapID..':'..loc.x..':'..loc.y
   if seen[key]then return end
   seen[key]=true;points[#points+1]=loc
+  -- An item many creatures drop (Liquid Stone's potions) has thousands of spawns: a plan built in slices may pause
+  -- between them (straight from the build: no pcall, sort or C callback on the way, live-audit 38).
+  if #points%150==0 then E.PlanPause()end
   local distance=E.Distance(s.position,loc)or(s.position and loc.mapID==s.position.mapID and 1e5 or 1e8)
   if not bestDistance or distance<bestDistance then best,bestDistance=loc,distance end
  end
@@ -6063,6 +6066,10 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
   addZone(current)
   if anchor~=current then addZone(anchor)end
   if legMap and legMap~=current and legMap~=anchor then addZone(legMap)end
+  -- The ring in play is a whole zone: from a Capital on it, or away from the loop under way, its quests still count.
+  for _,mapID in ipairs(ns.RingPlan and ns.RingPlan.MapsInPlay and ns.RingPlan.MapsInPlay(s)or{})do
+   if mapID~=current and mapID~=anchor and mapID~=legMap then addZone(mapID)end
+  end
  end
  for id in pairs(s.quests or{})do candidates[id]=true end
  for id in pairs(itemOffers)do candidates[id]=true end
@@ -6206,11 +6213,21 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
   end
   return false
  end
+ -- The ring in play offers its quests at every level and distance (live-audit 38): the loop takes them where it stops,
+ -- and the planner drops the rest (RingPlan.lua, R.Extra). Battleground quests never.
+ local ringOffers={}
+ local function ringOffer(id,q)
+  if ringOffers[id]==nil then
+   local ring=ns.RingPlan
+   ringOffers[id]=ring~=nil and ring.InPlay~=nil and q.type~=41 and not q.repeatable and not Q.seasonalQuests[id] and ring.InPlay(id,s)
+  end
+  return ringOffers[id]
+ end
  local function canSuggestPickup(id,q)
   if Q.seasonalQuests[id] and liveSeasonal(id)=='offer' then return true end
   return q.min_level and not q.catalogOnly and
    (completionist or procedures and procedures.SuggestPickup(id) or
-    (q.type or 0)==0 and (q.level or q.min_level)<=s.level+2)
+    (q.type or 0)==0 and (q.level or q.min_level)<=s.level+2 or ringOffer(id,q))
  end
  local function pickupPossible(id,q)
   return not hasActiveAtGiver(q)and(itemOffers[id]or prepCandidates[id]or canSuggestPickup(id,q))
@@ -6309,11 +6326,12 @@ function Q.RebuildQuestSteps(s,anchor,leg,remotePickups)
     local loc=questContact(id,'accept',s,true,completionist)
     local distance=not completionist and loc and E.Distance(s.position,loc)
     local onLegMap=leg and loc and loc.mapID==legMap
-    local reachable=completionist or prepCandidates[id] or onLegMap or distance and distance<=3000
+    local onRing=loc and ringOffer(id,q)
+    local reachable=completionist or prepCandidates[id] or onLegMap or onRing or distance and distance<=3000
      or not distance and loc and loc.mapID==current
     if Q.seasonalQuests[id] and liveSeasonal(id)=='offer' then
      add(id,'accept',nil,loc and loc.mapID==current and loc or nil,'Accept '..q.title)
-    elseif loc and reachable and(completionist or remote or loc.mapID==current or loc.mapID==anchor or loc.mapID==legMap)then
+    elseif loc and reachable and(completionist or remote or onRing or loc.mapID==current or loc.mapID==anchor or loc.mapID==legMap)then
      add(id,'accept',nil,loc,'Accept '..q.title)
      if completionist then out[#out].completionistPickup=true end
     end
