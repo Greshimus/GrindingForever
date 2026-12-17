@@ -75,7 +75,7 @@ ns.FactionRewardData = {
       {item=253974,standing="Neutral",kind="recipe",soulbound=true,token={254432,15},vendors={253139,253140}}, -- Pattern: Silk Reagent Bag
       {item=254682,standing="Neutral",kind="recipe",soulbound=true,token={254432,15},vendors={253139,253140}}, -- Pattern: Stormcloth Gloves
       {item=269901,standing="Neutral",kind="recipe",soulbound=true,token={254432,60},vendors={253139,253140}}, -- Schematic: Centaur Banner Deployment Device
-      {item=269903,standing="Neutral",kind="recipe",soulbound=true,token={254432,60},vendors={253139,253140}}, -- Schematic: Hoof-Shaped Foot Pedal
+      {item=269903,standing="Neutral",kind="recipe",soulbound=true,token={254432,60},vendors={253139,253140},quests={1371}}, -- Schematic: Hoof-Shaped Foot Pedal
       {item=274491,standing="Neutral",kind="recipe",soulbound=true,token={254432,15},vendors={253139,253140}}, -- Pattern: Centaur Hoofwarmers
     }},
     [93] = {checked="2026-12-09",rewards={ -- Magram Clan Centaur
@@ -89,8 +89,8 @@ ns.FactionRewardData = {
       {item=253974,standing="Neutral",kind="recipe",soulbound=true,token={254432,60},vendors={253139}}, -- Pattern: Silk Reagent Bag
       {item=254682,standing="Neutral",kind="recipe",soulbound=true,token={254432,60},vendors={253139}}, -- Pattern: Stormcloth Gloves
       {item=269901,standing="Neutral",kind="recipe",soulbound=true,token={254432,15},vendors={253139}}, -- Schematic: Centaur Banner Deployment Device
-      {item=269903,standing="Neutral",kind="recipe",soulbound=true,token={254432,15},vendors={253139}}, -- Schematic: Hoof-Shaped Foot Pedal
-      {item=274491,standing="Neutral",kind="recipe",soulbound=true,token={254432,60},vendors={253139}}, -- Pattern: Centaur Hoofwarmers
+      {item=269903,standing="Neutral",kind="recipe",soulbound=true,token={254432,15},vendors={253139,253140},quests={1371}}, -- Schematic: Hoof-Shaped Foot Pedal
+      {item=274491,standing="Neutral",kind="recipe",soulbound=true,token={254432,60},vendors={253139,253140}}, -- Pattern: Centaur Hoofwarmers
     }},
     [169] = {checked="2026-12-09",rewards={}}, -- Steamwheedle Cartel: no rewards found
     [270] = {checked="2026-12-09",rewards={ -- Zandalar Tribe

@@ -103,21 +103,22 @@ ns.RepeatableData = {
     [92811] = {kind="reputation",side=0,level=60,minLevel=1,items={{254432,1}},turnIn={{npc=253139,name="Gorhak",map=1443,x=66.25,y=79.42}},rep={{92,-3750},{93,750}},upTo={[93]="Exalted"}}, -- Economic Warfare
     [92812] = {kind="reputation",side=2,level=60,minLevel=1,items={{254432,1}},turnIn={{npc=253140,name="Molkar",map=1443,x=35.68,y=92.23}},rep={{92,750},{93,-3750}},upTo={[92]="Exalted"}}, -- Economic Warfare
     [93459] = {kind="reputation",side=0,level=13,minLevel=8,items={{258771,5}},turnIn={{npc=254151,name="Vayn Moongaze",map=2521,x=63.81,y=35.95}},rep={{2758,200}},upTo={[2758]="Exalted"}}, -- More Al'Aketh Ears
-    [93862] = {kind="reputation",side=0,level=60,minLevel=1,items={{262917}},turnIn={{npc=256386,name="Dokimi",map=1413,x=50.13,y=29.37}},rep={{2587,50}},upTo={[2587]="Exalted"}}, -- Crate Return
+    [93862] = {kind="reputation",side=0,level=60,minLevel=1,items={{262917}},turnIn={{npc=256386,name="Dokimi",map=1413,x=50.13,y=29.37},{npc=256390,name="Marcy Baker",map=1433,x=9.71,y=70.86}},rep={{2586,50},{2587,50}},upTo={[2586]="Exalted",[2587]="Exalted"}}, -- Crate Return
     [95042] = {kind="reputation",side=2,level=25,minLevel=20,items={{6995,1}},turnIn={{npc=259649,name="Ulric Frostveil",map=1440,x=11.84,y=34.47}},classes=2,races=16,xp=2000,rep={{67,18.75},{68,75},{76,18.75},{81,18.75},{530,18.75}},upTo={[67]="Exalted",[68]="Exalted",[76]="Exalted",[81]="Exalted",[530]="Exalted"}}, -- Seeking the Kor Gem
+    [96246] = {kind="reputation",side=0,level=60,minLevel=55,items={{273050}},turnIn={{npc=235903,name="Ekkal",map=1447,x=42,y=38.88}},rep={{576,100}},upTo={[576]="Exalted"}}, -- Blackmaw Pouches
     [96602] = {kind="reputation",side=1,level=58,minLevel=48,items={{274964}},turnIn={{npc=252085,name="Archmage Celindra",map=1416,x=14.15,y=60.05}},rep={{2740,150}},upTo={[2740]="Exalted"}}, -- More Unstable Magic
     [97583] = {kind="experience",side=2,level=1,minLevel=1,items={{278265,1}},turnIn={{npc=269452,name="Excitable Slime",map=1458,x=57.23,y=64.81}},xp=10}, -- WRIGGLE.
     [98476] = {kind="reputation",side=2,level=58,minLevel=48,items={{274964}},turnIn={{npc=272633,name="Nuara Tremorhoof",map=1412,x=33.54,y=22.66}},rep={{2787,150}},upTo={[2787]="Exalted"}}, -- More Unstable Magic
   },
   goals = {
-    {id="timbermaw",factions={576},standing="Unfriendly",side=0,when="always",quests={8466,8467,8469}},
+    {id="timbermaw",factions={576},standing="Unfriendly",side=0,when="always",quests={8466,8467,8469,96246}},
     {id="centaur",factions={92,93},standing="Friendly",side=0,when="always",either=true,quests={92811,92812}},
     {id="booty-bay",factions={21},standing="Neutral",side=0,when="hostile",quests={7725,7726,9259,9266,9268}},
     {id="ratchet",factions={470},standing="Neutral",side=0,when="hostile",quests={7725,7726,9266,9267,9268}},
     {id="gadgetzan",factions={369},standing="Neutral",side=0,when="hostile",quests={1878,7725,7726,9266,9268}},
     {id="everlook",factions={577},standing="Neutral",side=0,when="hostile",quests={7725,7726,9266,9268}},
     {id="commerce-horde",factions={2587},standing="Honored",side=2,when="crafter",quests={93862}},
-    {id="commerce-alliance",factions={2586},standing="Honored",side=1,when="crafter",quests={}},
+    {id="commerce-alliance",factions={2586},standing="Honored",side=1,when="crafter",quests={93862}},
   },
   factions = {
     [21] = "Booty Bay",

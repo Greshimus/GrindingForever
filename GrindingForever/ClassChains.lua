@@ -12,7 +12,7 @@ ns.ClassChains = {
     {key="druid-5061",faction="Alliance",class="DRUID",ability="Aquatic Form",level=16,races={4,95},spells={1066},quests={26,29,272,5061},steps={1,2,3,4},finals={5061}},
     {key="druid-98397",faction="Alliance",class="DRUID",ability="Cat Form",level=20,races={4,95},spells={768},quests={98393,98341,98394,98396,98404,98731,98738,98397},steps={1,2,2,3,3,4,4,5},finals={98397}},
     {key="hunter-6085",faction="Alliance",class="HUNTER",ability="Tame Beast",level=10,races={3},spells={5149,883,2641,6991,982,1515},quests={6074,6075,6076,6064,6084,6085,6086},steps={1,1,1,2,3,4,5},finals={6085,6086}},
-    {key="hunter-6102",faction="Alliance",class="HUNTER",ability="Tame Beast",level=10,races={4,95},spells={5149,883,2641,6991,982,1515},quests={6071,6072,6073,6721,6722,6063,6101,6102,6103},steps={1,1,1,1,1,2,4,5,6},finals={6102,6103,94013}},
+    {key="hunter-6102",faction="Alliance",class="HUNTER",ability="Tame Beast",level=10,races={4},spells={5149,883,2641,6991,982,1515},quests={6071,6072,6073,6721,6722,6063,6101,6102,6103},steps={1,1,1,1,1,2,3,4,5},finals={6102,6103}},
     {key="paladin-1785",faction="Alliance",class="PALADIN",ability="Redemption",level=12,races={3},spells={7328},quests={2997,2999,3000,1646,1647,1648,1778,1779,1783,1784,1785},steps={1,1,1,2,3,4,5,6,7,8,9},finals={1785}},
     {key="paladin-1788",faction="Alliance",class="PALADIN",ability="Redemption",level=12,races={1},spells={7328},quests={2998,3681,1642,1643,1644,1780,1781,1786,1787,1788},steps={1,1,2,3,4,5,6,7,8,9},finals={1788}},
     {key="paladin-1652",faction="Alliance",class="PALADIN",ability="Sense Undead",level=20,races={1,3},spells={5502},quests={1649,1650,1651,1652},steps={1,2,3,4},finals={1652}},
