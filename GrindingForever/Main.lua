@@ -297,6 +297,8 @@ function E.Record() end
 function E.Snapshot()
  local _,race,raceId=call(UnitRace,'player');local _,class=call(UnitClass,'player')
  local s={faction=call(UnitFactionGroup,'player'),race=race,raceId=raceId,class=class,level=call(UnitLevel,'player'),position=E.PlanPosition(),skills={},professionRanks={},known={},quests={},completed={},auras={},talents={},reputations={},speed=call(GetUnitSpeed,'player'),money=call(GetMoney)}
+ -- A hunter's or warlock's pet: how far above them they can fight (live-audit 49).
+ if call(UnitExists,'pet') then s.petLevel=call(UnitLevel,'pet') end
  -- Read learned skills through the client's available API generation.
  local function learned(name,rank,cap,id)
   if public(name)and type(name)=='string'and num(rank,1,10000)then s.skills[name]={rank=rank,cap=num(cap,1,10000)or rank,id=id}end

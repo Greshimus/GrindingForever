@@ -189,39 +189,60 @@ end
 -- optional: whether the player's plan has its pickup now.
 local function levelOf(c, q) local f = c.fact(q) return f and tonumber(f.level or f.min_level) or 0 end
 
+-- How much harder a Grove's fight is than its enemies' top level (live-audit 49, the owner's P2 and P3): linked packs
+-- count one level higher, except for pet classes, tanks and healers (c.sturdy); single normal enemies one level lower
+-- for a hunter or warlock whose pet is within two levels (c.pet), so they reach +3.
+local function harder(c, pack, elite)
+    if pack and not c.sturdy then return 1 end
+    if c.pet and not pack and not elite then return -1 end
+    return 0
+end
+
+-- How far above the player a quest with work at a Grove may be: REACH, one more with a pet to tank (its enemies are
+-- still checked one by one: packs and elites stay out).
+local function upTo(c) return REACH + (c.pet and 1 or 0) end
+
 local function enemyAt(c, G, memo, q, g)
     local k = q .. ':' .. g
-    if memo[k] then return memo[k] end
+    if memo[k] then return memo[k], memo[k .. 'e'] end
     local spawns, sources, spots = c.spawns or NONE, c.sources or NONE, G.list[g].spots or {G.list[g].at}
     -- An enemy at the Grove: one spawn within 400 yd of any of its work spots.
+    local packs = (ns.ForeverEnemyLevels or NONE).pack or NONE
+    -- An enemy's level here, and how much harder it fights (packs, pets); nil when none stands near the Grove.
     local function level(npc)
         local l = A.EnemyLevel(npc, c.faction)
         if not l then return nil end
         for _, p in pairs(spawns['npc:' .. npc] or NONE) do
             if type(p) == 'table' then
                 for _, at in ipairs(spots) do
-                    if p.mapID == at.mapID and c.dist(p, at) <= SAME_GROVE then return l < 0 and max(-l, levelOf(c, q)) or l end
+                    if p.mapID == at.mapID and c.dist(p, at) <= SAME_GROVE then
+                        if l < 0 then return max(-l, levelOf(c, q)), -l end
+                        return l, nil, packs[npc] == true
+                    end
                 end
             end
         end
     end
-    local high
+    -- Per objective its easiest source (lowest level once packs and pets count); the Grove is as hard as the hardest.
+    local high, top, elite
     for _, o in ipairs((c.fact(q) or NONE).objectives or NONE) do
-        local best
-        if o.kind == 'kill' then best = level(o.target)
-        elseif o.kind == 'item' then
-            for _, v in ipairs(sources[o.target] or NONE) do
-                if v.kind == 'npc' then
-                    local l = level(v.id)
-                    if l and (not best or l < best) then best = l end
-                end
-            end
+        local best, bestTop, bestElite
+        local function take(npc)
+            local l, el, pack = level(npc)
+            local h = l and l + harder(c, pack, el)
+            if h and (not best or h < best) then best, bestTop, bestElite = h, l, el end
         end
-        if best then high = max(high or 0, best) end
+        if o.kind == 'kill' then take(o.target)
+        elseif o.kind == 'item' then
+            for _, v in ipairs(sources[o.target] or NONE) do if v.kind == 'npc' then take(v.id) end end
+        end
+        if best then high, top = max(high or best, best), max(top or bestTop, bestTop) end
+        -- An elite the quest needs here, at or above the player's level: group work, never solo (the owner's P3).
+        if bestElite and bestElite >= c.level then elite = true end
     end
-    if high and high > levelOf(c, q) + 6 then high = nil end   -- a level that can't be right (Echeyakee: 60)
-    memo[k] = high or levelOf(c, q)
-    return memo[k]
+    if top and top > levelOf(c, q) + 6 then high, elite = nil, nil end   -- a level that can't be right (Echeyakee: 60)
+    memo[k], memo[k .. 'e'] = high or levelOf(c, q), elite or false
+    return memo[k], memo[k .. 'e']
 end
 
 -- In the area: on the ring's own map or a Capital Hub's (c.maps; only c.map when none is given).
@@ -375,12 +396,20 @@ local function pool(c, G)
     pause()
     for _, e in pairs(P) do
         e.need, e.at = e.min, {}
+        -- A Grove where the quest needs an elite at or above the player's level is no solo work: left out while the
+        -- quest has another Grove, else the quest is group work (live-audit 49).
+        local solo, elite = false, {}
+        for g in pairs(e.groves) do
+            local _, el = enemyAt(c, G, memo, e.q, g)
+            if el then elite[#elite + 1] = g else solo = true end
+        end
+        if solo then for _, g in ipairs(elite) do e.groves[g] = nil end end
         for g in pairs(e.groves) do
             e.at[g] = max(e.min, enemyAt(c, G, memo, e.q, g) - REACH)
             e.need = max(e.need, e.at[g])
         end
         if not next(e.groves) then e.need = max(e.min, e.level - REACH) end
-        e.group = c.needsGroup(e.q)
+        e.group = c.needsGroup(e.q) or (elite[1] ~= nil and not solo)
     end
     for _, e in pairs(P) do
         e.chainNeed, e.before = e.min, {}
@@ -457,8 +486,9 @@ local function visits(c, G, P, wait)
         if c.pos and c.dist(c.pos, G.list[g].at) <= SAME_GROVE then
             local now, rest = {}, {}
             for _, e in ipairs(v.all) do
-                -- In reach: its enemies, and the quest itself, at most two levels above.
-                if not e.before[g] and e.at[g] <= c.level and e.level <= c.level + REACH then now[#now + 1] = e else rest[#rest + 1] = e end
+                -- In reach: its enemies at most two levels above (packs and pets counted), the quest itself at most
+                -- upTo(c) above.
+                if not e.before[g] and e.at[g] <= c.level and e.level <= c.level + upTo(c) then now[#now + 1] = e else rest[#rest + 1] = e end
             end
             if now[1] then v.tier, v.later = now, rest end
         end
@@ -601,9 +631,9 @@ function A.Plan(c, G, skip)
     local member, inTier = {}, {}
     for g in pairs(set) do
         for _, e in ipairs(V[g] and V[g].tier or NONE) do
-            -- Worked now only in reach: its enemies there, and the quest itself, at most two levels above (owner,
-            -- 2026-12-16). The rest of the tier is held and waits for a later visit.
-            if e.key[g] <= c.level + REACH and e.level <= c.level + REACH then
+            -- Worked now only in reach: its enemies there at most two levels above, packs and pets counted, the quest
+            -- itself at most upTo(c) (owner, 2026-12-16; live-audit 49). The rest of the tier waits for a later visit.
+            if e.key[g] <= c.level + REACH and e.level <= c.level + upTo(c) then
                 member[e.q], inTier[e.q .. ':' .. g] = true, true
                 for ch in pairs(e.chain) do member[ch] = true end
             end
@@ -629,7 +659,7 @@ function A.Plan(c, G, skip)
     local more = {}
     for q, e in pairs(P) do
         for _, h in ipairs(e.holds or NONE) do
-            if P[h] and (member[q] or member[h]) and P[q].level <= c.level + REACH and P[h].level <= c.level + REACH then
+            if P[h] and (member[q] or member[h]) and P[q].level <= c.level + upTo(c) and P[h].level <= c.level + upTo(c) then
                 for _, x in ipairs({q, h}) do
                     if not member[x] then
                         member[x] = true
@@ -644,7 +674,7 @@ function A.Plan(c, G, skip)
     end
     for g in pairs(more) do
         for _, e in ipairs(V[g] and V[g].tier or NONE) do
-            if e.key[g] <= c.level + REACH and e.level <= c.level + REACH then
+            if e.key[g] <= c.level + REACH and e.level <= c.level + upTo(c) then
                 member[e.q], inTier[e.q .. ':' .. g] = true, true
                 for ch in pairs(e.chain) do member[ch] = true end
             end

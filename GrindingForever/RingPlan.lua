@@ -856,6 +856,14 @@ local function areaOf(map, steps, s, start, extras)
         level = tonumber(s.level) or 1, faction = s.faction, pos = start, done = s.completed or NONE, held = {}}
     c.insideOnly = function(q) return insideOnly(q, where) end
     c.needsGroup = needsGroup
+    -- How the character fights (live-audit 49): a hunter or warlock whose pet is within two levels reaches single
+    -- normal enemies three levels up; pet classes, tanks and healers take linked packs at their own level.
+    local class = tostring(s.class or ''):upper()
+    local petClass = class == 'HUNTER' or class == 'WARLOCK'
+    c.pet = petClass and tonumber(s.petLevel) ~= nil and tonumber(s.petLevel) >= c.level - 2
+    local V, role = ns.QuestValue, nil
+    if V and V.Role then local ok, r = pcall(V.Role, s); role = ok and r or nil end
+    c.sturdy = petClass or role == 'tank' or role == 'spelltank' or role == 'healer'
     -- The area: the ring's own map and its Capital Hubs' (Need for a Cure, worked in Orgrimmar on the Durotar ring:
     -- live-audit 53), so a Grove there is visited once with its work.
     c.maps = {[map] = true}

@@ -679,6 +679,8 @@ local function compare(id, ctx)
     return d
 end
 function V.Compare(id, s) return compare(id, context(s)) end
+-- The character's role ('tank', 'healer', 'caster', ...), for how hard a fight is (live-audit 49).
+function V.Role(s) return context(s).role end
 
 -- The character's other spec as a gear context: its weights and the gear GF saw worn in it (nil while GF has not
 -- seen it: then current gear). nil without a second spec, or when both specs value the same stats.
