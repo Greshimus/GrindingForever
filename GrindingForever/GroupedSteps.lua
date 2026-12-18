@@ -936,8 +936,9 @@ local function gatheringCard(rows, state)
   end
  end
  if not at then return rows end
+ -- tripCard: the step list shows Done on it, and Main.lua's P.Done takes it; GatheringTrips.lua ends the trip (live-audit 26).
  local parent = {id='quest-route:gathering:'..trip.key, kind='objective', category='Gathering', questStep=true, title=trip.title,
-  areaTask=false, routeGroup={sections={{kind='field', name=trip.heading, note=trip.progress, actions=actions}}}}
+  tripCard='gathering', areaTask=false, routeGroup={sections={{kind='field', name=trip.heading, note=trip.progress, actions=actions}}}}
  applyActive(parent, actions[1])
  table.insert(out, at, parent)
  return out
@@ -962,8 +963,9 @@ local function professionCard(rows, state)
   end
  end
  if not at then return rows end
+ -- tripCard: Done on it ends the trip (ProfessionTrips.lua; live-audit 26).
  local parent = {id='quest-route:proftrip:'..trip.key, kind='objective', category='Crafting', questStep=true, title=trip.title,
-  areaTask=false, routeGroup={sections={{kind='field', name=trip.heading, note=trip.progress, actions=actions}}}}
+  tripCard='profession', areaTask=false, routeGroup={sections={{kind='field', name=trip.heading, note=trip.progress, actions=actions}}}}
  applyActive(parent, actions[1])
  table.insert(out, at, parent)
  return out

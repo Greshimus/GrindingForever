@@ -714,11 +714,17 @@ end
 -- rows start clean. Returns the steps marked done, and whether any was skipped.
 -- The step list shows the trip as one card (GroupedSteps.lua's quest-route:gathering:<key>), and Skip there defers the
 -- card's own id: in E.db.deferred, or in Completionist E.CompletionistQuestDeferred (the card is a quest step). That is
--- a skip of the trip too (live-audit 24: the owner's Skip did nothing).
+-- a skip of the trip too (live-audit 24: the owner's Skip did nothing). Done on the card (P.Done saves the card's id in
+-- E.db.manual, live-audit 26) ends the trip the same way: done.card.
 local CARD_ID = 'quest-route:gathering:'
 local function marks()
     local db, now = E.db, E.Time and E.Time() or 0
     local done, skip = {}, false
+    if type(db.manual) == 'table' then
+        local ids = {}
+        for id in pairs(db.manual) do if type(id) == 'string' and id:sub(1, #CARD_ID) == CARD_ID then ids[#ids + 1] = id end end
+        for _, id in ipairs(ids) do done.card, db.manual[id] = true, nil end
+    end
     for _, step in ipairs(STEPS) do
         local id = ID .. step
         if type(db.manual) == 'table' and db.manual[id] then done[step], db.manual[id] = true, nil end
@@ -874,7 +880,9 @@ function G.Update(s)
     if type(trip) == 'table' then
         local rank = trip.kind and rankOf(s, trip.kind)
         local done, skip = marks()
-        if skip then
+        -- Done on the card ends the trip as if its rows were done, and like Skip it is not offered again on this ring
+        -- (the bags are still short, so the next Hub would start it straight again).
+        if skip or done.card then
             db.gatheringSkip = db.gatheringSkip or {}
             if trip.kind then db.gatheringSkip[trip.kind] = {map = trip.map, urgent = trip.urgent} end
             if trip.supplies then db.gatheringSkip.supplies = {map = trip.map, recipes = trip.recipes or {}} end

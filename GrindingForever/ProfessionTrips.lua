@@ -340,7 +340,9 @@ function PT.Update(s)
     local trip = d.professionTrip
     if type(trip) == 'table' then
         local done, skipNow = marks(trip)
-        if skipNow then skip(trip.key, s) finish(trip) return end
+        -- Done on the trip's card (Main.lua's P.Done saves the card's id, live-audit 26) ends it like Skip: not offered
+        -- again until the next zone's Hub.
+        if skipNow or done['quest-route:proftrip:' .. trip.key] then skip(trip.key, s) finish(trip) return end
         local _, cap = skillOf(l, trip.profession)
         if done[trip.trainID] or cap and cap >= trip.newCap then trip.trained = true end
         -- Trained on a trip that went there anyway (merged), or back at a Hub of the ring left: over.
