@@ -658,6 +658,44 @@ local function walledOnly(c, P)
     end
     return true
 end
+-- Is spot p in Grove g's reach?
+local function inGrove(c, G, g, p)
+    local at = G.list[g].at
+    return p.mapID == at.mapID and c.dist(p, at) <= SAME_GROVE
+end
+-- Is one of the quests in chain handed in within Grove g's reach?
+local function handedInBy(c, G, g, chain)
+    for ch in pairs(chain) do
+        for _, p in ipairs(c.where[ch].turnin) do
+            if inGrove(c, G, g, p) then return true end
+        end
+    end
+    return false
+end
+-- The Groves a level-up's new loop keeps even if the old loop passed them: those with work a return would be allowed
+-- for (hard rule 1), so leaving them for the next loop would pull the player back from farther off (live-audit 47,
+-- Zephras Isle: the Alliance walk went on to Shen'dar and came back to Thendal at level 6). Two kinds of work count:
+--   - a quest held, not ready, that was in reach at the old loop's level (c.passedLevel): Reading the Ley Lines, whose
+--     leyline the old loop passed without visiting;
+--   - a follow-up not held yet, in reach now, whose quests before it are all held or on offer and one of them is handed
+--     in within that Grove's reach: Aggressive Encroachment and Foul Matriarch, opened by Aetheen of the Gales at
+--     Rorian's camp.
+-- What the new level alone brings in reach there stays the next loop's (area-loop part 6).
+local function returnable(c, G, P)
+    local keep = {}
+    for _, e in pairs(P) do
+        if e.held and not e.ready and e.need <= (c.passedLevel or -1) then
+            for g in pairs(e.groves) do keep[g] = true end
+        elseif not e.held and next(e.chain) and e.level <= c.level + upTo(c) then
+            local open = true
+            for ch in pairs(e.chain) do open = open and P[ch] ~= nil and (P[ch].held or P[ch].offered) end
+            for g in pairs(open and e.groves or NONE) do
+                if handedInBy(c, G, g, e.chain) then keep[g] = true end
+            end
+        end
+    end
+    return keep
+end
 -- The loop's quests now, as A.Order takes them, and the Groves chosen. nil when the ring has nothing to work.
 -- `passed`: Groves the loop has left, not gone back to now; inside a walled-off starting area they are (nothing there
 -- is left behind).
@@ -668,29 +706,8 @@ function A.Plan(c, G, skip, passed)
     if not walled and passed and next(passed) then
         local both = {}
         for g in pairs(skip) do both[g] = true end
-        -- Not a passed Grove within a Grove's reach of the player that still has work a return is allowed for (hard rule
-        -- 1), left for the next loop it would pull the player back from farther off (live-audit 47, Zephras Isle: the
-        -- Alliance walk went on to Shen'dar and came back to Thendal at level 6):
-        --   - work held since before the level was gained (Reading the Ley Lines: the leyline was passed, not visited);
-        --   - a follow-up whose quest before it is taken or handed in on this loop, handed in by that Grove (Aggressive
-        --     Encroachment and Foul Matriarch, opened by Aetheen of the Gales at Rorian's camp).
-        -- What the new level alone brings in reach there stays the next loop's.
-        local keep = {}
-        for _, e in pairs(P) do
-            if e.held and not e.ready and e.need <= (c.passedLevel or -1) then
-                for g in pairs(e.groves) do keep[g] = true end
-            elseif not e.held and next(e.chain) and e.level <= c.level + upTo(c) then
-                local open = true
-                for ch in pairs(e.chain) do open = open and P[ch] ~= nil and (P[ch].held or P[ch].offered) end
-                for g in pairs(open and e.groves or NONE) do
-                    local by = false
-                    for ch in pairs(e.chain) do
-                        for _, p in ipairs(c.where[ch].turnin) do by = by or p.mapID == G.list[g].at.mapID and c.dist(p, G.list[g].at) <= SAME_GROVE end
-                    end
-                    if by then keep[g] = true end
-                end
-            end
-        end
+        -- A passed Grove stays out unless it has returnable work and the player is still within its reach.
+        local keep = returnable(c, G, P)
         for g in pairs(passed) do
             if not (keep[g] and c.pos and c.dist(c.pos, G.list[g].at) <= SAME_GROVE) then both[g] = true end
         end
