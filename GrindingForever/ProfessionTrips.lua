@@ -536,13 +536,15 @@ function PT.Insert(out, plan, s, at)
         for i, row in ipairs(out) do
             if type(row) == 'table' and type(row.id) == 'string' and row.id:find('^gf%-plan:gathering:') and not pos then pos = i end
         end
-        if not pos and first then
+        -- A Gathering trip now waits behind the ring's quests (live-audit 27), so the ring's own rows can come first:
+        -- before whichever of the two leads.
+        if first then
             local ring
             for _, b in ipairs(plan.blocks) do if b.ringHub then ring = b break end end
             if ring then
                 local mine = {}
                 for _, st in ipairs(ring.route or NONE) do mine[st.row] = true end
-                for i, row in ipairs(out) do if mine[row] then pos = i break end end
+                for i, row in ipairs(out) do if mine[row] then pos = math.min(pos or i, i) break end end
             end
         end
         if not pos then

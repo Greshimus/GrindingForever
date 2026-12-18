@@ -52,6 +52,9 @@ local SKILL_LINE = {Herbalism = 182, Mining = 186}
 -- mounted: from NW Arathi by Thoradin's Wall over into Hillsbrad); beyond what the player tracks, a trip asks for about
 -- SESSION_SECONDS of farming on its route.
 local RIDE_YARDS, SESSION_SECONDS = 1400, 1800
+-- A wanted item a tenth or less of what is missing is a small part (MINOR_SHARE); it joins a route only at
+-- MINOR_PER_LAP or more a lap (live-audit 27).
+local MINOR_SHARE, MINOR_PER_LAP = 10, 1
 G.RIDE_YARDS, G.SESSION_SECONDS = RIDE_YARDS, SESSION_SECONDS
 local RANK_NAME = {[150] = 'Journeyman', [225] = 'Expert', [300] = 'Artisan'}
 -- The trainers who teach Artisan (300): the Superior Herbalists and Pikkle in Gadgetzan. Junior and Apprentice trainers
@@ -228,9 +231,11 @@ local function better(a, b)
 end
 
 -- ---------------------------------------------------------------- supplies (ticket 14)
+-- What the bags and the bank hold (live-audit 27, owner 2026-12-16: bank items count). GetItemCount's second argument
+-- adds the bank, as Main.lua's own owned-count does on Forever.
 local function count(id)
     local f = C_Item and C_Item.GetItemCount or GetItemCount
-    local ok, n = pcall(f, id)
+    local ok, n = pcall(f, id, true)
     return ok and tonumber(n) or 0
 end
 local function cardsData()
@@ -330,8 +335,19 @@ local function wantedList(tracked, path, calling)
         end
     end
     sort(list, function(a, b) return a.item < b.item end)
+    -- A small part of the need (a tenth of what is missing or less, beside other items) never picks the route: it calls
+    -- no trip and joins one only where it drops well (live-audit 27, owner 2026-12-16: 2 Mageweave Cloth beside 33 Silk
+    -- Cloth pulled a whole trip to Mannoroc Coven).
+    if list[2] then
+        local total = 0
+        for _, w in ipairs(list) do total = total + w.missing end
+        for _, w in ipairs(list) do
+            if w.missing * MINOR_SHARE <= total then w.minor, w.short = true, false end
+        end
+    end
     return list
 end
+G.Wanted = wantedList
 -- The skinning skill a route's mobs need (Classic: 1 to level 10, then (level - 10) * 10 to 20, then level * 5).
 local function skinSkill(level)
     if level <= 10 then return 1 end
@@ -469,37 +485,39 @@ local function choosePath(s, profession, r, S, L)
     end
     return best
 end
--- Every reagent the path's crafts from `rank` to `goal` use (vendor supplies left out): {item = amount}.
+-- Every reagent the path's crafts from `rank` to `goal` use (vendor supplies left out): {item = amount}, and the first
+-- path recipe using each ({item = spellID}, the "why" line's recipe, live-audit 27).
 local walkMemo, walkMemoSize = {}, 0
 local function walkPath(s, profession, rank, goal, S, L)
     local sig = {profession, rank, goal}
     for kind in pairs(GATHERING_SKILL) do sig[#sig + 1] = kind .. (rankOf(s, kind) and 1 or 0) end
     sort(sig, function(a, b) return tostring(a) < tostring(b) end)
     local key = table.concat(sig, ':')
-    if walkMemo[key] then return walkMemo[key] end
-    local totals, r, n, picks = {}, rank, 0, {}
+    if walkMemo[key] then return walkMemo[key][1], walkMemo[key][2] end
+    local totals, firsts, r, n, picks = {}, {}, rank, 0, {}
     while r < goal and n < MAX_WALK do
         local whole = floor(r)
         local pick = picks[whole]
         if pick == nil then pick = choosePath(s, profession, whole, S, L) or false; picks[whole] = pick end
         if not pick then break end
         for item, q in pairs(pick.reagents) do
-            if not S.SUPPLY[item] then totals[item] = (totals[item] or 0) + q end
+            if not S.SUPPLY[item] then totals[item], firsts[item] = (totals[item] or 0) + q, firsts[item] or pick.id end
         end
         r, n = r + pick.c * pick.ups, n + 1
     end
     walkMemoSize = walkMemoSize + 1
     if walkMemoSize > 32 then walkMemo, walkMemoSize = {}, 1 end
-    walkMemo[key] = totals
-    return totals
+    walkMemo[key] = {totals, firsts}
+    return totals, firsts
 end
 -- What the professions behind pace call the trip for, {item = amount}, and the notes for reagents no route serves:
--- {{profession, behind, items = {item, ...}, why = {item = 'route' | gathering profession}}, ...}.
+-- {{profession, behind, items = {item, ...}, why = {item = 'route' | gathering profession}}, ...}; and why each item is
+-- asked for: {item = {{profession, rank, pace, recipe = the first path recipe using it}, ...}} (live-audit 27).
 function G.BehindNeeds(s)
     local S, L = ns.CraftingSession, ns.ProfessionLevelingData
-    local needs, notes = {}, {}
+    local needs, notes, reasons = {}, {}, {}
     if not (type(s) == 'table' and S and S.Reagents and S.SUPPLY and L and L.Crafts and P.BehindProfessions) then
-        return needs, notes
+        return needs, notes, reasons
     end
     local level = tonumber(s.level) or 1
     local behind = P.BehindProfessions(s.skills, level)
@@ -510,26 +528,31 @@ function G.BehindNeeds(s)
         local rank, cap = rankOf(s, name)
         local pace = rank and P.ProfessionPace(name, level)
         if pace then
-            local totals = walkPath(s, name, rank, min(pace, levelCap(level, cap)), S, L)
+            local totals, firsts = walkPath(s, name, rank, min(pace, levelCap(level, cap)), S, L)
             -- An intermediate in the bags (a bolt) is used first; the rest is made from its reagents.
-            local wants = {}
+            local wants, recipeOf = {}, {}
             for item, q in pairs(totals) do
                 local m = not routed(item) and makerOf(item)
                 local inputs = m and S.Reagents(m)
                 if inputs and next(inputs) then
                     local short = q - count(item)
                     for input, q2 in pairs(short > 0 and inputs or NONE) do
-                        if not S.SUPPLY[input] then wants[input] = (wants[input] or 0) + short * q2 end
+                        if not S.SUPPLY[input] then
+                            wants[input], recipeOf[input] = (wants[input] or 0) + short * q2, recipeOf[input] or firsts[item]
+                        end
                     end
                 else
-                    wants[item] = (wants[item] or 0) + q
+                    wants[item], recipeOf[item] = (wants[item] or 0) + q, recipeOf[item] or firsts[item]
                 end
             end
             local items, why = {}, {}
             for item, q in pairs(wants) do
                 q = ceil(q - 1e-6)
                 local stop = unserved(s, item)
-                if not stop then needs[item] = (needs[item] or 0) + q
+                if not stop then
+                    needs[item] = (needs[item] or 0) + q
+                    reasons[item] = reasons[item] or {}
+                    reasons[item][#reasons[item] + 1] = {profession = name, rank = rank, pace = pace, recipe = recipeOf[item]}
                 elseif count(item) < q then items[#items + 1] = item; why[item] = stop end
             end
             if items[1] then
@@ -538,7 +561,7 @@ function G.BehindNeeds(s)
             end
         end
     end
-    return needs, notes
+    return needs, notes, reasons
 end
 -- Seconds to collect what one route gives of the wanted items, and what it covers: seconds, short items, items the
 -- player tracks, other items, the items with the amount this trip asks of each, and those amounts in all. The trip asks
@@ -548,11 +571,11 @@ local function supplyTime(route, wanted, s)
     local items, extra, tracked, mine, covered = {}, 0, 0, 0, 0
     for _, w in ipairs(wanted) do
         local y = route.yields[w.item]
-        if y and y[1] > 0 and y[2] >= SUPPLY_SPAWNS and collects(s, route, w.item) then
+        if y and y[1] > 0 and y[2] >= SUPPLY_SPAWNS and collects(s, route, w.item) and not (w.minor and y[1] < MINOR_PER_LAP) then
             items[#items + 1] = w
             extra = extra + (y[3] or 0)
             if w.short then tracked = tracked + 1 else covered = covered + 1 end
-            if (w.tracked or 0) > (w.have or 0) then mine = mine + 1 end
+            if not w.minor and (w.tracked or 0) > (w.have or 0) then mine = mine + 1 end
         end
     end
     if not items[1] then return nil end
@@ -798,13 +821,32 @@ end
 
 -- The trip's supplies now: each {item, target}, with the tracked part following the recipes still tracked (untracking
 -- takes a recipe's items off; nothing is ever added to a trip under way).
-local function supplyTargets(trip)
+-- A behind-pace part comes off once none of the professions that wanted it is behind any more, and a riding-along part
+-- once nothing else is asked for (live-audit 27: the reason gone, its items go). A trip saved before carries neither
+-- mark and keeps its parts.
+local function stillBehind(profs, s)
+    s = type(s) == 'table' and s or E.state
+    local now = type(s) == 'table' and P.BehindProfessions and P.BehindProfessions(s.skills, tonumber(s.level) or 1) or NONE
+    for _, r in ipairs(profs) do if now[r.profession] then return true end end
+    return false
+end
+local function supplyTargets(trip, s)
     local list = {}
     if not trip.supplies then return list end
     local now = G.Tracked(snapshot(), trip.recipes or NONE)
+    local rides, other = {}, trip.kind ~= nil
     for _, sp in ipairs(trip.supplies) do
-        local target = (sp.path or 0) + min(sp.tracked or 0, now[sp.item] or 0)
-        if target > 0 then list[#list + 1] = {item = sp.item, target = target} end
+        local path = sp.path or 0
+        if sp.behind and not stillBehind(sp.behind, s) then path = 0 end
+        local tracked = min(sp.tracked or 0, now[sp.item] or 0)
+        local target = path + tracked
+        if target > 0 then
+            list[#list + 1] = {item = sp.item, target = target}
+            if sp.ride and tracked == 0 then rides[#rides + 1] = #list else other = true end
+        end
+    end
+    if not other then
+        for k = #rides, 1, -1 do table.remove(list, rides[k]) end
     end
     return list
 end
@@ -893,7 +935,7 @@ function G.Update(s)
         if done.train then trip.trained = true end
         if done.go then trip.arrived = true end
         if done.gather then trip.gathered = true end
-        local supplies = supplyTargets(trip)
+        local supplies = supplyTargets(trip, s)
         local reached = trip.gathered or (not trip.kind or rank and rank >= trip.goal) and suppliesIn(supplies)
         if trip.kind and not rank or done.back or reached and R.HubAt(s.position) then finish() return end
         if not trip.arrived and (yards(s.position, trip.start) or huge) <= ARRIVE_YARDS then trip.arrived = true end
@@ -914,7 +956,7 @@ function G.Update(s)
     local short = false
     for id, n in pairs(tracked) do if count(id) < n then short = true end end
     pause()
-    local behind = G.BehindNeeds(s)
+    local behind, _, behindWhy = G.BehindNeeds(s)
     pause()
     for id, n in pairs(behind) do if count(id) < n then short = true end end
     local supplySkip = db.gatheringSkip and db.gatheringSkip.supplies
@@ -945,11 +987,20 @@ function G.Update(s)
     marks()
     local supplies = {}
     for _, w in ipairs(route.items or NONE) do
-        supplies[#supplies + 1] = {item = w.item, tracked = w.tracked, path = w.path}
+        -- Why each is asked for (live-audit 27): the professions behind pace that want it (their part comes off once
+        -- none is behind), or the path's next crafts only riding along (`ride`: kept only beside another reason).
+        local why = (w.path or 0) > 0 and behindWhy[w.item] or nil
+        local profs
+        for _, r in ipairs(why or NONE) do
+            profs = profs or {}
+            profs[#profs + 1] = {profession = r.profession, rank = r.rank, pace = r.pace, recipe = r.recipe}
+        end
+        supplies[#supplies + 1] = {item = w.item, tracked = w.tracked, path = w.path, behind = profs,
+            ride = (w.path or 0) > 0 and not profs or nil}
     end
     trip = {kind = need and need.kind, goal = need and min(route.reach, need.goal), map = here, urgent = need and need.urgent,
         zone = route.zone, route = route.route, routeKind = route.kind, name = route.name, named = true,
-        start = route.start, back = back,
+        start = route.start, back = back, next = need and not need.urgent or nil,
         supplies = supplies[1] and supplies or nil, recipes = supplies[1] and recipes or nil}
     db.gatheringTrip = trip
     G.trip = trip
@@ -966,10 +1017,79 @@ local function progressOf(trip, s)
         local rank = rankOf(s, trip.kind) or 0
         parts[1] = format('%s %d/%d', trip.kind, min(rank, trip.goal), trip.goal)
     end
-    for _, sp in ipairs(supplyTargets(trip)) do
+    local items = false
+    for _, sp in ipairs(supplyTargets(trip, s)) do
         parts[#parts + 1] = format('%s %d/%d', G.ItemName(sp.item), min(count(sp.item), sp.target), sp.target)
+        items = true
     end
-    return table.concat(parts, ' · ')
+    -- The counts are the bags and the bank, and the line says so (live-audit 27).
+    return table.concat(parts, ' · ') .. (items and ' (bags and bank)' or '')
+end
+-- Why the trip is under way, one short part per reason (live-audit 27; owner, 2026-12-14: "could that be made more
+-- clear?"): "Herbalism 72, needs 100 for the next zone's herbs", "For First Aid (190, pace 215): Heavy Silk Bandage
+-- needs Silk Cloth", "For Mithril Coif (tracked): Mageweave Cloth". A reason gone (the profession back on pace, the
+-- recipe untracked) leaves the line with its items. Nil when the trip carries no reason (one saved before).
+local NOUN = {Herbalism = 'herbs', Mining = 'ore'}
+function G.WhyLine(trip, s)
+    s = type(s) == 'table' and s or E.state
+    local parts = {}
+    if trip.kind then
+        local rank = rankOf(s, trip.kind) or 0
+        parts[1] = format('%s %d, needs %d for %s %s', trip.kind, rank, trip.goal,
+            trip.next and 'the next zone\'s' or 'this zone\'s', NOUN[trip.kind] or 'nodes')
+    end
+    local S = ns.CraftingSession
+    local function recipeName(id) return id and S and S.RecipeName and S.RecipeName(id) or nil end
+    local targets = {}
+    for _, sp in ipairs(supplyTargets(trip, s)) do targets[sp.item] = true end
+    -- Behind pace: one part per profession, its recipes in the trip's own order.
+    local level = tonumber(s.level) or 1
+    local byProf, order = {}, {}
+    for _, sp in ipairs(trip.supplies or NONE) do
+        if targets[sp.item] and sp.behind and stillBehind(sp.behind, s) then
+            for _, r in ipairs(sp.behind) do
+                local b = byProf[r.profession]
+                if not b then b = {r = r, recipes = {}, items = {}}; byProf[r.profession], order[#order + 1] = b, r.profession end
+                local key = tostring(r.recipe)
+                if not b.items[key] then b.items[key], b.recipes[#b.recipes + 1] = {}, r.recipe or false end
+                local list = b.items[key]
+                list[#list + 1] = G.ItemName(sp.item)
+            end
+        end
+    end
+    for _, name in ipairs(order) do
+        local b = byProf[name]
+        local rank = rankOf(s, name) or b.r.rank
+        local pace = P.ProfessionPace and P.ProfessionPace(name, level) or b.r.pace
+        local wants = {}
+        for _, id in ipairs(b.recipes) do
+            local items, recipe = table.concat(b.items[tostring(id or nil)], ', '), id and recipeName(id)
+            wants[#wants + 1] = recipe and format('%s needs %s', recipe, items) or items
+        end
+        parts[#parts + 1] = format('For %s (%d, pace %d): %s', name, rank, pace, table.concat(wants, ', '))
+    end
+    -- Tracked recipes still tracked: their reagents on the trip.
+    local snap = snapshot()
+    local _, still = G.Tracked(snap, trip.recipes or NONE)
+    local ids = {}
+    for id in pairs(still) do ids[#ids + 1] = id end
+    sort(ids)
+    for _, id in ipairs(ids) do
+        local items, own = {}, nil
+        for _, r in ipairs(snap and snap.recipes or NONE) do
+            if r.id == id and type(r.name) == 'string' then own = r.name end
+            if r.id == id and type(r.reagents) == 'table' then
+                for _, sp in ipairs(trip.supplies or NONE) do
+                    if targets[sp.item] and (sp.tracked or 0) > 0 and r.reagents[sp.item] then items[#items + 1] = G.ItemName(sp.item) end
+                end
+            end
+        end
+        if items[1] then
+            local name = own or snap and snap.recipeNames and snap.recipeNames[id] or recipeName(id) or ('Recipe ' .. id)
+            parts[#parts + 1] = format('For %s (tracked): %s', name, table.concat(items, ', '))
+        end
+    end
+    return parts[1] and table.concat(parts, '; ') or nil
 end
 -- "until Herbalism 100 · Bruiseweed 20"
 local function untilOf(trip, list)
@@ -988,7 +1108,7 @@ function G.Rows(s)
         rank, cap = rankOf(s, trip.kind)
         if not rank then return {} end
     end
-    local list = supplyTargets(trip)
+    local list = supplyTargets(trip, s)
     local out = {}
     local function add(step, title, detail, body, dest)
         out[#out + 1] = {id = ID .. step, kind = 'information', category = 'Gathering', title = title, detail = detail,
@@ -1053,8 +1173,9 @@ function G.NoteRows(s)
     return rows
 end
 
--- QuestPlan's P.Apply, once the plan is in `out`: the trip's rows go just before the ring's own (after a bag trip, a
--- dungeon trip, a Class trip or a Holiday that comes first), or after the must-do steps when the ring has none listed.
+-- QuestPlan's P.Apply, once the plan is in `out`: the trip's rows go after the ring's own (live-audit 27, owner's answer
+-- (b) of 2026-12-16: the ring's quests come first, and a quest picked up mid-trip goes ahead too; the trip runs once no
+-- quest of the ring is ready to do or hand in), or after the must-do steps when the ring has none listed.
 function G.Insert(out, plan, s, at)
     -- The trip's rows from an earlier pass leave first: the list can come back through here, and the owner saw every
     -- row twice (2026-12-07).
@@ -1072,9 +1193,14 @@ function G.Insert(out, plan, s, at)
     for _, b in ipairs(plan and plan.blocks or NONE) do if b.ringHub then ring = b break end end
     local pos
     if ring then
+        -- Every round of this ring in the plan, not only the one under way.
         local mine = {}
-        for _, st in ipairs(ring.route or NONE) do if st.row then mine[st.row] = true end end
-        for i, row in ipairs(out) do if type(row) == 'table' and mine[row] then pos = i break end end
+        for _, b in ipairs(plan.blocks) do
+            if b.ringHub and b.mapID == ring.mapID then
+                for _, st in ipairs(b.route or NONE) do if st.row then mine[st.row] = true end end
+            end
+        end
+        for i, row in ipairs(out) do if type(row) == 'table' and mine[row] then pos = i + 1 end end
     end
     if not pos then
         -- No ring rows: after every step of the trips that come first.
@@ -1092,6 +1218,45 @@ end
 function G.Card(s)
     local trip = G.trip
     if not trip then return nil end
+    s = s or E.state
+    -- The why line under the heading, then the counts (live-audit 27).
+    local why, counts = G.WhyLine(trip, s), progressOf(trip, s)
     return {key = format('%s:%d:%d', trip.kind or 'supplies', trip.zone, trip.route), title = 'Gathering trip',
-        heading = 'Gathering trip · ' .. trip.name, progress = progressOf(trip, s or E.state)}
+        heading = 'Gathering trip · ' .. trip.name, why = why,
+        progress = why and (counts ~= '' and why .. '\n' .. counts or why) or counts}
+end
+
+-- The trip's own time left, in seconds (live-audit 27): its farming (a skill trip's to its goal, and its supplies'),
+-- the ride out while not there yet, and the ride back to the Hub.
+function G.TripTime(trip, s)
+    s = type(s) == 'table' and s or E.state
+    if type(trip) ~= 'table' or type(s) ~= 'table' then return nil end
+    local farm = G.TripSeconds(trip) or 0
+    if trip.kind then
+        local route, rank = tripRoute(trip), rankOf(s, trip.kind)
+        local secs = route and rank and rank < trip.goal and simulate(route, skillsOf(trip.kind), rank, trip.goal)
+        if secs then farm = max(farm, secs) end
+    end
+    local speed, faction = P.RunSpeed and P.RunSpeed(s), s.faction
+    local function ride(a, b)
+        if not (type(a) == 'table' and type(b) == 'table') then return 0 end
+        return P.TravelSeconds and P.TravelSeconds(a, b, speed, faction) or (yards(a, b) or 0) / max(speed or 7, 1)
+    end
+    local out = trip.arrived and 0 or ride(s.position, trip.start)
+    return farm + out + ride(trip.start, trip.back)
+end
+-- The Now line while the trip leads the list (QuestPlan's P.TripGroups): "Now: Gathering trip · <route> · about N
+-- min", the trip's own time, not the ring block's (live-audit 27).
+local CARD = 'quest-route:gathering:'
+local tripGroups = P.TripGroups
+if tripGroups then
+    function P.TripGroups(visible, view)
+        local groups, trips = tripGroups(visible, view)
+        local trip, first = G.trip, type(visible) == 'table' and visible[1]
+        local id = type(first) == 'table' and type(first.id) == 'string' and first.id or ''
+        if not (groups and trips and trip and (id:sub(1, #ID) == ID or id:sub(1, #CARD) == CARD)) then return groups, trips end
+        local secs = G.TripTime(trip, E.state) or 0
+        local now = format('Now: Gathering trip · %s · about %d min', trip.name, max(1, floor(secs / 60 + 0.5)))
+        return groups, {gen = trips.gen, now, trips[2], trips[3]}
+    end
 end
