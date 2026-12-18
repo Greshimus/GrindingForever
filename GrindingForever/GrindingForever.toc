@@ -126,4 +126,5 @@ QuestMap.lua
 FishingMap.lua
 StatFish.lua
 Options.lua
+FrameSlot.lua
 PlanSlices.lua

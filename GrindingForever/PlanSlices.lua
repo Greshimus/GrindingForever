@@ -52,10 +52,11 @@ function S.Inside()
 end
 
 -- Where the build may stop for this frame.
-function S.Pause()
+-- `always`: stop here whatever is left of the frame's budget.
+function S.Pause(always)
     if not sliceStart or running() ~= current then return end
     if S.Audit then S.Audit() end
-    if clock() - sliceStart >= S.SLICE_MS then yield() end
+    if always or clock() - sliceStart >= S.SLICE_MS then yield() end
 end
 
 -- pcall, through which S.Pause passes: inside a sliced build `f` runs in a coroutine of its own and each pause inside it
@@ -94,7 +95,8 @@ end
 local function body(j)
     local P = ns.ProfessionGuide
     P.Refresh()
-    S.Pause()   -- the redraw gets a frame of its own when the plan has spent this one (live-audit 39)
+    -- The redraw (about 17 ms in the game) always gets a frame of its own (live-audit 39, 65).
+    S.Pause(true)
     for _, after in ipairs(j.afters) do after() end
 end
 
@@ -127,6 +129,15 @@ local function run(j, now)
         -- The request that started this build is being served: a dirty flag set from here on asks for one more.
         if P then P.dirty = false end
         S.stats.builds = S.stats.builds + 1
+        -- The snapshot of the character (about 20 ms in the game) has this frame; planning begins in the next
+        -- (live-audit 65). It counts as the build's first slice. A caller that needs the plan now goes straight on.
+        if not now then
+            local ms = clock() - j.startMS
+            j.slices, j.maxSliceMS = 1, ms
+            S.stats.slices = S.stats.slices + 1
+            if ms > S.stats.maxSliceMS then S.stats.maxSliceMS = ms end
+            return false
+        end
     elseif P and P.dirty then
         -- Asked for meanwhile (the road ready, a party bag...): served by one more build once this one swaps in.
         j.again, P.dirty = true, false
@@ -151,7 +162,10 @@ local function run(j, now)
     S.stats.lastWallMS, S.stats.lastSlices, S.stats.lastMaxSliceMS = clock() - j.startMS, j.slices, j.maxSliceMS
     if S.OnDone then S.OnDone(S.stats.lastWallMS, j.slices, j.maxSliceMS) end
     if j.again and P then P.dirty = true end
-    if j.redraw and ns.NormalUI and ns.NormalUI.Refresh then ns.NormalUI.Refresh() end
+    -- A redraw held meanwhile: in the next free frame (FrameSlot.lua), merged with any other.
+    if j.redraw and ns.NormalUI and ns.NormalUI.Refresh then
+        if E and E.RedrawLater then E.RedrawLater() else ns.NormalUI.Refresh() end
+    end
     if job then schedule(job) end
     if not ok then report(err) end
     return true
@@ -160,6 +174,9 @@ end
 function S.Step()
     local j = job
     if not j then return end
+    -- Another heavy piece of GF's work has this frame (FrameSlot.lua, live-audit 65): the slice runs in the next one.
+    local slot = ns.FrameSlot
+    if slot and not slot.Take('plan-slice') then schedule(j) return end
     if not run(j) then schedule(j) end
 end
 step = function() S.Step() end
@@ -207,7 +224,12 @@ end
 -- ---------------------------------------------------------------- hooks (this file loads last: every planner wrapper
 -- is in place)
 local E, P, N = ns.Forever, ns.ProfessionGuide, ns.NormalUI
-if E then E.PlanPause = S.Pause end
+-- The same pause points serve a job FrameSlot.lua runs in slices (the recipe-vendor check, live-audit 65).
+if E then
+    local slot = ns.FrameSlot
+    local framePause = slot and slot.Pause
+    E.PlanPause = framePause and function() S.Pause(); framePause() end or S.Pause
+end
 -- A caller that rebuilds at once (a click, the login plan) finishes the build under way first, so it never plans from
 -- a part-way plan. A build not begun yet is that rebuild, run now.
 if P and type(P.Refresh) == 'function' then

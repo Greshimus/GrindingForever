@@ -37,6 +37,8 @@ The Forever client shows a "GrindingForever has been blocked" popup when an addo
 
 Remembered gathering nodes change only through `GatheringObserver.Remember` in `GatheringMemory.lua`, which moves `memoryRevision`. The map-source version (`FarmingPlanner.CoverageVersion`) is kept until that revision, the personal observations or the resource catalog change, so code that edits a remembered node in another place must move the revision as well.
 
+GF's heavy work shares one slot per frame (`FrameSlot.lua`): a snapshot of the character, a step-list redraw, a slice of a plan (`PlanSlices.lua`) and a slice of the recipe-vendor check. A job run from a timer asks `FrameSlot.Take` first and waits for the next frame when another has the frame. A redraw that can wait goes through `Forever.RedrawLater`. Long work that can stop between steps runs through `FrameSlot.Slice` and pauses at `Forever.PlanPause`, which must never be reached inside a `pcall`, a sort or a metamethod. The navigation tick runs only when the character moves or turns, or the step or its destination changes, and otherwise once a second.
+
 ## Route maintenance
 
 The TOC loads the index before the zone packs. Each zone pack uses the GF2 format with geometry records and exact `(material set, route profile)` aliases. Materials are ordered by item ID and keys contain up to four items. Coordinates are percentages of the matching UI map. Walking is the live selector profile. The historical aliases remain in the data format for compatibility.
