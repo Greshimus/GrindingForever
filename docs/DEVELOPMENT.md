@@ -35,6 +35,8 @@ The Forever client shows a "GrindingForever has been blocked" popup when an addo
 | Dungeon Journal and client art | `DungeonBrowser.lua`, `DungeonWorldMap.lua`, `DungeonData.lua`, `DungeonReference.lua`, `ClientDungeonMaps.lua`, `Data/ClientDungeonMapArt.lua`, and `Data/ClientMapArt.lua`. Presentation and fallback assets live in `Media/`. |
 | Contributor provenance | Attribution files beside the addon and the pinned source notes in `tools/fishing-pools/` and `tools/resource-locations/`. |
 
+Remembered gathering nodes change only through `GatheringObserver.Remember` in `GatheringMemory.lua`, which moves `memoryRevision`. The map-source version (`FarmingPlanner.CoverageVersion`) is kept until that revision, the personal observations or the resource catalog change, so code that edits a remembered node in another place must move the revision as well.
+
 ## Route maintenance
 
 The TOC loads the index before the zone packs. Each zone pack uses the GF2 format with geometry records and exact `(material set, route profile)` aliases. Materials are ordered by item ID and keys contain up to four items. Coordinates are percentages of the matching UI map. Walking is the live selector profile. The historical aliases remain in the data format for compatibility.

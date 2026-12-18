@@ -39,9 +39,12 @@ function G.Initialize()
     return true
 end
 
-local function remember(id, position, harvest)
+-- Every change to the remembered nodes goes through here, and moves G.memoryRevision: the map-source version
+-- (Main.lua F.CoverageVersion) is kept until it moves (live-audit 40). Code that changes a node elsewhere must move it too.
+function G.Remember(id, position, harvest)
     local meta = F.meta[id]
     if not meta or not position or not G.Initialize() then return end
+    G.memoryRevision = (G.memoryRevision or 0) + 1
     local found
     for _, node in pairs(G.data.nodes) do
         local saved = node.position
@@ -127,7 +130,7 @@ local function handle(_, event, a, b, c, d)
         -- A visible matching node also covers clients that dispatch the error before the click event.
         if (recentClick and clicked.id == id) or tooltipNode() == id
             or (recentAttempt and pending.id == id) then
-            remember(id, outdoorPosition(), false)
+            G.Remember(id, outdoorPosition(), false)
             pending, clicked = nil, nil
         end
         return
@@ -139,7 +142,7 @@ local function handle(_, event, a, b, c, d)
         local item = E.ItemID(a)
         local id = item and byItem[item]
         if id and F.meta[id].kind == loot.kind then
-            remember(id, loot.position, true)
+            G.Remember(id, loot.position, true)
             loot = nil
         end
         return
@@ -172,12 +175,12 @@ local function handle(_, event, a, b, c, d)
     local attempt = pending
     pending, clicked = nil, nil
     if event ~= "UNIT_SPELLCAST_SUCCEEDED" then
-        if attempt and attempt.started and attempt.id then remember(attempt.id, attempt.position, false) end
+        if attempt and attempt.started and attempt.id then G.Remember(attempt.id, attempt.position, false) end
         return
     end
     local position = attempt and attempt.position or outdoorPosition()
     local id = attempt and attempt.id or tooltipNode()
-    if id and F.meta[id].kind == kind then remember(id, position, true)
+    if id and F.meta[id].kind == kind then G.Remember(id, position, true)
     elseif position then loot = {kind = kind, position = position, at = GetTime()} end
 end
 frame:SetScript("OnEvent", handle)

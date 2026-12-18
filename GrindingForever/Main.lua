@@ -4180,6 +4180,22 @@ local professionEvents=CreateFrame("Frame")
 for _,event in ipairs({"TRADE_SKILL_DATA_SOURCE_CHANGED","NEW_RECIPE_LEARNED"})do pcall(professionEvents.RegisterEvent,professionEvents,event)end
 professionEvents:SetScript("OnEvent",function()professionDirty=true end)
 local navigationElapsed=0
+-- Navigation on change only (live-audit 65): the tick runs when the character moved or turned, the step or its
+-- destination changed, or a farming route moved on; else once a second, for what changes on its own (a trainer's
+-- offer, a farming target reached). Fighting, looting or skinning on the spot it no longer runs 7-20 times a second.
+local navigationSeen,navigationAt={},-1
+local function navigationChanged(now)
+ local client=ns.Retail.Client
+ local pos=client and client.PlayerPosition and client.PlayerPosition()or{}
+ local d=P.Destination and P.Destination()
+ local F=ns.FarmingPlanner;local route=F and F.route
+ local seen={pos.status,pos.mapID,pos.x,pos.y,client and client.Facing and client.Facing(),P.selected,d,
+  d and d.mapID,d and d.x,d and d.y,route,route and route.cursor,P.active}
+ local changed=now-navigationAt>=1
+ for i=1,13 do if seen[i]~=navigationSeen[i]then changed=true end end
+ if changed then navigationSeen,navigationAt=seen,now end
+ return changed
+end
 professionEvents:SetScript("OnUpdate",function(_,delta)
  if not ns.Retail.ready then return end
  local compass=ns.NavigationCompass
@@ -4187,7 +4203,10 @@ professionEvents:SetScript("OnUpdate",function(_,delta)
  if not compassMode then N.UpdateHeading()end
  local interval=compassMode and .15 or .05
  navigationElapsed=navigationElapsed+delta
- if navigationElapsed>=interval then navigationElapsed=navigationElapsed%interval;N.Tick()end
+ if navigationElapsed>=interval then
+  navigationElapsed=navigationElapsed%interval
+  if navigationChanged(ns.Forever.Time())then N.Tick()end
+ end
  professionElapsed=professionElapsed+delta
  if professionElapsed<.5 then return end
  elapsed=elapsed+professionElapsed;professionElapsed=0
@@ -4201,9 +4220,10 @@ professionEvents:SetScript("OnUpdate",function(_,delta)
   -- The pending resync rebuilds the same plan and also refreshes camp observations.
   if not ns.Forever.HasPendingGuideResync() then N.RefreshGuidePlan() end
  elseif timed then elapsed=0
-  -- A short walk keeps the plan; the list is redrawn so its distances follow the character.
+  -- A short walk keeps the plan; the list is redrawn so its distances follow the character (in a frame of its own,
+  -- live-audit 65).
   local ui=moved=='near'and ns.NormalUI and ns.NormalUI.root and ns.NormalUI
-  if ui then ui.Refresh()end
+  if ui then ns.Forever.RedrawLater()end
  end
 end)
 
@@ -5038,6 +5058,31 @@ local frame=CreateFrame('Frame');local dirty=true;local waited=0;local started=f
 function E.HasPendingGuideResync()
  return started and dirty and ns.NormalUI and ns.NormalUI.root~=nil
 end
+-- FrameSlot.lua loads after this file: looked up when a job runs.
+local function frameSlot()return ns.FrameSlot end
+-- A step-list redraw that may wait: the next frame no other heavy piece of GF's work has (FrameSlot.lua, live-audit 65).
+-- Asked for again before it has run, it still runs once.
+function E.RedrawLater()
+ local slot=frameSlot()
+ local function redraw()local ui=ns.NormalUI;if ui and ui.root then ui.Refresh()end end
+ if slot and slot.Later then slot.Later('redraw',redraw)else redraw()end
+end
+-- The recipe-vendor check, a few ms per free frame (FrameSlot.lua, live-audit 65; it took 20-38 ms in one frame). It
+-- pauses where a plan built in slices pauses (P.RecipeOpportunities). A plan begun meanwhile, a new purchase list or a
+-- new snapshot of the character drops it: the next check, two seconds on, works it out again from the start.
+local function checkRecipeVendors()
+ local guide,slot=ns.ProfessionGuide,frameSlot()
+ if not(slot and slot.Slice)then if E.CheckRecipeVendorPosition()then guide.dirty=true end;return end
+ local state=guide.character
+ slot.Slice('vendorpoll',function()return E.CheckRecipeVendorPosition()end,
+  function(changed)if changed then guide.dirty=true end end,
+  function()
+   local catalog=ns.RecipeCatalog
+   return guide.character==state and not(ns.PlanSlices and ns.PlanSlices.Busy())
+    and not(catalog and catalog.PurchaseRebuilding and catalog.PurchaseRebuilding())
+  end,
+  function()guide.recipeVendorPosition,guide.recipeVendorMargin=nil,nil end)
+end
 -- Set by group, rest, combat, death and buff changes; checked out of combat against the plan's reminder rows.
 local reminderCheck=false
 -- RefreshGate.lua decides whether the event batch plans again ('plan'), only redraws the step list ('redraw'), or
@@ -5056,7 +5101,9 @@ local function refresh()
  E.ObserveCamp();E.ReadCampPOIs()
  local decision=gateDecision()
  local ui=ns.NormalUI and ns.NormalUI.root and ns.NormalUI
- if decision~='plan'and ui then ui.Refresh()end
+ -- The snapshot had this frame: the redraw takes the next free one (FrameSlot.lua, live-audit 65), merged with any
+ -- other redraw asked for meanwhile.
+ if decision~='plan'and ui then E.RedrawLater()end
  if decision=='redraw'then return end
  if decision=='plan'and ui then
   ns.NormalUI.Resync(true)
@@ -5196,9 +5243,9 @@ frame:SetScript('OnUpdate',function(_,dt)
    if E.CheckPartyBagReminder()then ns.ProfessionGuide.dirty=true end
   end
   recipeVendorCheckElapsed=recipeVendorCheckElapsed+dt
-  if recipeVendorCheckElapsed>=2 then
+  if recipeVendorCheckElapsed>=2 and not(frameSlot()and frameSlot().Pending('vendorpoll'))then
    recipeVendorCheckElapsed=0
-   if E.CheckRecipeVendorPosition()then ns.ProfessionGuide.dirty=true end
+   checkRecipeVendors()
   end
  end
  if not started or not dirty then return end;waited=waited+dt;if waited<.5 then return end;waited=0;dirty=false
@@ -5236,6 +5283,19 @@ do local onEvent=frame:GetScript('OnEvent')
   dirty=dirty or before
  end)
 end
+-- The event refresh (a snapshot of the character, about 20 ms in the game) waits while another heavy piece of GF's work
+-- has this frame (FrameSlot.lua, live-audit 65): its batch stays queued and goes in the next free frame. The timers in
+-- the same script (party bags, the recipe-vendor check) still run.
+do local onUpdate=frame:GetScript('OnUpdate')
+ frame:SetScript('OnUpdate',function(self,dt)
+  local slot=frameSlot()
+  if slot and started and dirty and waited+dt>=.5 and not slot.Take('refresh')then
+   dirty=false;onUpdate(self,dt);dirty=true
+   return
+  end
+  return onUpdate(self,dt)
+ end)
+end
 -- Plan again for a group, rest, combat, death or buff change only when the reminder rows it would show differ from the
 -- plan's. Working the reminders out reads a fresh snapshot, so the plan's own snapshot and party-bag mark are restored.
 local function remindersChanged()
@@ -5251,9 +5311,13 @@ do local checker,waitedCheck=CreateFrame('Frame'),0
   waitedCheck=waitedCheck+dt
   if waitedCheck<.5 then return end;waitedCheck=0
   if not started or not reminderCheck or call(InCombatLockdown)==true then return end
+  -- Another heavy piece of GF's work has this frame: ask again next frame (FrameSlot.lua, live-audit 65).
+  local slot=frameSlot()
+  if slot and not slot.Take('reminders')then waitedCheck=.5;return end
   reminderCheck=false
+  -- Its snapshot had this frame: the redraw of the same rows takes the next free one.
   if remindersChanged()then ns.ProfessionGuide.dirty=true
-  elseif ns.NormalUI and ns.NormalUI.root then ns.NormalUI.Refresh()end
+  elseif ns.NormalUI and ns.NormalUI.root then E.RedrawLater()end
  end)
 end
 
@@ -14739,7 +14803,7 @@ local function observationKey(row)
  for _,id in ipairs(row.possibleObjectIDs or{})do values[#values+1]='object:'..tostring(id)end
  return table.concat(values,'|')
 end
-local personalScope,personalFrame
+local personalScope,personalFrame,personalKept
 local function personal()
  local G=ns.GatheringObserver
  local token=E and E.snapshotScope and E.snapshotToken
@@ -14763,6 +14827,21 @@ local function personal()
  end
  personalScope=nil
  local rows,rawVersion=read(provider)
+ -- Kept until the data changes (live-audit 40): the same observation rows and version, the same remembered nodes
+ -- (GatheringMemory.lua G.Remember moves memoryRevision) and the same catalog give the same version. Once a frame was
+ -- not enough: the asks come about one a frame, and each sorted and joined every observation key again.
+ local revision=G and G.memoryRevision
+ local kept=personalKept
+ if kept and kept.owner==owner and kept.observer==G and kept.provider==provider and kept.memory==memory
+  and kept.revision==revision and kept.raw==rows and kept.rawVersion==rawVersion then
+  F.CoverageStats.versionKept=(F.CoverageStats.versionKept or 0)+1
+  if token then personalScope={token=token,owner=owner,observer=G,provider=provider,memory=memory,rows=canonicalRows,version=personalEpoch}end
+  personalFrame=frame and{at=frame,owner=owner,observer=G,provider=provider,memory=memory,rows=canonicalRows,version=personalEpoch}or nil
+  return canonicalRows,personalEpoch
+ end
+ F.CoverageStats.versionBuilds=(F.CoverageStats.versionBuilds or 0)+1
+ local nextKept={owner=owner,observer=G,provider=provider,memory=memory,revision=revision,raw=rows,rawVersion=rawVersion}
+ personalKept=nil
  rows=type(rows)=='table'and rows or{}
  local byMap,nextRows,nextByKey={},{},{}
  local function remember(map,k)
@@ -14819,6 +14898,7 @@ local function personal()
  personalMapSignatures,canonicalRows,canonicalByKey=signatures,nextRows,nextByKey
  if token then personalScope={token=token,owner=owner,observer=G,provider=provider,memory=memory,rows=canonicalRows,version=personalEpoch}end
  personalFrame=frame and{at=frame,owner=owner,observer=G,provider=provider,memory=memory,rows=canonicalRows,version=personalEpoch}or nil
+ personalKept=nextKept
  return canonicalRows,personalEpoch
 end
 function F.ResourceSites(mapID,wanted)
