@@ -668,7 +668,32 @@ function A.Plan(c, G, skip, passed)
     if not walled and passed and next(passed) then
         local both = {}
         for g in pairs(skip) do both[g] = true end
-        for g in pairs(passed) do both[g] = true end
+        -- Not a passed Grove within a Grove's reach of the player that still has work a return is allowed for (hard rule
+        -- 1), left for the next loop it would pull the player back from farther off (live-audit 47, Zephras Isle: the
+        -- Alliance walk went on to Shen'dar and came back to Thendal at level 6):
+        --   - work held since before the level was gained (Reading the Ley Lines: the leyline was passed, not visited);
+        --   - a follow-up whose quest before it is taken or handed in on this loop, handed in by that Grove (Aggressive
+        --     Encroachment and Foul Matriarch, opened by Aetheen of the Gales at Rorian's camp).
+        -- What the new level alone brings in reach there stays the next loop's.
+        local keep = {}
+        for _, e in pairs(P) do
+            if e.held and not e.ready and e.need <= (c.passedLevel or -1) then
+                for g in pairs(e.groves) do keep[g] = true end
+            elseif not e.held and next(e.chain) and e.level <= c.level + upTo(c) then
+                local open = true
+                for ch in pairs(e.chain) do open = open and P[ch] ~= nil and (P[ch].held or P[ch].offered) end
+                for g in pairs(open and e.groves or NONE) do
+                    local by = false
+                    for ch in pairs(e.chain) do
+                        for _, p in ipairs(c.where[ch].turnin) do by = by or p.mapID == G.list[g].at.mapID and c.dist(p, G.list[g].at) <= SAME_GROVE end
+                    end
+                    if by then keep[g] = true end
+                end
+            end
+        end
+        for g in pairs(passed) do
+            if not (keep[g] and c.pos and c.dist(c.pos, G.list[g].at) <= SAME_GROVE) then both[g] = true end
+        end
         skip = both
     end
     pause()

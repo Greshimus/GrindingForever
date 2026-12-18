@@ -903,7 +903,8 @@ local function areaOf(map, steps, s, start, extras)
     return c, ring._groves
 end
 local KIND = {first = 'pick', grove = 'grove', last = 'hand'}
--- A loop over a ring, or nil when it has nothing to work now. `quick`: for a ring not under way, its walk not shortened.
+-- A loop over a ring, or nil when it has nothing to work now. `quick`: for a ring not under way, its walk not shortened;
+-- a loop that becomes the one under way (adopt) is made without it.
 local function makeLoop(map, steps, s, start, quick, extras)
     if not ns.AreaLoop then return nil end
     local c, G = areaOf(map, steps, s, start, extras)
@@ -925,7 +926,8 @@ local function makeLoop(map, steps, s, start, quick, extras)
             if p.k == 'grove' then passed[#passed + 1] = spot(p.m, p.x, p.y) end
         end
     end
-    c.passed = passed
+    -- The level the loop was walked at when it passed them: work held and in reach then was left, not brought by the level.
+    c.passed, c.passedLevel = passed, passed and tonumber(old.level) or nil
     pause()
     local made, list = ns.AreaLoop.Make(c, G, start, R.LogRoom(s), {timed = ns.AreaLoop.TIMED, quick = quick, level = c.level, near = ns.AreaLoop.NEAR})
     if not made or not made.route[1] then return nil end
@@ -1398,11 +1400,15 @@ function R.Refit(blocks, tail, s)
             -- With the order held, the loop made afresh for a level is kept only when it brings a quest the loop under
             -- way doesn't hold (live-audit 47, Zephras Isle: a level-9 loop went on to level 10 and reached a Grove
             -- without Al'Aketh Assassins); else the loop keeps its order (live-audit 38).
+            -- A loop adopted here is the loop under way: its walk is shortened, as R.Lead's is (live-audit 47, Zephras
+            -- Isle: the quick walk at level 5 took the Shen'dar pickups before the Skysight Grove by Rorian's camp, so
+            -- the player walked back from Shen'dar for it).
             if saved and saved.map == b.mapID and saved.remake and saved.levelUp and E.db then
                 local again = makeLoop(b.mapID, steps, s, s.position, true, extras[b.mapID])
                 local gains = false
                 for q in pairs(again and again.quests or NONE) do gains = gains or not saved.quests[q] end
                 if gains then
+                    again = makeLoop(b.mapID, steps, s, s.position, false, extras[b.mapID]) or again
                     adopt(again, b.mapID)
                     saved = again
                 else saved.remake, saved.levelUp, saved.level = nil, nil, s.level end
@@ -1417,7 +1423,7 @@ function R.Refit(blocks, tail, s)
                 local key = b.mapID .. '|' .. (tonumber(s.level) or 0) .. '|' .. logKey(s)
                 if E.db.ringLoopTried ~= key then
                     E.db.ringLoopTried = key
-                    local again = makeLoop(b.mapID, steps, s, s.position, true, extras[b.mapID])
+                    local again = makeLoop(b.mapID, steps, s, s.position, false, extras[b.mapID])
                     if again then
                         adopt(again, b.mapID)
                         loop, saved = again, again
