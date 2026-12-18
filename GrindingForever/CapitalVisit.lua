@@ -113,23 +113,11 @@ local function bindSpot(bind)
         end
     end
 end
--- Across the sea: the boat or zeppelin of the quickest crossing (P.TravelSeconds' own choice: same wait and ride for
--- every crossing, so the shortest legs either side), named (owner, Q4; live-audit 23). On one continent: nil.
-local KIND_WORD = {ship = 'boat'}   -- what the player calls each kind of transport (tram, ferry, zeppelin as they are)
-local function crossing(from, to, name, speed, faction)
-    if not (from and to) or yards(from, to) then return nil end
-    local best, bestT
-    for _, t in ipairs(D.transports or NONE) do
-        if t.faction == 'Neutral' or t.faction == faction then
-            local a = yards(from, t.from) and P.TravelSeconds(from, t.from, speed, faction)
-            local b = yards(t.to, to) and P.TravelSeconds(t.to, to, speed, faction)
-            if a and b and (not bestT or a + b < bestT) then best, bestT = t, a + b end
-        end
-    end
-    if not best then return nil end
-    local text = format('Take the %s from %s to %s', KIND_WORD[best.kind] or best.kind, best.from.name, best.to.name)
-    if best.to.name ~= name then text = text .. format(', then on to %s', name) end
-    return text
+-- The transports and links of the quickest way (P.Legs: the boat or zeppelin across the sea, owner Q4 and live-audit
+-- 23; the skycutter, portal, glide and flight of the Skyborne crossings, live-audit 60), named. None: nil.
+local function crossing(s, from, to, name, speed)
+    if not (from and to) then return nil end
+    return P.LegsText((P.Legs(from, to, speed, s)), s, name)
 end
 -- The way from `from` to `to` (named `name`): the hearth when it is set there and ready (Astral Recall for a shaman
 -- whose Hearthstone is cooling down), else the quickest of a known class teleport (then flight path, boat or road) and
@@ -157,7 +145,7 @@ function C.Way(s, from, to, name)
                 text = same and format('Use %s', t.name) or format('Use %s, then on to %s', t.name, name)}
         end
     end
-    if best.by == 'travel' then best.text = crossing(from, to, name, speed, s.faction) or format('Fly or ride to %s', name) end
+    if best.by == 'travel' then best.text = crossing(s, from, to, name, speed) or format('Fly or ride to %s', name) end
     return best
 end
 

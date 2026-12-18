@@ -372,7 +372,7 @@ function P.KnownFlights(s)
 end
 -- On one continent: overland, or by air between the known flight points nearest each end (measured flight times
 -- where GF has them).
-local function overland(a, b, d, speed, nodes)
+local function direct(a, b, d, speed, nodes)
     local t = d / speed
     if d > FLIGHT_MIN and nodes and nodes[2] then
         local na, da = nearest(world(a), nodes)
@@ -387,25 +387,118 @@ local function overland(a, b, d, speed, nodes)
     end
     return t
 end
--- Seconds from a to b: overland on one continent; by ship or zeppelin between continents. `nodes` are the flight
--- points that may be used (default: the ones this character knows).
-function P.TravelSeconds(a, b, speed, faction, nodes)
+-- Links on one continent (live-audit 60): a portal, the Skyborne's glide (Walk on Air), a set flight. Taken when
+-- quicker than the way overland, up to two in a row (the glide, then the flight to Orgrimmar). Every other kind in
+-- D.transports crosses between continents. A link may name the one race that can take it and its price.
+local LINK = {portal = true, glide = true, flight = true}
+local LINK_SECONDS = {portal = 10, glide = 45}   -- the portal's load; the glide and the tower lift
+local function isLink(t) return LINK[t.kind] == true end
+P.IsLink = isLink
+-- The race GF plans for: Skyborne by race ids (95, 96) whatever the client calls the race, as QuestValue.lua does.
+local function raceOf(s)
+    if type(s) ~= 'table' then return nil end
+    return (s.raceId == 95 or s.raceId == 96) and 'Skyborne' or s.race
+end
+P.RaceOf = raceOf
+local function usable(t, faction, race)
+    return (t.faction == 'Neutral' or t.faction == faction) and (t.race == nil or t.race == race)
+end
+local linkList = {}
+local function links()
+    local all = D.transports or EMPTY
+    if linkList.all ~= all then
+        linkList = {all = all}
+        for _, t in ipairs(all) do if isLink(t) then linkList[#linkList + 1] = t end end
+    end
+    return linkList
+end
+local function linkSeconds(t)
+    return LINK_SECONDS[t.kind] or FLIGHT_OVERHEAD + (yards(t.from, t.to) or 0) / FLIGHT_SPEED
+end
+-- Seconds from a to b on one continent, and the links taken (none, one or two, in order).
+local function overland(a, b, d, speed, nodes, faction, race, depth)
+    local t, l1, l2 = direct(a, b, d, speed, nodes), nil, nil
+    if depth > 1 then return t end
+    for _, k in ipairs(links()) do
+        if usable(k, faction, race) then
+            local d1, d2 = yards(a, k.from), yards(k.to, b)
+            -- Only a link that brings both ends nearer can help.
+            if d1 and d2 and d1 + d2 < d then
+                local rest, next1 = overland(k.to, b, d2, speed, nodes, faction, race, depth + 1)
+                local via = direct(a, k.from, d1, speed, nodes) + linkSeconds(k) + rest
+                if via < t then t, l1, l2 = via, k, next1 end
+            end
+        end
+    end
+    return t, l1, l2
+end
+-- Seconds from a to b: overland on one continent (portals and other links included); by ship, zeppelin or
+-- skycutter between continents. `nodes` are the flight points that may be used (default: the ones this character
+-- knows). With `legs`, the transports and links taken are put in it, in order.
+local function travel(a, b, speed, faction, nodes, race, legs)
     if not (a and b) then return nil end
     speed = speed or 7
     nodes = nodes or P.KnownFlights()
     local d = yards(a, b)
-    if d then return overland(a, b, d, speed, nodes) end
-    local best
+    if d then
+        local t, l1, l2 = overland(a, b, d, speed, nodes, faction, race, 0)
+        if legs then legs[#legs + 1] = l1; legs[#legs + 1] = l2 end
+        return t
+    end
+    local best, way
     for _, t in ipairs(D.transports or EMPTY) do
-        if t.faction == 'Neutral' or t.faction == faction then
+        if not isLink(t) and usable(t, faction, race) then
             local d1, d2 = yards(a, t.from), yards(t.to, b)
             if d1 and d2 then
-                local total = overland(a, t.from, d1, speed, nodes) + WAIT_SECONDS + RIDE_SECONDS + overland(t.to, b, d2, speed, nodes)
-                if not best or total < best then best = total end
+                local x, x1, x2 = overland(a, t.from, d1, speed, nodes, faction, race, 0)
+                local y, y1, y2 = overland(t.to, b, d2, speed, nodes, faction, race, 0)
+                local total = x + WAIT_SECONDS + RIDE_SECONDS + y
+                if not best or total < best then
+                    best = total
+                    if legs then way = {x1, x2, t, y1, y2} end
+                end
             end
         end
     end
+    if way then for i = 1, 5 do if way[i] then legs[#legs + 1] = way[i] end end end
     return best
+end
+function P.TravelSeconds(a, b, speed, faction, nodes)
+    return travel(a, b, speed, faction, nodes, raceOf(P.flightState or E.state))
+end
+-- The transports and links on the quickest way from a to b for character s, in order (empty when there are none),
+-- and the seconds.
+function P.Legs(a, b, speed, s)
+    local legs = {}
+    local t = travel(a, b, speed, s and s.faction, nil, raceOf(s), legs)
+    return legs, t
+end
+-- What the player calls each kind of transport (tram, ferry, zeppelin, skycutter as they are).
+local KIND_WORD = {ship = 'boat'}
+P.KIND_WORD = KIND_WORD
+-- The way in words: "Take the skycutter from Valanaar to Dalaran, then the portal to Stormwind City"; ", then on to
+-- <name>" when the last leg doesn't land there; a warning when a leg costs more than the money carried.
+function P.LegsText(legs, s, name)
+    if not (legs and legs[1]) then return nil end
+    local parts, short = {}, nil
+    for i, l in ipairs(legs) do
+        local text
+        if l.how then text = l.how
+        elseif l.kind == 'portal' then text = format('the portal to %s', l.to.name)
+        else text = format('the %s from %s to %s', KIND_WORD[l.kind] or l.kind, l.from.name, l.to.name) end
+        if i == 1 then
+            text = l.how and (text:sub(1, 1):upper() .. text:sub(2)) or 'Take ' .. text
+        else
+            -- After the glide the rest is one string of actions; after a crossing or portal, ", then".
+            text = (legs[i - 1].how and ', ' or ', then ') .. text
+        end
+        parts[#parts + 1] = text
+        if l.copper and gold(s) < l.copper and not short then short = l.copper end
+    end
+    local last = legs[#legs]
+    if name and last.to.name ~= name then parts[#parts + 1] = format(', then on to %s', name) end
+    if short then parts[#parts + 1] = format(' (you have under %dc: attack a few things or finish a quest first)', short) end
+    return concat(parts)
 end
 -- A flight master within a short walk whose flight path the character lacks, for a one-line mention (a ring's Hub).
 -- Never a step (owner, 2026-12-04), and never on a continent whose flight map GF hasn't seen: GF only learns which
@@ -864,8 +957,7 @@ P.STARTING_QUESTS = {
 -- Past this level a character who skipped it has moved on; it is not pulled back.
 P.STARTING_LEVEL_MAX = 5
 function P.StartingQuest(s)
-    local race = (s.raceId == 95 or s.raceId == 96) and 'Skyborne' or tostring(s.race or '')
-    local id = P.STARTING_QUESTS[race]
+    local id = P.STARTING_QUESTS[tostring(raceOf(s) or '')]
     if not id or (num(s.level) or 1) > P.STARTING_LEVEL_MAX then return nil end
     local live = s.quests and s.quests[id]
     if live and (live.inLog == true or live.inLog == 1) or s.completed and s.completed[id] then return nil end
@@ -884,6 +976,37 @@ function P.StartingStep(s, out)
     table.insert(out, 1, {id = 'fq:' .. id .. ':accept:0', quest = id, kind = 'accept', title = title, body = title,
         category = 'Questing', destination = spot, zone = spot and spot.zone, level = facts and facts.level,
         questStep = true, source = 'Bundled quest facts'})
+end
+-- ---------------------------------------------------------------- crossings led as steps
+-- The Skyborne crossings off Zephras Isle (live-audit 60): when the quickest way to the first step starts with a
+-- skycutter, a portal, the glide or the flight to Orgrimmar, a step leads to it first, naming the whole way. A level-15
+-- Skyborne is taken dock, portal (Alliance) or cliff, glide, tower lift, flight (Horde) to their Capital, one step at
+-- each place. Ships, zeppelins and the tram keep the guide's "Travel to" line.
+local LEAD = {skycutter = true, portal = true, glide = true, flight = true}
+local function leadTitle(l)
+    if l.kind == 'glide' then return 'Glide across to ' .. l.to.name end
+    if l.kind == 'flight' then return 'Fly to ' .. l.to.name end
+    if l.kind == 'portal' then return 'Take the portal to ' .. l.to.name end
+    return format('Take the %s to %s', KIND_WORD[l.kind] or l.kind, l.to.name)
+end
+function P.CrossingStep(s, out)
+    local here = type(s) == 'table' and s.position
+    if type(here) ~= 'table' or not here.mapID then return false end
+    local first
+    for _, row in ipairs(out) do
+        local d = row.destination
+        if type(d) == 'table' and num(d.mapID) then first = d break end
+    end
+    if not first then return false end
+    local legs = P.Legs(here, first, runSpeed(s), s)
+    local l = legs[1]
+    if not (l and LEAD[l.kind]) then return false end
+    local id = format('gf-plan:crossing:%s:%s:%s', l.kind, tostring(l.from.name), tostring(l.to.name))
+    if dismissed(id) then return false end
+    local title, text = leadTitle(l), P.LegsText(legs, s)
+    table.insert(out, 1, {id = id, kind = 'information', category = 'Questing', title = title, body = text .. '.', travel = text,
+        destination = P.Spot(l.from, title), planCrossing = true, questStep = false})
+    return true
 end
 -- The training step only when the money covers at least one ability on the list (a new character has none). Without
 -- a price list (only "abilities are likely at level N") there is nothing to check.
@@ -2323,7 +2446,7 @@ function P.MarkVisit(rows, plan, n, name)
             row._tripGen = tripGen
             if i <= n then
                 row._trip = 1
-                if not row.visitBack then stops = stops + 1 end
+                if not (row.visitBack or row.planCrossing) then stops = stops + 1 end
             else
                 row._trip = min(3, (row._trip or 1) + 1)
             end
@@ -3000,6 +3123,8 @@ function P.Apply(out, s)
     end
     pause()
     P.StartingStep(s, out)
+    -- A Skyborne crossing on the way to the first step leads (live-audit 60); within a visit it is the visit's.
+    if P.CrossingStep(s, out) and visit > 0 then visit = visit + 1 end
     markTrips(out, plan, after)
     if visit > 0 then P.MarkVisit(out, plan, visit, visitName) end
     -- Every plan step names its destination (a step added later without one would break the guide arrow's text).
