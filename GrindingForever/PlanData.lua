@@ -249,7 +249,7 @@ D.transports = {
  {kind="skycutter",faction="Horde",from={name="the cliff across from Thunder Bluff",mapID=1412,x=34.3,y=26.1},to={name="Valanaar",mapID=2521,x=57.7,y=81},new=true},
  {kind="portal",faction="Alliance",from={name="Dalaran",mapID=1416,x=12.8,y=51.2},to={name="Stormwind City",mapID=1453,x=57.1,y=72.5},new=true},
  {kind="glide",faction="Horde",from={name="the cliff across from Thunder Bluff",mapID=1412,x=34.3,y=26.1},to={name="Thunder Bluff",mapID=1456,x=47,y=49.8},new=true,race="Skyborne",how="glide across with Walk on Air"},
- {kind="flight",faction="Horde",from={name="Thunder Bluff",mapID=1456,x=47,y=49.8},to={name="Orgrimmar",mapID=1454,x=45.1,y=63.9},new=true,race="Skyborne",copper=50,how="take the tower lift, fly to Orgrimmar (50c)"},
+ {kind="flight",faction="Horde",from={name="Thunder Bluff",mapID=1456,x=47,y=49.8},to={name="Orgrimmar",mapID=1454,x=45.1,y=63.9},new=true,race="Skyborne",copper=50,how="take the tower lift, fly to Orgrimmar"},
 }
 D.flightMasters = {
  {npc=352,name="Dungar Longdrink",faction="Alliance",mapID=1429,x=30.28,y=38.58,zone="Stormwind City"},

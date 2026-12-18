@@ -113,12 +113,6 @@ local function bindSpot(bind)
         end
     end
 end
--- The transports and links of the quickest way (P.Legs: the boat or zeppelin across the sea, owner Q4 and live-audit
--- 23; the skycutter, portal, glide and flight of the Skyborne crossings, live-audit 60), named. None: nil.
-local function crossing(s, from, to, name, speed)
-    if not (from and to) then return nil end
-    return P.LegsText((P.Legs(from, to, speed, s)), s, name)
-end
 -- The way from `from` to `to` (named `name`): the hearth when it is set there and ready (Astral Recall for a shaman
 -- whose Hearthstone is cooling down), else the quickest of a known class teleport (then flight path, boat or road) and
 -- the usual way (across the sea, its boat or zeppelin named). GF never suggests setting the hearth (owner, Q4).
@@ -126,7 +120,11 @@ end
 local function speedOf(s) return P.RunSpeed and P.RunSpeed(s) or 7 end
 function C.Way(s, from, to, name)
     local speed = speedOf(s)
-    local usual = from and to and P.TravelSeconds(from, to, speed, s.faction) or huge
+    -- The usual way: its transports and links (P.Legs: the boat or zeppelin across the sea, owner Q4 and live-audit 23;
+    -- the skycutter, portal, glide and flight of the Skyborne crossings, live-audit 60) and its time.
+    local legs, seconds = NONE, nil
+    if from and to then legs, seconds = P.Legs(from, to, speed, s) end
+    local usual = seconds or huge
     local best = {seconds = usual, by = 'travel'}
     local h = C.Hearth()
     local home = bindSpot(h.bind)
@@ -145,7 +143,7 @@ function C.Way(s, from, to, name)
                 text = same and format('Use %s', t.name) or format('Use %s, then on to %s', t.name, name)}
         end
     end
-    if best.by == 'travel' then best.text = crossing(s, from, to, name, speed) or format('Fly or ride to %s', name) end
+    if best.by == 'travel' then best.text = P.LegsText(legs, s, name) or format('Fly or ride to %s', name) end
     return best
 end
 
