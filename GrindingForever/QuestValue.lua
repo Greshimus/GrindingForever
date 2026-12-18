@@ -1133,8 +1133,9 @@ function V.Detail(query)
         end
     end
 end
--- "/gfp role [feral|agility|strength|caster|healer|tank|spelltank|auto]": show or set how gear is judged.
-function V.Role(choice)
+-- "/gfp role [feral|agility|strength|caster|healer|tank|spelltank|auto]": show or set how gear is judged. Local, not
+-- V.Role: that is the role lookup the planner calls with a snapshot (live-audit 63).
+local function roleCommand(choice)
     if not ns.Print then return end
     if choice and choice ~= '' then
         if choice == 'auto' then
@@ -1160,7 +1161,7 @@ if type(slash) == 'function' then
             local detail = message:match('^%s*[Vv][Aa][Ll][Uu][Ee]%s+(.-)%s*$')
             if detail and detail ~= '' then V.Detail(detail); return end
             local role = lower:match('^%s*role%s*(%a*)%s*$')
-            if role then V.Role(role); return end
+            if role then roleCommand(role); return end
         end
         return slash(message, ...)
     end
