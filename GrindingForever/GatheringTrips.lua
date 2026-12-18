@@ -574,19 +574,32 @@ local function supplyTime(route, wanted, s)
         if y and y[1] > 0 and y[2] >= SUPPLY_SPAWNS and collects(s, route, w.item) and not (w.minor and y[1] < MINOR_PER_LAP) then
             items[#items + 1] = w
             extra = extra + (y[3] or 0)
-            if w.short then tracked = tracked + 1 else covered = covered + 1 end
+            -- A small part rides along but never counts in the route's ranking (live-audit 27).
+            if w.short then tracked = tracked + 1 elseif not w.minor then covered = covered + 1 end
             if not w.minor and (w.tracked or 0) > (w.have or 0) then mine = mine + 1 end
         end
     end
     if not items[1] then return nil end
     local cycle, worst, total, asked = max(route.lap_seconds + extra, route.respawn_seconds), 0, 0, {}
+    local minors = {}
     for _, w in ipairs(items) do
         local per, t, have = route.yields[w.item][1], w.tracked or 0, w.have or 0
-        local need = min(w.missing, max(t - have, floor(per * SESSION_SECONDS / cycle), 1))
-        asked[#asked + 1] = {item = w.item, tracked = t, path = max(0, min(w.path or 0, have + need - t))}
-        worst = max(worst, need * cycle / per)
-        total = total + need
+        if w.minor then
+            minors[#minors + 1] = w
+        else
+            local need = min(w.missing, max(t - have, floor(per * SESSION_SECONDS / cycle), 1))
+            asked[#asked + 1] = {item = w.item, tracked = t, path = max(0, min(w.path or 0, have + need - t))}
+            worst = max(worst, need * cycle / per)
+            total = total + need
+        end
     end
+    -- A small part asks only what drops while the rest is gathered: it adds no time and no rate.
+    for _, w in ipairs(minors) do
+        local per, t, have = route.yields[w.item][1], w.tracked or 0, w.have or 0
+        local need = min(w.missing, floor(per * worst / cycle))
+        if need > 0 then asked[#asked + 1] = {item = w.item, tracked = t, path = max(0, min(w.path or 0, have + need - t))} end
+    end
+    if not asked[1] then return nil end
     return worst, tracked, mine, covered, asked, total
 end
 
@@ -1000,7 +1013,7 @@ function G.Update(s)
     end
     trip = {kind = need and need.kind, goal = need and min(route.reach, need.goal), map = here, urgent = need and need.urgent,
         zone = route.zone, route = route.route, routeKind = route.kind, name = route.name, named = true,
-        start = route.start, back = back, next = need and not need.urgent or nil,
+        start = route.start, back = back, forNextZone = need and not need.urgent or nil,
         supplies = supplies[1] and supplies or nil, recipes = supplies[1] and recipes or nil}
     db.gatheringTrip = trip
     G.trip = trip
@@ -1036,7 +1049,7 @@ function G.WhyLine(trip, s)
     if trip.kind then
         local rank = rankOf(s, trip.kind) or 0
         parts[1] = format('%s %d, needs %d for %s %s', trip.kind, rank, trip.goal,
-            trip.next and 'the next zone\'s' or 'this zone\'s', NOUN[trip.kind] or 'nodes')
+            trip.forNextZone and 'the next zone\'s' or 'this zone\'s', NOUN[trip.kind] or 'nodes')
     end
     local S = ns.CraftingSession
     local function recipeName(id) return id and S and S.RecipeName and S.RecipeName(id) or nil end
@@ -1189,14 +1202,16 @@ function G.Insert(out, plan, s, at)
     -- The "no route" note is a line on the profession's block in the Professions section now (crafting plan ticket 12).
     local rows = G.trip and G.Rows(s) or {}
     if not rows[1] then return end
+    -- The trip's own ring (not the next ring of the Band once this one's rows are done: spec review of live-audit 27).
+    local home = R.HostMap(G.trip.map)
     local ring
-    for _, b in ipairs(plan and plan.blocks or NONE) do if b.ringHub then ring = b break end end
+    for _, b in ipairs(plan and plan.blocks or NONE) do if b.ringHub and R.HostMap(b.mapID) == home then ring = b break end end
     local pos
     if ring then
         -- Every round of this ring in the plan, not only the one under way.
         local mine = {}
         for _, b in ipairs(plan.blocks) do
-            if b.ringHub and b.mapID == ring.mapID then
+            if b.ringHub and R.HostMap(b.mapID) == home then
                 for _, st in ipairs(b.route or NONE) do if st.row then mine[st.row] = true end end
             end
         end
@@ -1247,14 +1262,13 @@ function G.TripTime(trip, s)
 end
 -- The Now line while the trip leads the list (QuestPlan's P.TripGroups): "Now: Gathering trip · <route> · about N
 -- min", the trip's own time, not the ring block's (live-audit 27).
-local CARD = 'quest-route:gathering:'
 local tripGroups = P.TripGroups
 if tripGroups then
     function P.TripGroups(visible, view)
         local groups, trips = tripGroups(visible, view)
         local trip, first = G.trip, type(visible) == 'table' and visible[1]
         local id = type(first) == 'table' and type(first.id) == 'string' and first.id or ''
-        if not (groups and trips and trip and (id:sub(1, #ID) == ID or id:sub(1, #CARD) == CARD)) then return groups, trips end
+        if not (groups and trips and trip and (id:sub(1, #ID) == ID or id:sub(1, #CARD_ID) == CARD_ID)) then return groups, trips end
         local secs = G.TripTime(trip, E.state) or 0
         local now = format('Now: Gathering trip · %s · about %d min', trip.name, max(1, floor(secs / 60 + 0.5)))
         return groups, {gen = trips.gen, now, trips[2], trips[3]}
